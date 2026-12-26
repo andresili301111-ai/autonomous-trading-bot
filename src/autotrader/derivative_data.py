@@ -228,7 +228,7 @@ async def fetch_okx_market_snapshot(
     option_greeks = None
     if kind == "option":
         summary_payload = await get_json(
-            "/api/v5/public/opt-summary", {"uly": family}
+            "/api/v5/public/opt-summary", {"instFamily": family}
         )
         option_rows = summary_payload.get("data", [])
         option_greeks = (
