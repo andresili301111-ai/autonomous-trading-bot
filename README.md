@@ -1,18 +1,22 @@
 # Autonomous Algorithmic Trading System
 
 A Python-first research and backtesting framework. The architecture separates
-strategy logic, normalized market data, and simulation from optional external
-engines and broker gateways.
+strategy logic, normalized market data, simulation, risk checks, and analytics
+from optional external engines and broker gateways.
 
 ## Implemented
 
-- Engine-neutral, timezone-aware OHLCV and strategy-intent contracts.
+- Engine-neutral, timezone-aware OHLCV and strategy-intent contracts with
+  finite numeric validation.
 - CSV historical OHLCV loader with schema, timestamp, and numeric validation.
 - Deterministic single-symbol, long-only event-driven backtester.
 - Next-bar-open fills to avoid same-bar look-ahead execution.
-- Configurable fees and slippage, cash checks, FIFO lot accounting.
-- Equity curve, net return, maximum drawdown, win rate, and profit factor.
-- Moving-average crossover example strategy.
+- Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
+- Explicit breakeven trade classification; win rate excludes breakeven trades.
+- Configurable pre-trade notional, daily-loss, drawdown, and open-position checks.
+- Stop-distance position sizing with explicit costs, multiplier, and lot step.
+- Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
+  and maximum drawdown calculations.
 - Tests and GitHub Actions CI for pytest and Ruff.
 
 ## Quick start
@@ -31,48 +35,21 @@ timestamp,symbol,open,high,low,close,volume
 2026-01-02T00:00:00+00:00,ABC,103,107,101,106,15000
 ```
 
-Example:
-
-```python
-from datetime import datetime, timezone
-from decimal import Decimal
-
-from autotrader.backtest import BacktestConfig, BacktestEngine
-from autotrader.data import CSVDataProvider
-from autotrader.strategies import MovingAverageCross
-
-start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-end = datetime(2027, 1, 1, tzinfo=timezone.utc)
-
-bars = CSVDataProvider("data/ABC.csv").get_bars("ABC", start, end, "1d")
-strategy = MovingAverageCross("ABC", fast_period=5, slow_period=20)
-result = BacktestEngine(
-    BacktestConfig(
-        initial_cash=Decimal("10000"),
-        fee_rate=Decimal("0.001"),
-        slippage_rate=Decimal("0.0005"),
-    )
-).run(strategy, bars)
-
-print(result.metrics)
-```
-
-## Upstream architecture
-
-See docs/INTEGRATION_PLAN.md for the researched roles and license boundaries of
-NautilusTrader, VeighNa (vn.py), and QuantConnect LEAN. No upstream repository
-is copied wholesale or represented as already connected.
-
 ## Safety and limitations
 
 This is a research simulator, not a production trading system. It currently
-supports one symbol and long-only positions, uses market fills at the next bar
-open, and does not model partial fills, market impact, borrow costs, funding,
-corporate actions, exchange calendars, or intrabar order execution. Open
-positions are marked to market at the final close and are not force-liquidated.
+supports one symbol and long-only positions, assumes complete fills, and does
+not model order-book depth, partial fills, market impact, funding, borrow,
+corporate actions, exchange calendars, margin, or intrabar order execution.
+Open positions are marked to market at the final close and are not force-liquidated.
 
-No broker connection or real order submission is implemented. Backtest results
-do not establish future performance or suitability for live capital.
+Risk checks are a separately callable module and must be applied by the caller;
+they are not yet wired into the backtest execution loop. Risk limits and sizing
+inputs must be supplied explicitly. Historical risk metrics are estimates, not
+guarantees. No broker connection or real order submission is implemented.
+
+See `docs/RISK_ARCHITECTURE.md`, `TESTING.md`, `RUNBOOK.md`, and
+`docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions and acceptance gates.
 
 ## Development
 
