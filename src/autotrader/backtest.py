@@ -119,6 +119,8 @@ class BacktestEngine:
         for bar in bars:
             if bar.symbol != symbol:
                 raise ValueError("one symbol per backtest is supported")
+            if bar.open <= ZERO or bar.close <= ZERO:
+                raise ValueError("backtest open and close prices must be positive")
             if previous_timestamp is not None and bar.timestamp <= previous_timestamp:
                 raise ValueError("bars must be strictly increasing by timestamp")
             previous_timestamp = bar.timestamp
