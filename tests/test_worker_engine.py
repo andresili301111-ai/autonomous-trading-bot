@@ -1,4 +1,4 @@
-from entry import _telegram_webhook_payload, run_backtest_payload
+from entry import _env_binding, _telegram_webhook_payload, run_backtest_payload
 
 
 def test_worker_backtest_endpoint_runs_research_engine():
@@ -54,3 +54,15 @@ def test_telegram_webhook_payload_rejects_invalid_secret():
         assert "TELEGRAM_WEBHOOK_SECRET" in str(error)
     else:
         raise AssertionError("invalid Telegram webhook secret must be rejected")
+
+
+
+def test_worker_environment_binding_supports_mapping_access():
+    assert _env_binding({"TELEGRAM_BOT_TOKEN": "token-value"}, "TELEGRAM_BOT_TOKEN") == "token-value"
+
+
+def test_worker_environment_binding_falls_back_to_attributes():
+    class Environment:
+        TELEGRAM_WEBHOOK_SECRET = "secret-value"
+
+    assert _env_binding(Environment(), "TELEGRAM_WEBHOOK_SECRET") == "secret-value"
