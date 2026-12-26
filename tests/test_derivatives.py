@@ -133,3 +133,18 @@ def test_bsm_implied_volatility_round_trip(right):
 def test_bsm_implied_volatility_rejects_arbitrage_violating_quote():
     with pytest.raises(ValueError, match="no-arbitrage"):
         implied_volatility_black_scholes_merton(200, 100, 100, 1, 0.05, 0, "call")
+
+
+@pytest.mark.parametrize("rate", [float("nan"), float("inf"), float("-inf")])
+def test_black76_implied_volatility_rejects_non_finite_rate(rate):
+    with pytest.raises(ValueError, match="risk_free_rate"):
+        implied_volatility_black76(7.9655674554, 100, 100, 1, rate, "call")
+
+
+@pytest.mark.parametrize("iterations", [True, 0, -1, 1.5, "10"])
+def test_black76_implied_volatility_rejects_invalid_iteration_count(iterations):
+    with pytest.raises(ValueError, match="max_iterations"):
+        implied_volatility_black76(
+            7.9655674554, 100, 100, 1, 0.0, "call",
+            max_iterations=iterations,
+        )
