@@ -157,8 +157,9 @@ def _telegram_webhook_payload(secret: str) -> dict:
 
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
-        token = getattr(env, "TELEGRAM_BOT_TOKEN", None)
-        secret = getattr(env, "TELEGRAM_WEBHOOK_SECRET", None)
+        runtime_env = self.env
+        token = getattr(runtime_env, "TELEGRAM_BOT_TOKEN", None)
+        secret = getattr(runtime_env, "TELEGRAM_WEBHOOK_SECRET", None)
         if not token or not secret:
             raise RuntimeError("Telegram webhook secrets are not configured")
 
