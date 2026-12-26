@@ -12,23 +12,79 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
 
 function renderWorkspace(email: string) {
   root!.innerHTML = `
-    <main class="app">
-      <div class="topline">
-        <span class="name">autonomous-trading-bot</span>
-        <div class="account">
-          <span>${escapeHtml(email)}</span>
-          <button id="logout" type="button">Sign out</button>
+    <main class="workspace">
+      <header class="masthead">
+        <a class="wordmark" href="/" aria-label="autonomous-trading-bot home">AT<span>/</span>B</a>
+        <div class="masthead-meta">
+          <span class="product-name">autonomous-trading-bot</span>
+          <span class="account">
+            <span class="account-email">${escapeHtml(email)}</span>
+            <span class="meta-divider" aria-hidden="true"></span>
+            <button id="logout" class="text-button" type="button">Sign out</button>
+          </span>
         </div>
-      </div>
-      <div class="status" aria-live="polite">
-        <div><span>Gateway</span><strong id="gateway">Checking</strong></div>
-        <div><span>Trading engine</span><strong id="engine">Checking</strong></div>
-        <div><span>Order execution</span><strong id="execution">Checking</strong></div>
-      </div>
-      <div class="actions">
-        <span id="updated">—</span>
-        <button id="refresh" type="button">Refresh</button>
-      </div>
+      </header>
+
+      <section class="overview" aria-labelledby="page-title">
+        <div class="section-kicker"><span class="kicker-line"></span> PRIVATE INSTANCE</div>
+        <div class="heading-row">
+          <div>
+            <h1 id="page-title">System status</h1>
+            <p class="intro">Current state of the trading environment.</p>
+          </div>
+          <div class="system-index" aria-hidden="true">SYS <span>—</span> 01</div>
+        </div>
+
+        <div class="status-panel" aria-live="polite">
+          <div class="panel-heading">
+            <span>COMPONENT</span>
+            <span>STATE</span>
+          </div>
+          <div class="status-row" data-component="gateway">
+            <div class="component">
+              <span class="component-index">01</span>
+              <span class="component-name">Gateway</span>
+            </div>
+            <div class="state">
+              <span class="state-mark" aria-hidden="true"></span>
+              <strong id="gateway">Checking</strong>
+            </div>
+          </div>
+          <div class="status-row" data-component="engine">
+            <div class="component">
+              <span class="component-index">02</span>
+              <span class="component-name">Trading engine</span>
+            </div>
+            <div class="state">
+              <span class="state-mark" aria-hidden="true"></span>
+              <strong id="engine">Checking</strong>
+            </div>
+          </div>
+          <div class="status-row" data-component="execution">
+            <div class="component">
+              <span class="component-index">03</span>
+              <span class="component-name">Order execution</span>
+            </div>
+            <div class="state">
+              <span class="state-mark" aria-hidden="true"></span>
+              <strong id="execution">Checking</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-controls">
+          <div class="last-check">
+            <span class="last-check-label">LAST CHECK</span>
+            <time id="updated">—</time>
+          </div>
+          <button id="refresh" class="refresh-button" type="button">
+            <span class="refresh-symbol" aria-hidden="true">↻</span>
+            <span>Refresh status</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="bottom-rule"><span>ATB</span><span>PRIVATE WORKSPACE</span></div>
     </main>`;
 
   const gateway = document.querySelector<HTMLElement>("#gateway")!;
@@ -37,8 +93,14 @@ function renderWorkspace(email: string) {
   const updated = document.querySelector<HTMLElement>("#updated")!;
   const refresh = document.querySelector<HTMLButtonElement>("#refresh")!;
 
+  function setState(element: HTMLElement, value: string, state: "online" | "inactive" | "unknown") {
+    element.textContent = value;
+    element.closest(".status-row")?.setAttribute("data-state", state);
+  }
+
   async function checkStatus() {
     refresh.disabled = true;
+    refresh.classList.add("is-loading");
     try {
       const response = await fetch("/api/health", {
         credentials: "same-origin",
@@ -47,19 +109,25 @@ function renderWorkspace(email: string) {
       });
       if (!response.ok) throw new Error("Health check failed");
       const health = await response.json() as Health;
-      gateway.textContent = health.status === "gateway_online" ? "Online" : "Unavailable";
-      engine.textContent = health.trading_engine === "connected" ? "Connected" : "Not connected";
-      execution.textContent = health.execution === "enabled" ? "Enabled" : "Disabled";
+      setState(gateway, health.status === "gateway_online" ? "Online" : "Unavailable",
+        health.status === "gateway_online" ? "online" : "inactive");
+      setState(engine, health.trading_engine === "connected" ? "Connected" : "Not connected",
+        health.trading_engine === "connected" ? "online" : "inactive");
+      setState(execution, health.execution === "enabled" ? "Enabled" : "Disabled",
+        health.execution === "enabled" ? "online" : "inactive");
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
+      updated.setAttribute("datetime", new Date().toISOString());
     } catch {
-      gateway.textContent = "Unavailable";
-      engine.textContent = "Unknown";
-      execution.textContent = "Unknown";
+      setState(gateway, "Unavailable", "unknown");
+      setState(engine, "Unknown", "unknown");
+      setState(execution, "Unknown", "unknown");
       updated.textContent = "Status unavailable";
+      updated.removeAttribute("datetime");
     } finally {
       refresh.disabled = false;
+      refresh.classList.remove("is-loading");
     }
   }
 
@@ -76,14 +144,23 @@ function renderWorkspace(email: string) {
 
 function renderLogin(message = "") {
   root!.innerHTML = `
-    <main class="app login">
-      <div class="name">autonomous-trading-bot</div>
-      <form id="login-form">
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>
-        <p id="login-error" role="alert">${escapeHtml(message)}</p>
-        <button id="login-submit" type="submit">Sign in</button>
-      </form>
+    <main class="login-shell">
+      <header class="login-brand">
+        <span class="wordmark">AT<span>/</span>B</span>
+        <span class="product-name">autonomous-trading-bot</span>
+      </header>
+      <section class="login-content">
+        <div class="section-kicker"><span class="kicker-line"></span> PRIVATE INSTANCE</div>
+        <h1>Sign in</h1>
+        <p class="intro">Enter your workspace password to continue.</p>
+        <form id="login-form">
+          <label for="password">WORKSPACE PASSWORD</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>
+          <p id="login-error" role="alert">${escapeHtml(message)}</p>
+          <button id="login-submit" type="submit">Continue <span aria-hidden="true">→</span></button>
+        </form>
+      </section>
+      <div class="bottom-rule"><span>ATB</span><span>PRIVATE WORKSPACE</span></div>
     </main>`;
 
   const form = document.querySelector<HTMLFormElement>("#login-form")!;
@@ -94,7 +171,7 @@ function renderLogin(message = "") {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     button.disabled = true;
-    button.textContent = "Checking";
+    button.textContent = "Checking…";
     error.textContent = "";
     try {
       const response = await fetch("/api/auth/login", {
@@ -122,7 +199,7 @@ function renderLogin(message = "") {
       error.textContent = "Authentication service is unavailable.";
     } finally {
       button.disabled = false;
-      button.textContent = "Sign in";
+      button.innerHTML = 'Continue <span aria-hidden="true">→</span>';
       input.focus();
     }
   });
@@ -144,10 +221,10 @@ async function boot() {
     renderWorkspace(session.email);
   } catch {
     root!.innerHTML = `
-      <main class="app failure">
-        <div class="name">autonomous-trading-bot</div>
-        <p>Gateway unavailable</p>
-        <button id="retry" type="button">Retry</button>
+      <main class="login-shell failure">
+        <header class="login-brand"><span class="wordmark">AT<span>/</span>B</span><span class="product-name">autonomous-trading-bot</span></header>
+        <section class="login-content"><h1>Connection unavailable</h1><p class="intro">The gateway could not be reached.</p><button id="retry" class="primary-button" type="button">Try again <span aria-hidden="true">→</span></button></section>
+        <div class="bottom-rule"><span>ATB</span><span>PRIVATE WORKSPACE</span></div>
       </main>`;
     document.querySelector<HTMLButtonElement>("#retry")!.addEventListener("click", () => void boot());
   }
