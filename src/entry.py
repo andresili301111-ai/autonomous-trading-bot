@@ -13,7 +13,7 @@ try:
 except ModuleNotFoundError as error:
     # The Workers SDK requires the JavaScript runtime. Keep pure engine tests
     # runnable under CPython without changing the deployed Workers behavior.
-    if error.name != "js":
+    if error.name not in ("workers", "js"):
         raise
 
     class WorkerEntrypoint:
