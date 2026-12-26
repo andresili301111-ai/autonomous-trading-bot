@@ -254,6 +254,33 @@ def main() -> int:
             print(f"FAIL okx-{kind}: {error}")
 
     try:
+        surface_query = urlencode({"uly": "BTC-USD", "limit": 100})
+        surface_status, surface = json_get(
+            BASE + "/derivatives/options/surface?" + surface_query
+        )
+        points = surface.get("points", [])
+        quoted = [
+            point for point in points
+            if point.get("implied_volatility") not in (None, "")
+        ]
+        if (
+            surface_status != 200
+            or surface.get("ok") is not True
+            or surface.get("data_mode") != "live_exchange_option_surface"
+            or not quoted
+        ):
+            raise RuntimeError(f"OKX live option IV surface returned no real quotes: {surface}")
+        if surface.get("interpolation") is not False or surface.get("extrapolation") is not False:
+            raise RuntimeError("option surface must not interpolate or extrapolate missing exchange quotes")
+        print(
+            f"PASS okx-option-surface: {len(quoted)} live exchange IV observations; "
+            "no interpolation or synthetic quotes"
+        )
+    except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
+        failures.append(("okx-option-surface", str(error)))
+        print(f"FAIL okx-option-surface: {error}")
+
+    try:
         request = Request(BASE + "/api/overview")
         try:
             with urlopen(request, timeout=15) as response:
