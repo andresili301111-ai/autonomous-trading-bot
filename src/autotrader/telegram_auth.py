@@ -48,3 +48,24 @@ def validate_init_data(
     if not hmac.compare_digest(user_id, str(allowed_user_id)):
         raise PermissionError("This Telegram account is not authorized")
     return {"id": user_id, "first_name": str(user.get("first_name", "")), "auth_date": auth_date}
+
+def is_owner_private_message(message: object, allowed_user_id: str) -> bool:
+    """Accept only a direct private chat whose sender and chat are the owner."""
+    if not isinstance(message, dict) or not allowed_user_id:
+        return False
+    sender = message.get("from")
+    chat = message.get("chat")
+    if not isinstance(sender, dict) or not isinstance(chat, dict):
+        return False
+    if chat.get("type") != "private":
+        return False
+    sender_id = str(sender.get("id", ""))
+    chat_id = str(chat.get("id", ""))
+    owner_id = str(allowed_user_id)
+    return (
+        bool(sender_id)
+        and bool(chat_id)
+        and hmac.compare_digest(sender_id, owner_id)
+        and hmac.compare_digest(chat_id, owner_id)
+    )
+
