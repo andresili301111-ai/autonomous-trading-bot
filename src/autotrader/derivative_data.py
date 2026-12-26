@@ -112,7 +112,7 @@ async def fetch_okx_derivatives_catalogue(
     """Discover every available OKX EEA derivatives family and count live instruments.
 
     The underlying endpoint is the source of families. Instruments are requested
-    in batches of at most five families, as supported by OKX. Counts are based on
+    one family at a time because the EEA endpoint rejects family lists. Counts are based on
     instrument state, not ticker presence or a hard-coded BTC family.
     """
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
