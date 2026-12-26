@@ -11,8 +11,8 @@ from enum import Enum
 
 from autotrader.contracts import OrderIntent, Side
 
-ZERO = Decimal("0")
-ONE = Decimal("1")
+ZERO = Decimal(0)
+ONE = Decimal(1)
 
 
 def _finite_positive(name: str, value: Decimal) -> None:
