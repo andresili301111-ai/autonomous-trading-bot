@@ -69,6 +69,7 @@ def main() -> int:
             if (
                 set(current.get("providers", [])) == expected_providers
                 and "black_scholes_merton" in research
+                and "multi_asset_pretrade_risk" in research
                 and {"okx_options", "okx_futures"}.issubset(derivative_feeds)
             ):
                 deployment_ready = True
@@ -150,6 +151,42 @@ def main() -> int:
         except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
             failures.append((path, str(error)))
             print(f"FAIL {path}: {error}")
+
+    risk_payload = {
+        "policy": {
+            "max_order_notional": "5000", "max_gross_exposure": "20000",
+            "max_leverage": "3", "max_margin_utilization": "0.65",
+            "max_daily_loss_fraction": "0.05", "max_drawdown_fraction": "0.15",
+            "max_abs_delta_notional": "10000", "max_abs_option_vega": "500",
+            "max_abs_option_gamma": "100", "max_open_positions": 8,
+            "allow_margin": True, "allow_futures": True,
+            "allow_perpetuals": True, "allow_options": True,
+        },
+        "state": {
+            "equity": "10000", "free_collateral": "7000",
+            "initial_margin": "1000", "maintenance_margin": "300",
+            "gross_exposure": "5000", "net_delta_notional": "1000",
+            "option_vega": "20", "option_gamma": "2",
+            "daily_loss_fraction": "0.01", "drawdown_fraction": "0.02",
+            "open_positions_count": 2,
+        },
+        "proposal": {
+            "product": "future", "side": "buy", "quantity": "1",
+            "order_notional": "1000", "initial_margin_change": "200",
+            "gross_exposure_change": "1000", "delta_notional_change": "1000",
+            "option_vega_change": "0", "option_gamma_change": "0",
+            "current_instrument_quantity": "0", "reduce_only": False,
+            "opens_new_position": True,
+        },
+    }
+    try:
+        status, result = json_post(BASE + "/risk/pretrade", risk_payload)
+        if status != 200 or result.get("ok") is not True or result.get("allowed") is not True:
+            raise RuntimeError(f"pre-trade risk approval returned invalid result: {result}")
+        print("PASS /risk/pretrade: multi-asset policy and account state evaluated")
+    except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
+        failures.append(("risk-pretrade", str(error)))
+        print(f"FAIL risk-pretrade: {error}")
 
     for kind, family in (("future", "BTC-USD"), ("option", "BTC-USD"), ("perpetual", "BTC-USDT")):
         try:
