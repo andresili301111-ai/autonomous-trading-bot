@@ -12,8 +12,10 @@ from optional external engines and broker gateways.
 - Deterministic single-symbol, long-only event-driven backtester.
 - Next-bar-open fills to avoid same-bar look-ahead execution.
 - Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
-- Explicit breakeven trade classification; win rate excludes breakeven trades.
-- Configurable pre-trade notional, daily-loss, drawdown, and open-position checks.
+- Breakeven classification, average win/loss, expectancy, break-even win rate,
+  payoff ratio, and profit factor.
+- Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
+  checks (long-only).
 - Stop-distance position sizing with explicit costs, multiplier, and lot step.
 - Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
   and maximum drawdown calculations.
@@ -48,8 +50,9 @@ they are not yet wired into the backtest execution loop. Risk limits and sizing
 inputs must be supplied explicitly. Historical risk metrics are estimates, not
 guarantees. No broker connection or real order submission is implemented.
 
-See `docs/RISK_ARCHITECTURE.md`, `TESTING.md`, `RUNBOOK.md`, and
-`docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions and acceptance gates.
+See `ARCHITECTURE.md`, `docs/RISK_ARCHITECTURE.md`, `TESTING.md`,
+`RUNBOOK.md`, and `docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions
+and acceptance gates.
 
 ## Development
 
