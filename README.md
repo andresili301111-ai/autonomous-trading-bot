@@ -31,8 +31,9 @@ the deployed Worker received geo/WAF denials from those services. They are not
 reported as connected or substituted with another venue's data.
 
 These are public market-data integrations over REST. Persistent WebSocket
-streams and authenticated exchange-account connections are not yet
-implemented. Derivatives discovery is currently read-only on OKX EEA for
+streams are not yet implemented. One authenticated, read-only OKX account
+adapter is implemented for balances, account configuration, positions and
+pending orders; no exchange order endpoint is called by this adapter. Derivatives discovery is currently read-only on OKX EEA for
 futures, perpetual swaps and options. The feed merges live instrument
 metadata with exchange tickers; a missing ticker remains null rather than
 being synthesized. The live snapshot endpoint also retrieves exchange ticker,
@@ -56,8 +57,10 @@ only in a private chat. Other users are ignored. Commands:
 
 - /start — owner welcome and Mini App button
 - /app — open the Mini App
-- /status — service and connection status
-- /markets — connected public market-data venues
+- /status — service and configured API-credential status
+- /markets — live public spot market-data venues
+- /derivatives — live OKX EEA futures, perpetual and options catalogue
+- /account — authenticated OKX account snapshot (read-only key only)
 - /help — command list
 
 
@@ -100,7 +103,8 @@ Additional endpoints:
 - POST /quant/option/black76
 - POST /quant/option/black-scholes
 - POST /quant/option/american-binomial
-- POST /quant/option/implied-volatility — Black-76 IV inversion-bsm
+- POST /quant/option/implied-volatility — Black-76 implied-volatility inversion
+- POST /quant/option/implied-volatility-bsm — Black-Scholes-Merton implied-volatility inversion
 - POST /quant/option/portfolio-stress
 - POST /quant/option/implied-volatility
 - POST /quant/futures/pnl
@@ -116,8 +120,8 @@ presented as live execution, and the live order router remains disabled.
 - GET /health — service and configuration status.
 - GET /engine/capabilities — implemented capabilities.
 - GET /market-data/providers — public market-data adapters (ten configured venues; availability is checked by live smoke tests).
-- GET /market-data/klines?exchange=bybit&symbol=BTCUSDT&interval=1m&limit=100 — live public OHLCV.
-- GET /api/market-data?exchange=binance&symbol=BTCUSDT&interval=1m&limit=100 — same market data, owner-authenticated for Mini App use.
+- GET /market-data/klines?exchange=mexc&symbol=BTCUSDT&interval=1m&limit=100 — live public OHLCV.
+- GET /api/market-data?exchange=mexc&symbol=BTCUSDT&interval=1m&limit=100 — same market data, owner-authenticated for Mini App use.
 - GET /api/overview — owner-authenticated service and connection status.
 - GET /api/account/okx — owner-authenticated live OKX balances, positions,
   account configuration and pending orders (read-only API key).
@@ -153,13 +157,13 @@ per-chat menu button.
 
 ## Live trading boundary
 
-**Authenticated exchange accounts and real order execution are not yet
-implemented.** The ten adapters above provide public market data only. They
-do not read private balances, create/cancel orders, or manage live positions.
-Those functions require exchange-specific credentials, signed private API
-requests, precision and lot-size rules, idempotency, reconciliation, and an
-explicitly approved strategy/risk configuration. Never grant withdrawal
-permission to a trading API key.
+**Real order execution is not yet implemented.** The ten spot adapters above
+provide public market data only. The OKX private adapter reads account state
+but does not create/cancel orders or manage live positions. A production order
+router still requires exchange-specific order signing, exact tick/lot and
+contract rules, idempotency, fill reconciliation, venue margin tiers, and an
+explicitly approved numerical strategy/risk configuration. Never grant
+withdrawal permission to a trading API key.
 
 Historical backtesting remains a separate research function. It must not be
 presented as live execution or as proof of profitability. No live order route
@@ -175,5 +179,5 @@ Python 3.12+:
 
 Cloudflare build validation runs Python tests, Ruff, and a Python Worker dry
 run. The deployment command also runs real HTTP smoke checks against the
-deployed Worker the exchange public APIs, live derivative order books, mark/index prices,
-funding, open interest, and option Greeks.
+deployed Worker and the exchange public APIs, including live derivative order
+books, mark/index prices, funding, open interest and option Greeks.
