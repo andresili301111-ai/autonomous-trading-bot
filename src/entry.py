@@ -328,6 +328,17 @@ class Default(WorkerEntrypoint):
             except RuntimeError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
 
+        if path == "/derivatives/catalogue" and method == "GET":
+            query = parse_qs(parsed.query)
+            try:
+                limit = int(query.get("limit", ["2000"])[0])
+                catalogue = await derivative_data.fetch_okx_derivatives_catalogue(limit=limit)
+                return Response.json({"ok": True, **catalogue})
+            except ValueError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+            except RuntimeError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=502)
+
         if path == "/derivatives/options/surface" and method == "GET":
             query = parse_qs(parsed.query)
             try:
@@ -762,19 +773,13 @@ class Default(WorkerEntrypoint):
                 reply = "Live public spot market data: " + ", ".join(exchange_data.SUPPORTED_EXCHANGES)
             elif command == "/derivatives":
                 try:
-                    derivative_counts = []
-                    for kind, family in (
-                        ("future", "BTC-USDT"),
-                        ("perpetual", "BTC-USDT"),
-                        ("option", "BTC-USD"),
-                    ):
-                        markets = await derivative_data.fetch_okx_markets(
-                            kind, family, limit=200
-                        )
-                        derivative_counts.append(
-                            f"{kind}: {markets['count']} live instruments"
-                        )
-                    reply = "OKX EEA public derivatives catalogue\n" + "\n".join(derivative_counts)
+                    catalogue = await derivative_data.fetch_okx_derivatives_catalogue(limit=2000)
+                    derivative_counts = [
+                        f"{product['kind']}: {product['live_count']} live instruments "
+                        f"across {product['families_count']} families"
+                        for product in catalogue["products"]
+                    ]
+                    reply = "OKX EEA public derivatives catalogue (all discovered families)\n" + "\n".join(derivative_counts)
                 except (RuntimeError, ValueError):
                     reply = "OKX derivatives data is temporarily unavailable. No substitute data was used."
             elif command == "/account":
