@@ -8,6 +8,7 @@ from autotrader.paper import initial_paper_state, process_paper_bar, validate_pa
 CONFIG = {
     "symbol": "BTCUSDT",
     "interval": "1m",
+    "strategy": "sma_cross",
     "fast_period": 1,
     "slow_period": 2,
     "quantity": "1",
@@ -88,3 +89,14 @@ def test_warmup_seeds_indicators_without_creating_historical_trades():
     assert state["position_quantity"] == "0"
     assert state["previous_fast"] is not None
     assert state["previous_slow"] is not None
+
+
+def test_paper_session_requires_explicit_strategy():
+    config = dict(CONFIG)
+    del config["strategy"]
+    try:
+        validate_paper_config(config)
+    except ValueError as error:
+        assert "strategy" in str(error)
+    else:
+        raise AssertionError("strategy selection must be explicit")
