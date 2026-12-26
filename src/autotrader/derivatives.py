@@ -156,6 +156,12 @@ class OptionGreeksExposure:
     theta_per_day: float
     rho: float
 
+    def __post_init__(self) -> None:
+        if any(not isfinite(value) for value in (
+            self.delta, self.gamma, self.vega, self.theta_per_day, self.rho
+        )):
+            raise ValueError("option Greek exposures must be finite")
+
 
 def aggregate_option_greeks(positions: list[dict]) -> OptionGreeksExposure:
     """Aggregate provider/model Greeks using signed quantity and contract multiplier.
