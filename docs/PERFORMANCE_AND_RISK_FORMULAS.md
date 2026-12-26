@@ -111,12 +111,13 @@ Implemented in this increment:
 - Stop-distance position sizing with explicit multiplier, costs, and lot step.
 - Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
   and maximum drawdown.
-- Breakeven trade classification in the backtest.
+- Breakeven trade classification and trade expectancy statistics.
 
 Still deferred: multi-symbol portfolio accounting, partial fills, market impact,
 funding/borrow, corporate actions, exchange calendars, intrabar fills, margin,
-multi-currency conversion, external cash-flow adjusted returns, walk-forward
-orchestration, paper trading, broker integration, and durable key revocation.
+multi-currency conversion, external cash-flow adjusted returns, CAGR
+calculation, walk-forward orchestration, paper trading, broker integration,
+and durable key revocation.
 
 ## Sources
 
