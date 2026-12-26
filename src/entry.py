@@ -309,7 +309,11 @@ class Default(WorkerEntrypoint):
             chat = message.get("chat") or {}
             chat_id = chat.get("id")
             sender_id = str(sender.get("id", ""))
-            if chat.get("type") != "private" or not hmac.compare_digest(sender_id, str(allowed_user_id)):
+            if (
+                chat.get("type") != "private"
+                or not hmac.compare_digest(sender_id, str(allowed_user_id))
+                or not hmac.compare_digest(str(chat_id or ""), str(allowed_user_id))
+            ):
                 return Response.json({"ok": True, "ignored": True})
             claim = await self.env.DB.prepare(
                 "INSERT OR IGNORE INTO telegram_updates (update_id, processed_at) VALUES (?, ?)"
@@ -375,13 +379,16 @@ class Default(WorkerEntrypoint):
                         f"https://api.telegram.org/bot{token}/setMyCommands",
                         method="POST",
                         headers={"Content-Type": "application/json"},
-                        body=json.dumps({"commands": [
-                            {"command": "start", "description": "Open private market monitor"},
-                            {"command": "app", "description": "Open mini app"},
-                            {"command": "status", "description": "Service status"},
-                            {"command": "markets", "description": "Connected exchanges"},
-                            {"command": "help", "description": "Show commands"},
-                        ]}),
+                        body=json.dumps({
+                            "scope": {"type": "chat", "chat_id": chat_id},
+                            "commands": [
+                                {"command": "start", "description": "Open private market monitor"},
+                                {"command": "app", "description": "Open mini app"},
+                                {"command": "status", "description": "Service status"},
+                                {"command": "markets", "description": "Connected exchanges"},
+                                {"command": "help", "description": "Show commands"},
+                            ],
+                        }),
                     )
                     await pyfetch(
                         f"https://api.telegram.org/bot{token}/setChatMenuButton",
