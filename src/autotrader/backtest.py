@@ -5,8 +5,8 @@ This module is a research simulator only: it never connects to a broker.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
