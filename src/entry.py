@@ -237,7 +237,7 @@ class Default(WorkerEntrypoint):
                     "running_sessions": int(_field(row, "count")),
                     "live_orders": "disabled",
                     "server_time": datetime.now(timezone.utc).isoformat(),
-                }, headers={"cache-control": "no-store"})
+                })
             except PermissionError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=401)
 
