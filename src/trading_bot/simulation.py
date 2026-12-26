@@ -62,7 +62,7 @@ class BacktestEngine:
 
     @property
     def engine_name(self) -> str:
-        return "internal-ohclv"
+        return "internal-ohlcv"
 
     def run(self, bars: Sequence[OHLCVBar], strategy: Strategy) -> BacktestResult:
         if len(bars) < 2:
