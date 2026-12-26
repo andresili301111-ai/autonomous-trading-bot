@@ -161,22 +161,11 @@ async def fetch_okx_derivatives_catalogue(
 
         instruments = []
         unavailable_families = []
-        # The EEA endpoint requires exactly one instFamily per request. The
-        # underlying catalogue can include families that EEA does not expose.
-        for family in families:
-            try:
-                instrument_payload = await get_json(
-                    "/api/v5/public/instruments",
-                    {"instType": inst_type, "instFamily": family},
-                )
-            except RuntimeError as error:
-                if "Parameter instFamily error" not in str(error):
-                    raise
-                unavailable_families.append({
-                    "family": family,
-                    "reason": "not_available_in_okx_eea_instruments_catalogue",
-                })
-                continue
+        if inst_type in ("FUTURES", "SWAP"):
+            # OKX permits an unfiltered public instruments catalogue for these types.
+            instrument_payload = await get_json(
+                "/api/v5/public/instruments", {"instType": inst_type}
+            )
             rows = instrument_payload.get("data")
             if not isinstance(rows, list):
                 raise RuntimeError(f"OKX returned an invalid instruments collection for {inst_type}")
@@ -184,10 +173,45 @@ async def fetch_okx_derivatives_catalogue(
                 row for row in rows
                 if isinstance(row, dict) and row.get("instId")
             )
-        resolved_families = [
-            family for family in families
-            if family not in {item["family"] for item in unavailable_families}
-        ]
+            resolved_families = sorted({
+                str(row.get("instFamily") or row.get("uly") or "").upper()
+                for row in instruments
+                if row.get("instFamily") or row.get("uly")
+            })
+            resolved_set = set(resolved_families)
+            unavailable_families = [
+                {
+                    "family": family,
+                    "reason": "not_available_in_okx_eea_instruments_catalogue",
+                }
+                for family in families
+                if family not in resolved_set
+            ]
+        else:
+            # OPTION requires instFamily; request one family per call.
+            resolved_families = []
+            for family in families:
+                try:
+                    instrument_payload = await get_json(
+                        "/api/v5/public/instruments",
+                        {"instType": inst_type, "instFamily": family},
+                    )
+                except RuntimeError as error:
+                    if "Parameter instFamily error" not in str(error):
+                        raise
+                    unavailable_families.append({
+                        "family": family,
+                        "reason": "not_available_in_okx_eea_instruments_catalogue",
+                    })
+                    continue
+                rows = instrument_payload.get("data")
+                if not isinstance(rows, list):
+                    raise RuntimeError(f"OKX returned an invalid instruments collection for {inst_type}")
+                resolved_families.append(family)
+                instruments.extend(
+                    row for row in rows
+                    if isinstance(row, dict) and row.get("instId")
+                )
 
         ticker_by_id = {}
         if families:
