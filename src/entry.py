@@ -676,7 +676,46 @@ class Default(WorkerEntrypoint):
                     "Live order execution: not implemented"
                 )
             elif command == "/markets":
-                reply = "Live public market data: " + ", ".join(exchange_data.SUPPORTED_EXCHANGES)
+                reply = "Live public spot market data: " + ", ".join(exchange_data.SUPPORTED_EXCHANGES)
+            elif command == "/derivatives":
+                try:
+                    derivative_counts = []
+                    for kind, family in (
+                        ("future", "BTC-USDT"),
+                        ("perpetual", "BTC-USDT"),
+                        ("option", "BTC-USD"),
+                    ):
+                        markets = await derivative_data.fetch_okx_markets(
+                            kind, family, limit=200
+                        )
+                        derivative_counts.append(
+                            f"{kind}: {markets['count']} live instruments"
+                        )
+                    reply = "OKX EEA public derivatives catalogue\\n" + "\\n".join(derivative_counts)
+                except (RuntimeError, ValueError):
+                    reply = "OKX derivatives data is temporarily unavailable. No substitute data was used."
+            elif command == "/account":
+                try:
+                    account = await okx_private.fetch_okx_account_snapshot(self.env)
+                    balance_rows = account.get("balances") or []
+                    equity = (
+                        balance_rows[0].get("totalEq")
+                        if balance_rows and isinstance(balance_rows[0], dict)
+                        else None
+                    )
+                    equity_text = str(equity) if equity not in (None, "") else "not supplied by exchange"
+                    reply = (
+                        "OKX account (live, read-only)\\n"
+                        f"Total equity: {equity_text}\\n"
+                        f"Open positions: {len(account.get('positions', []))}\\n"
+                        f"Pending orders: {len(account.get('pending_orders', []))}\\n"
+                        "Order execution: disabled"
+                    )
+                except RuntimeError as error:
+                    if str(error) == "okx_api_credentials_not_configured":
+                        reply = "OKX account is not connected. Configure a read-only API key, secret and passphrase in Cloudflare Worker secrets."
+                    else:
+                        reply = "OKX account data is unavailable. Check the read-only API key permissions and exchange connectivity."
             else:
                 reply = "Unknown command. Send /help to see available commands."
             from pyodide.http import pyfetch
@@ -704,7 +743,9 @@ class Default(WorkerEntrypoint):
                                 {"command": "start", "description": "Open private market monitor"},
                                 {"command": "app", "description": "Open mini app"},
                                 {"command": "status", "description": "Service status"},
-                                {"command": "markets", "description": "Connected exchanges"},
+                                {"command": "markets", "description": "Live spot market feeds"},
+                                {"command": "derivatives", "description": "Live futures and options catalogue"},
+                                {"command": "account", "description": "Read-only exchange account"},
                                 {"command": "help", "description": "Show commands"},
                             ],
                         }),
