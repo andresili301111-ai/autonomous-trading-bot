@@ -60,7 +60,7 @@ def annualized_portfolio_volatility(
     covariance: Sequence[Sequence[float]],
     periods_per_year: int,
 ) -> float:
-    if isinstance(periods_per_year, bool) or periods_per_year < 1:
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or periods_per_year < 1:
         raise ValueError("periods_per_year must be a positive integer")
     return sqrt(portfolio_variance(weights, covariance) * periods_per_year)
 
