@@ -54,11 +54,19 @@ class MovingAverageCross:
             crossed_down = self._previous_fast >= self._previous_slow and fast < slow
             if crossed_up and not self._in_position:
                 intents.append(OrderIntent(self.symbol, Side.BUY, self.quantity, "SMA bullish crossover"))
-                self._in_position = True
             elif crossed_down and self._in_position:
                 intents.append(OrderIntent(self.symbol, Side.SELL, self.quantity, "SMA bearish crossover"))
-                self._in_position = False
 
         self._previous_fast = fast
         self._previous_slow = slow
         return tuple(intents)
+
+    def on_fill(self, fill: object) -> None:
+        """Synchronize position state only after the engine accepts a simulated fill."""
+        if getattr(fill, "symbol", None) != self.symbol:
+            return
+        side = getattr(fill, "side", None)
+        if side is Side.BUY:
+            self._in_position = True
+        elif side is Side.SELL:
+            self._in_position = False
