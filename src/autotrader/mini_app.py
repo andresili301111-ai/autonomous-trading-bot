@@ -98,13 +98,7 @@ button.quiet{height:30px;padding:0 10px;background:transparent;color:var(--muted
      $("service").textContent="Online";
      $("feeds").textContent=String(overview.market_data_exchanges.length);
      $("server-time").textContent=new Date(overview.server_time).toLocaleTimeString();
-     $("account").textContent=overview.exchange_accounts==="not_configured"?"Not configured":"Checking";
-     try{
-       const account=await get("/api/account/okx");
-       $("account").textContent="Connected · "+account.balances.length+" assets · "+account.positions.length+" positions";
-     }catch(accountError){
-       $("account").textContent=overview.exchange_accounts==="not_configured"?"Not configured":"Unavailable";
-     }
+     $("account").textContent=overview.exchange_accounts==="not_configured"?"Not configured":"Ready to load";
    }catch(error){
      $("connection").textContent="UNAVAILABLE";
      $("error").textContent=error.message;
