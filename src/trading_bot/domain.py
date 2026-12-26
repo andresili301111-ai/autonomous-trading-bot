@@ -5,14 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from enum import StrEnum
+from enum import Enum
 
 
 class DomainValidationError(ValueError):
     """Raised when market data violates the canonical domain contract."""
 
 
-class BarInterval(StrEnum):
+class BarInterval(str, Enum):
     MINUTE_1 = "1m"
     MINUTE_5 = "5m"
     MINUTE_15 = "15m"
