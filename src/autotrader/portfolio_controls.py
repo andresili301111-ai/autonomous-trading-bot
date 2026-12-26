@@ -93,11 +93,16 @@ class PortfolioState:
     def __post_init__(self) -> None:
         for name in (
             "equity", "free_collateral", "initial_margin", "maintenance_margin",
-            "gross_exposure", "net_delta_notional", "option_vega", "option_gamma",
+            "gross_exposure",
         ):
             _finite(name, getattr(self, name), minimum=ZERO)
-        _fraction("daily_loss_fraction", self.daily_loss_fraction) if self.daily_loss_fraction else None
-        _fraction("drawdown_fraction", self.drawdown_fraction) if self.drawdown_fraction else None
+        for name in ("net_delta_notional", "option_vega", "option_gamma"):
+            _finite(name, getattr(self, name))
+        for name in ("daily_loss_fraction", "drawdown_fraction"):
+            value = getattr(self, name)
+            _finite(name, value)
+            if not ZERO <= value <= ONE:
+                raise ValueError(f"{name} must be between 0 and 1 inclusive")
         if isinstance(self.open_positions_count, bool) or not isinstance(self.open_positions_count, int) or self.open_positions_count < 0:
             raise ValueError("open_positions_count must be a non-negative integer")
 
@@ -108,7 +113,8 @@ class OrderProposal:
     side: OrderSide | str
     quantity: Decimal
     order_notional: Decimal
-    estimated_initial_margin: Decimal
+    initial_margin_change: Decimal
+    gross_exposure_change: Decimal
     delta_notional_change: Decimal
     option_vega_change: Decimal
     option_gamma_change: Decimal
@@ -119,9 +125,12 @@ class OrderProposal:
     def __post_init__(self) -> None:
         object.__setattr__(self, "product", ProductType(self.product))
         object.__setattr__(self, "side", OrderSide(self.side))
-        for name in ("quantity", "order_notional", "estimated_initial_margin"):
+        if not isinstance(self.reduce_only, bool) or not isinstance(self.opens_new_position, bool):
+            raise ValueError("reduce_only and opens_new_position must be booleans")
+        for name in ("quantity", "order_notional"):
             _finite(name, getattr(self, name), minimum=Decimal("0.00000001"))
         for name in (
+            "initial_margin_change", "gross_exposure_change",
             "delta_notional_change", "option_vega_change",
             "option_gamma_change", "current_instrument_quantity",
         ):
@@ -172,9 +181,13 @@ class PortfolioRiskEngine:
         if proposal.product is ProductType.OPTION and not self.policy.allow_options:
             reasons.append("options trading is disabled by policy")
 
-        projected_gross = state.gross_exposure + proposal.order_notional
-        projected_margin = state.initial_margin + proposal.estimated_initial_margin
+        projected_gross = state.gross_exposure + proposal.gross_exposure_change
+        projected_margin = state.initial_margin + proposal.initial_margin_change
         margin_utilization = projected_margin / state.equity if state.equity > ZERO else ONE
+        if projected_gross < ZERO:
+            reasons.append("projected gross exposure is inconsistent with current account state")
+        if projected_margin < ZERO:
+            reasons.append("projected initial margin is inconsistent with current account state")
         projected_delta = state.net_delta_notional + proposal.delta_notional_change
         projected_vega = state.option_vega + proposal.option_vega_change
         projected_gamma = state.option_gamma + proposal.option_gamma_change
@@ -185,7 +198,7 @@ class PortfolioRiskEngine:
             reasons.append("projected gross exposure exceeds policy limit")
         if margin_utilization > self.policy.max_margin_utilization:
             reasons.append("projected margin utilization exceeds policy limit")
-        if proposal.estimated_initial_margin > state.free_collateral:
+        if proposal.initial_margin_change > state.free_collateral:
             reasons.append("insufficient free collateral for venue-estimated initial margin")
         if state.equity > ZERO and projected_gross / state.equity > self.policy.max_leverage:
             reasons.append("projected gross leverage exceeds policy limit")
@@ -197,6 +210,9 @@ class PortfolioRiskEngine:
             reasons.append("projected absolute option gamma exceeds policy limit")
         if proposal.opens_new_position and state.open_positions_count >= self.policy.max_open_positions:
             reasons.append("maximum open position count reached")
+        signed_quantity = proposal.quantity if proposal.side is OrderSide.BUY else -proposal.quantity
+        if proposal.product is ProductType.SPOT and proposal.current_instrument_quantity + signed_quantity < ZERO:
+            reasons.append("spot sale exceeds available base-asset inventory")
 
         if mode is RiskMode.HALTED:
             reasons.append("account risk state is halted")
