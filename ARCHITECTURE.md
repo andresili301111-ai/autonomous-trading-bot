@@ -8,7 +8,7 @@
 - `strategies.py`: example moving-average research strategy only.
 - `backtest.py`: deterministic single-symbol, long-only simulator with
   next-bar-open fills, optional bar-volume participation cap, FIFO accounting,
-  and performance metrics.
+  and performance metrics. Unfilled orders at the end of a run are returned explicitly.
 - `risk.py`: explicit-input pre-trade risk checks and stop-distance sizing.
 - `analytics.py`: Decimal return-series risk metrics.
 - `walk_forward.py`: chronological rolling/anchored train/validation/test window splits.
