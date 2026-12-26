@@ -1,4 +1,4 @@
-name = "autonomous-trading-bot-gateway"
+name = "autonomous-trading-bot"
 main = "src/worker/index.js"
 compatibility_date = "2026-12-26"
 
