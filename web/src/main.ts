@@ -1,0 +1,76 @@
+import "./styles.css";
+
+type Session = { authenticated: true; email: string };
+const root = document.querySelector<HTMLDivElement>("#app");
+if (!root) throw new Error("Missing application root");
+
+const svg = (body: string) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";
+const icons: Record<string,string> = {
+  grid:svg('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'),
+  pulse:svg('<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
+  layers:svg('<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>'),
+  shield:svg('<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>'),
+  chart:svg('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 6-7"/>'),
+  clock:svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  lock:svg('<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/>'),
+  exit:svg('<path d="M14 3h7v7M10 14 21 3"/><path d="M19 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6"/>')
+};
+const safe = (value:string) => value.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c] ?? c));
+
+function render(email:string, gateway:boolean) {
+  root!.innerHTML = `
+    <canvas class="cosmos" aria-hidden="true"></canvas><div class="grain"></div>
+    <div class="frame">
+      <aside class="sidebar">
+        <a class="brand" href="#overview"><span class="mark">A<span></span></span><span><b>AUTONOMOUS</b><small>TRADING SYSTEMS</small></span></a>
+        <div class="side-label">PRIVATE WORKSPACE</div>
+        <nav class="nav">
+          <a class="nav-link active" href="#overview">${icons.grid}Overview</a>
+          <a class="nav-link" href="#market">${icons.pulse}Market scope</a>
+          <a class="nav-link" href="#strategies">${icons.layers}Strategies</a>
+          <a class="nav-link" href="#risk">${icons.shield}Risk boundary</a>
+          <a class="nav-link" href="#research">${icons.chart}Research</a>
+          <a class="nav-link" href="#journal">${icons.clock}Event journal</a>
+        </nav>
+        <div class="side-bottom"><div class="private-card">${icons.lock}<span><b>Single-owner access</b><small>Identity verified</small></span><i></i></div><div class="owner"><span>O</span><div><b>Workspace owner</b><small>${safe(email)}</small></div></div></div>
+      </aside>
+      <main class="content" id="overview">
+        <header class="topbar"><div class="crumb">PRIVATE ENVIRONMENT <i>/</i> <b>OVERVIEW</b></div><div class="top-right"><span class="verified">${icons.lock} ACCESS VERIFIED</span><time id="clock">--:--:--</time><a class="exit" href="/cdn-cgi/access/logout" aria-label="Sign out" title="Sign out">${icons.exit}</a></div></header>
+        <section class="hero"><div class="hero-text"><div class="eyebrow"><i></i> AUTONOMOUS SYSTEMS / PRIVATE INSTANCE</div><h1>Observe the market.<br><em>Control the edge.</em></h1><p>A private command environment for research, risk boundaries and future execution.</p></div><div class="orbit-art" aria-hidden="true"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="core"><i></i></div><b class="sat s1"></b><b class="sat s2"></b><b class="sat s3"></b><span>SIGNAL FIELD / STANDBY</span></div></section>
+        <section class="system-strip"><div><small>ACCESS LAYER</small><b><i class="green"></i> VERIFIED</b><span>Cloudflare Access assertion</span></div><div><small>TRADING ENGINE</small><b><i class="dim"></i> NOT CONNECTED</b><span>Research core isolated</span></div><div><small>MARKET FEED</small><b><i class="dim"></i> NO LIVE FEED</b><span>No exchange data simulated</span></div><div><small>GATEWAY API</small><b><i class="${gateway?"green":"amber"}"></i> ${gateway?"RESPONDING":"UNAVAILABLE"}</b><span>Private gateway health check</span></div></section>
+        <section class="section-title" id="market"><div><small>01 / SYSTEM TELEMETRY</small><h2>Live state <span>— awaiting integration</span></h2></div><label>EMPTY BY DESIGN · NO MOCK VALUES</label></section>
+        <section class="metrics"><article class="metric"><div>Portfolio equity <i>${icons.chart}</i></div><strong>—</strong><small>Account connection required</small><footer>ACCOUNT VALUE <b>NOT AVAILABLE</b></footer></article><article class="metric"><div>Daily P&amp;L <i>${icons.pulse}</i></div><strong>—</strong><small>No account performance loaded</small><footer>SESSION RESULT <b>NOT AVAILABLE</b></footer></article><article class="metric"><div>Open positions <i>${icons.layers}</i></div><strong>—</strong><small>Position service not connected</small><footer>EXPOSURE <b>NOT AVAILABLE</b></footer></article><article class="metric accent"><div>Risk utilization <i>${icons.shield}</i></div><strong>—</strong><small>Risk engine not connected</small><footer>INDEPENDENT GUARD <b>NOT VERIFIED</b></footer></article></section>
+        <section class="main-grid"><article class="panel chart" id="research"><header><div><small>02 / RESEARCH FIELD</small><h3>Market structure</h3></div><label>AWAITING DATA</label></header><div class="plot"><div class="plot-grid"></div><b>NO MARKET STREAM</b><footer><span>STREAM DISCONNECTED</span><span>TIME SERIES WILL APPEAR HERE</span></footer></div><div class="legend"><span><i></i> PRICE SERIES <b>NO DATA</b></span><span><i></i> SIGNAL LAYER <b>NO DATA</b></span></div></article>
+          <article class="panel" id="risk"><header><div><small>03 / CAPITAL PROTECTION</small><h3>Risk boundary</h3></div><label class="isolated">◈ ISOLATED</label></header><div class="risk-body"><div class="risk-ring"><div><b>—</b><small>UNVERIFIED</small></div></div><div><b>Independent control plane</b><p>Risk limits will be enforced by the backend, never by browser state.</p></div></div><div class="risk-list"><div><span>Pre-trade validation</span><b>NOT CONNECTED</b></div><div><span>Daily loss boundary</span><b>NOT CONFIGURED</b></div><div><span>Emergency stop</span><b>NOT CONNECTED</b></div></div></article></section>
+        <section class="lower-grid"><article class="panel" id="strategies"><header><div><small>04 / MODEL CONTROL</small><h3>Strategy registry</h3></div><label>EMPTY</label></header><div class="empty">${icons.layers}<b>No strategies connected</b><p>Strategy versions and approval history will appear when the backend registry is integrated.</p></div></article><article class="panel" id="journal"><header><div><small>05 / TRACEABILITY</small><h3>Event journal</h3></div><label>NO EVENTS</label></header><div class="empty">${icons.clock}<b>Waiting for signed system events</b><p>No synthetic trades, alerts or execution records are generated here.</p></div></article></section>
+        <footer class="page-foot"><span>ATB / PRIVATE INSTANCE</span><span>RESEARCH FIRST · RISK ISOLATED · EXECUTION DISABLED</span><span>BUILD 0.1.0</span></footer>
+      </main>
+    </div>`;
+  const clock=document.querySelector<HTMLElement>("#clock");
+  const tick=()=>{if(clock)clock.textContent=new Intl.DateTimeFormat(undefined,{hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(new Date())};tick();window.setInterval(tick,1000);
+  document.querySelectorAll<HTMLAnchorElement>(".nav-link").forEach(a=>a.addEventListener("click",()=>{document.querySelectorAll(".nav-link").forEach(n=>n.classList.remove("active"));a.classList.add("active")}));
+  animateCosmos();
+}
+function animateCosmos(){
+  const canvas=document.querySelector<HTMLCanvasElement>(".cosmos"),ctx=canvas?.getContext("2d");if(!canvas||!ctx)return;
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const nodes=Array.from({length:64},(_,i)=>({x:(i*7919%997)/997,y:(i*3571%991)/991,phase:i*.73,size:i%9===0?1.7:.8}));
+  let w=0,h=0,frame=0;
+  const resize=()=>{const d=Math.min(devicePixelRatio||1,1.5);w=canvas.clientWidth;h=canvas.clientHeight;canvas.width=w*d;canvas.height=h*d;ctx!.setTransform(d,0,0,d,0,0)};resize();addEventListener("resize",resize,{passive:true});
+  const draw=()=>{ctx!.clearRect(0,0,w,h);const t=reduced?0:performance.now();const p=nodes.map(n=>({x:n.x*w+Math.sin(t*.00012+n.phase)*13,y:(n.y*h+(reduced?0:t*.000015*(n.phase%7+1)*25))%h}));
+    p.forEach((v,i)=>{ctx!.beginPath();ctx!.arc(v.x,v.y,nodes[i].size,0,Math.PI*2);ctx!.fillStyle=i%4===0?"rgba(119,183,255,.55)":"rgba(75,224,173,.34)";ctx!.fill();for(let j=i+1;j<p.length;j++){const dx=v.x-p[j].x,dy=v.y-p[j].y,d=Math.hypot(dx,dy);if(d<100){ctx!.beginPath();ctx!.moveTo(v.x,v.y);ctx!.lineTo(p[j].x,p[j].y);ctx!.strokeStyle="rgba(119,183,255,"+(.07*(1-d/100))+")";ctx!.lineWidth=.6;ctx!.stroke()}}});
+    if(!reduced&&!document.hidden)frame=requestAnimationFrame(draw)};
+  draw();document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelAnimationFrame(frame);else if(!reduced)frame=requestAnimationFrame(draw)});
+}
+async function boot(){
+  try{
+    const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+    if(response.status===401||response.status===403){root!.innerHTML='<main class="denied"><span class="mark">A</span><h1>Access not authorized</h1><p>This private workspace is restricted to its owner.</p><a href="/cdn-cgi/access/login">Authenticate with Cloudflare Access</a></main>';return}
+    if(!response.ok)throw new Error("Gateway unavailable");
+    const session=await response.json() as Session;if(!session.authenticated||!session.email)throw new Error("Invalid session");
+    let health=false;try{health=(await fetch("/api/health",{credentials:"same-origin",cache:"no-store"})).ok}catch{/* gateway status remains unavailable */}
+    render(session.email,health);
+  }catch{root!.innerHTML='<main class="denied"><span class="mark">A</span><h1>Private gateway unavailable</h1><p>Access remains closed until the authenticated gateway is configured and reachable. No demo mode is available.</p></main>'}
+}
+if("serviceWorker"in navigator)addEventListener("load",()=>{void navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(()=>undefined)});
+void boot();

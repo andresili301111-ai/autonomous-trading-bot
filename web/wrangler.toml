@@ -1,0 +1,25 @@
+name = "autonomous-trading-bot-private-pwa"
+main = "worker/index.ts"
+account_id = "7ad081bb85ca60e5ad7a3859864fca45"
+compatibility_date = "2026-12-26"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ACCESS_TEAM_DOMAIN = "tiny-field-26b5.cloudflareaccess.com"
+ACCESS_AUD = "bfb912a14403ee375ca7804a476942f18b778b88044a88d2461c21fe3b07b46d"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+# Configure Worker variables in Cloudflare; missing values intentionally deny all requests.
+# ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
+# ACCESS_AUD = "<Access application AUD tag>"
+# OWNER_EMAIL = "<single owner email>"
