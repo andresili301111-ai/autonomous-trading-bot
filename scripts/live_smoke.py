@@ -136,6 +136,16 @@ def main() -> int:
             "volatility": 0.2, "risk_free_rate": 0.05, "dividend_yield": 0,
             "right": "call",
         }, lambda result: abs(result["result"]["price"] - 10.4505835722) < 1e-7),
+        ("/quant/option/american-binomial", {
+            "spot": 100, "strike": 100, "time_to_expiry_years": 1,
+            "volatility": 0.2, "risk_free_rate": 0.05, "dividend_yield": 0,
+            "right": "call", "steps": 400,
+        }, lambda result: abs(result["result"]["price"] - 10.4505835722) < 0.03),
+        ("/quant/option/implied-volatility-bsm", {
+            "market_price": 10.4505835722, "spot": 100, "strike": 100,
+            "time_to_expiry_years": 1, "risk_free_rate": 0.05,
+            "dividend_yield": 0, "right": "call",
+        }, lambda result: abs(result["implied_volatility"] - 0.2) < 1e-7),
         ("/quant/futures/pnl", {
             "multiplier": 1, "quantity": 2, "side": "long",
             "entry_price": 100, "exit_price": 110, "mark_price": 110,
