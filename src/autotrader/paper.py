@@ -55,10 +55,10 @@ def validate_paper_config(config: dict[str, Any]) -> dict[str, Any]:
         if not ZERO <= value < ONE:
             raise ValueError(f"{key} must be in [0, 1)")
     RiskLimits(
-        max_order_notional=D(str(config["max_order_notional"])),
-        max_position_notional=D(str(config["max_position_notional"])),
-        max_daily_loss_fraction=D(str(config["max_daily_loss_fraction"])),
-        max_drawdown_fraction=D(str(config["max_drawdown_fraction"])),
+        max_order_notional=_decimal(config["max_order_notional"], "max_order_notional"),
+        max_position_notional=_decimal(config["max_position_notional"], "max_position_notional"),
+        max_daily_loss_fraction=_decimal(config["max_daily_loss_fraction"], "max_daily_loss_fraction"),
+        max_drawdown_fraction=_decimal(config["max_drawdown_fraction"], "max_drawdown_fraction"),
         max_open_positions=int(config["max_open_positions"]),
     )
     return {
