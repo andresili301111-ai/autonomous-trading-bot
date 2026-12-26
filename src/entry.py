@@ -24,7 +24,7 @@ except ModuleNotFoundError as error:
             return {"body": body, "status": status}
 
 
-from autotrader import analytics, backtest, contracts, data, exchange_data, integrations, mini_app, risk, strategies, walk_forward  # noqa: F401
+from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, portfolio_risk, risk, strategies, walk_forward  # noqa: F401
 from autotrader.telegram_auth import validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
@@ -165,6 +165,7 @@ class Default(WorkerEntrypoint):
                     "ok": True,
                     "service": "online",
                     "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
+                "derivative_data_exchanges": ["deribit"],
                     "exchange_accounts": "not_configured",
                     "live_orders": "disabled",
                     "server_time": datetime.now(timezone.utc).isoformat(),
@@ -196,6 +197,7 @@ class Default(WorkerEntrypoint):
                 "runtime": "cloudflare-python-workers",
                 "research_core_loaded": True,
                 "persistent_state": "d1",
+                "derivative_market_data": ["deribit_public_futures", "deribit_public_options"],
                 "market_data": list(exchange_data.SUPPORTED_EXCHANGES),
                 "telegram": "owner_only_when_TELEGRAM_ALLOWED_USER_ID_is_configured",
                 "mini_app": "/app",
@@ -207,14 +209,125 @@ class Default(WorkerEntrypoint):
             return Response.json({
                 "research": [
                     "deterministic_backtesting", "risk_checks", "return_risk_analytics",
-                    "walk_forward_splits", "live_public_ohlcv_from_10_exchanges",
+                    "walk_forward_splits", "live_public_ohlcv_from_10_exchanges", "black76_option_price_and_greeks",
+                    "implied_volatility_bisection", "linear_futures_pnl_and_funding",
+                    "portfolio_covariance", "historical_var_cvar", "expected_shortfall",
                 ],
                 "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
                 "mini_app": "telegram_init_data_authenticated",
+                "derivative_market_data": ["deribit_futures", "deribit_options"],
                 "broker_execution": "not_implemented",
                 "trading_enabled": False,
             })
+
+        if path == "/derivatives/markets" and method == "GET":
+            query = parse_qs(parsed.query)
+            try:
+                exchange = query.get("exchange", ["deribit"])[0].lower()
+                if exchange != "deribit":
+                    raise ValueError("derivative market discovery currently supports Deribit only")
+                currency = query.get("currency", ["BTC"])[0]
+                kind = query.get("kind", ["option"])[0]
+                limit = int(query.get("limit", ["100"])[0])
+                markets = await derivative_data.fetch_deribit_markets(currency, kind, limit)
+                return Response.json({"ok": True, **markets})
+            except (ValueError, RuntimeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=502)
+
+        if path == "/quant/option/black76":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                result = derivatives.black76(
+                    forward=float(payload["forward"]),
+                    strike=float(payload["strike"]),
+                    time_to_expiry_years=float(payload["time_to_expiry_years"]),
+                    volatility=float(payload["volatility"]),
+                    risk_free_rate=float(payload["risk_free_rate"]),
+                    right=payload["right"],
+                )
+                return Response.json({"ok": True, "model": "black76", "result": asdict(result)})
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/quant/option/implied-volatility":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                volatility = derivatives.implied_volatility_black76(
+                    market_price=float(payload["market_price"]),
+                    forward=float(payload["forward"]),
+                    strike=float(payload["strike"]),
+                    time_to_expiry_years=float(payload["time_to_expiry_years"]),
+                    risk_free_rate=float(payload["risk_free_rate"]),
+                    right=payload["right"],
+                )
+                return Response.json({"ok": True, "model": "black76_bisection", "implied_volatility": volatility})
+            except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/quant/futures/pnl":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                position = derivatives.LinearFuture(
+                    multiplier=float(payload["multiplier"]),
+                    quantity=float(payload["quantity"]),
+                    side=payload["side"],
+                )
+                pnl = position.pnl(float(payload["entry_price"]), float(payload["exit_price"]))
+                funding = position.funding_cashflow(
+                    float(payload["mark_price"]), float(payload["funding_rate"])
+                )
+                return Response.json({
+                    "ok": True,
+                    "model": "linear_future",
+                    "realized_price_pnl": pnl,
+                    "funding_cashflow": funding,
+                    "combined_pnl_before_fees": pnl + funding,
+                    "trading_enabled": False,
+                })
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/quant/portfolio/risk":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                asset_returns = payload["asset_returns"]
+                weights = [float(value) for value in payload["weights"]]
+                periods_per_year = int(payload["periods_per_year"])
+                covariance = portfolio_risk.covariance_matrix(asset_returns)
+                if len(weights) != len(covariance):
+                    raise ValueError("weights count must match asset return series")
+                aligned_returns = list(zip(*asset_returns))
+                portfolio_returns = [
+                    sum(weight * value for weight, value in zip(weights, row))
+                    for row in aligned_returns
+                ]
+                risk_result = portfolio_risk.historical_var_cvar(
+                    portfolio_returns, float(payload.get("confidence", 0.99))
+                )
+                return Response.json({
+                    "ok": True,
+                    "observations": len(portfolio_returns),
+                    "covariance": covariance,
+                    "correlation": portfolio_risk.correlation_matrix(covariance),
+                    "portfolio_variance": portfolio_risk.portfolio_variance(weights, covariance),
+                    "annualized_volatility": portfolio_risk.annualized_portfolio_volatility(
+                        weights, covariance, periods_per_year
+                    ),
+                    "historical_risk": risk_result,
+                    "return_units": "decimal",
+                    "trading_enabled": False,
+                })
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
 
         if path == "/engine/backtest":
             if method != "POST":
