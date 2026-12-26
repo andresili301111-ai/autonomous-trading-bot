@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Sequence
 
@@ -33,7 +34,7 @@ class BacktestConfig:
 
 @dataclass(frozen=True, slots=True)
 class Fill:
-    timestamp: object
+    timestamp: datetime
     symbol: str
     side: Side
     quantity: Decimal
@@ -49,13 +50,13 @@ class ClosedTrade:
     entry_price: Decimal
     exit_price: Decimal
     net_pnl: Decimal
-    entry_timestamp: object
-    exit_timestamp: object
+    entry_timestamp: datetime
+    exit_timestamp: datetime
 
 
 @dataclass(frozen=True, slots=True)
 class EquityPoint:
-    timestamp: object
+    timestamp: datetime
     cash: Decimal
     position_quantity: Decimal
     close_price: Decimal
@@ -89,7 +90,7 @@ class _Lot:
     quantity: Decimal
     entry_price: Decimal
     entry_fee_per_unit: Decimal
-    timestamp: object
+    timestamp: datetime
 
 
 class BacktestEngine:
@@ -170,17 +171,19 @@ class BacktestEngine:
                         if lot.quantity == ZERO:
                             lots.popleft()
 
-                fills.append(
-                    Fill(
-                        timestamp=bar.timestamp,
-                        symbol=symbol,
-                        side=intent.side,
-                        quantity=intent.quantity,
-                        price=fill_price,
-                        fee=fee,
-                        reason=intent.reason,
-                    )
+                fill = Fill(
+                    timestamp=bar.timestamp,
+                    symbol=symbol,
+                    side=intent.side,
+                    quantity=intent.quantity,
+                    price=fill_price,
+                    fee=fee,
+                    reason=intent.reason,
                 )
+                fills.append(fill)
+                on_fill = getattr(strategy, "on_fill", None)
+                if callable(on_fill):
+                    on_fill(fill)
             pending = []
 
             position_quantity = sum((lot.quantity for lot in lots), ZERO)
