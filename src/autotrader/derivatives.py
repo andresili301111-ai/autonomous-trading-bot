@@ -350,3 +350,167 @@ def isolated_liquidation_buffer(
     if maintenance_margin_rate >= 1:
         raise ValueError("maintenance_margin_rate must be below 1")
     return equity - maintenance_margin_rate * position_notional
+
+@dataclass(frozen=True, slots=True)
+class AmericanOptionResult:
+    """CRR binomial price and finite-difference Greeks for an American option."""
+    price: float
+    delta: float
+    gamma: float
+    vega: float
+    theta_per_year: float
+    rho: float
+    steps: int
+    exercise_style: str = "american"
+
+
+def _crr_american_price(
+    spot: float,
+    strike: float,
+    time_to_expiry_years: float,
+    volatility: float,
+    risk_free_rate: float,
+    dividend_yield: float,
+    right: OptionRight,
+    steps: int,
+) -> float:
+    root_dt = sqrt(time_to_expiry_years / steps)
+    up = exp(volatility * root_dt)
+    down = 1.0 / up
+    growth = exp((risk_free_rate - dividend_yield) * time_to_expiry_years / steps)
+    denominator = up - down
+    probability = (growth - down) / denominator
+    if not 0.0 <= probability <= 1.0:
+        raise ValueError(
+            "CRR risk-neutral probability is outside [0, 1]; increase steps or review inputs"
+        )
+    discount = exp(-risk_free_rate * time_to_expiry_years / steps)
+    sign = 1.0 if right is OptionRight.CALL else -1.0
+    values = [
+        max(sign * (spot * (up ** j) * (down ** (steps - j)) - strike), 0.0)
+        for j in range(steps + 1)
+    ]
+    for level in range(steps - 1, -1, -1):
+        for node in range(level + 1):
+            continuation = discount * (
+                probability * values[node + 1]
+                + (1.0 - probability) * values[node]
+            )
+            node_spot = spot * (up ** node) * (down ** (level - node))
+            exercise = max(sign * (node_spot - strike), 0.0)
+            values[node] = max(exercise, continuation)
+    return values[0]
+
+
+def american_option_crr(
+    spot: float,
+    strike: float,
+    time_to_expiry_years: float,
+    volatility: float,
+    risk_free_rate: float,
+    dividend_yield: float,
+    right: OptionRight | str,
+    *,
+    steps: int = 200,
+) -> AmericanOptionResult:
+    """Price an American vanilla option with early exercise using CRR.
+
+    Greeks are central finite differences of the same tree model. Volatility
+    and rates are decimals. This is a model price, not an exchange quote.
+    """
+    _positive("spot", spot)
+    _positive("strike", strike)
+    _positive("time_to_expiry_years", time_to_expiry_years)
+    _positive("volatility", volatility)
+    if not isfinite(risk_free_rate) or not isfinite(dividend_yield):
+        raise ValueError("rates must be finite")
+    if isinstance(steps, bool) or not isinstance(steps, int) or not 25 <= steps <= 400:
+        raise ValueError("steps must be an integer from 25 to 400")
+    right = OptionRight(right)
+
+    def price(s=spot, t=time_to_expiry_years, v=volatility, r=risk_free_rate):
+        return _crr_american_price(
+            s, strike, t, v, r, dividend_yield, right, steps
+        )
+
+    base = price()
+    spot_bump = spot * 1e-4
+    vol_bump = min(1e-4, volatility / 2.0)
+    rate_bump = 1e-4
+    time_bump = min(1e-4, time_to_expiry_years / 2.0)
+    up_spot, down_spot = price(s=spot + spot_bump), price(s=spot - spot_bump)
+    delta = (up_spot - down_spot) / (2.0 * spot_bump)
+    gamma = (up_spot - 2.0 * base + down_spot) / (spot_bump**2)
+    vega = (price(v=volatility + vol_bump) - price(v=volatility - vol_bump)) / (2.0 * vol_bump)
+    theta = -(
+        price(t=time_to_expiry_years + time_bump)
+        - price(t=time_to_expiry_years - time_bump)
+    ) / (2.0 * time_bump)
+    rho = (price(r=risk_free_rate + rate_bump) - price(r=risk_free_rate - rate_bump)) / (2.0 * rate_bump)
+    return AmericanOptionResult(base, delta, gamma, vega, theta, rho, steps)
+
+
+def implied_volatility_black_scholes_merton(
+    market_price: float,
+    spot: float,
+    strike: float,
+    time_to_expiry_years: float,
+    risk_free_rate: float,
+    dividend_yield: float,
+    right: OptionRight | str,
+    *,
+    tolerance: float = 1e-10,
+    max_iterations: int = 200,
+    max_volatility: float = 8.0,
+) -> float:
+    """Invert European BSM price by bounded bisection with no-arbitrage checks."""
+    _positive("market_price", market_price, allow_zero=True)
+    _positive("spot", spot)
+    _positive("strike", strike)
+    _positive("time_to_expiry_years", time_to_expiry_years)
+    _positive("tolerance", tolerance)
+    _positive("max_volatility", max_volatility)
+    if not isfinite(risk_free_rate) or not isfinite(dividend_yield):
+        raise ValueError("rates must be finite")
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
+        raise ValueError("max_iterations must be a positive integer")
+    right = OptionRight(right)
+    discount_r = exp(-risk_free_rate * time_to_expiry_years)
+    discount_q = exp(-dividend_yield * time_to_expiry_years)
+    if right is OptionRight.CALL:
+        lower = max(spot * discount_q - strike * discount_r, 0.0)
+        upper = spot * discount_q
+    else:
+        lower = max(strike * discount_r - spot * discount_q, 0.0)
+        upper = strike * discount_r
+    if market_price < lower - tolerance or market_price >= upper:
+        raise ValueError("market_price is outside BSM no-arbitrage bounds")
+
+    low, high = 1e-8, max_volatility
+    high_price = black_scholes_merton(
+        spot, strike, time_to_expiry_years, high,
+        risk_free_rate, dividend_yield, right,
+    ).price
+    if high_price < market_price:
+        raise ValueError("implied volatility exceeds configured search bound")
+    for _ in range(max_iterations):
+        mid = (low + high) / 2.0
+        model_price = black_scholes_merton(
+            spot, strike, time_to_expiry_years, mid,
+            risk_free_rate, dividend_yield, right,
+        ).price
+        if abs(model_price - market_price) <= tolerance:
+            return mid
+        if model_price < market_price:
+            low = mid
+        else:
+            high = mid
+    result = (low + high) / 2.0
+    final_price = black_scholes_merton(
+        spot, strike, time_to_expiry_years, result,
+        risk_free_rate, dividend_yield, right,
+    ).price
+    if abs(final_price - market_price) > tolerance * 10:
+        raise ArithmeticError("BSM implied-volatility solver did not converge")
+    return result
+
