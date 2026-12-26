@@ -202,11 +202,27 @@ async def fetch_exchange_klines(
         for row in payload:
             if int(row[0]) + duration_ms <= now_ms:
                 candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
+    elif exchange == "cryptocom":
+        if int(payload.get("code", -1)) != 0:
+            raise RuntimeError(f"Crypto.com rejected market-data request: {payload.get('message', 'unknown error')}")
+        for row in payload.get("result", {}).get("data", []):
+            if int(row["t"]) + duration_ms <= now_ms:
+                normalized = [row["t"], row["o"], row["h"], row["l"], row["c"], row["v"]]
+                candles.append(_bar(symbol, normalized, 0, (1, 2, 3, 4, 5)))
     elif exchange == "gateio":
         for row in payload:
-            if len(row) >= 7 and str(row[6]).lower() == "true" and int(row[0]) * 1000 + duration_ms <= now_ms:
-                # Gate.io: [timestamp, quote_volume, close, high, low, open, closed].
-                normalized = [row[0], row[5], row[3], row[4], row[2], row[1]]
+            if len(row) >= 8:
+                closed = str(row[7]).lower() == "true"
+                volume = row[6]
+            elif len(row) == 7:
+                closed = str(row[6]).lower() == "true"
+                volume = row[1]
+            else:
+                continue
+            if closed and int(row[0]) * 1000 + duration_ms <= now_ms:
+                # Gate.io: timestamp, quote volume, close, high, low, open,
+                # optional base volume, and closed flag.
+                normalized = [row[0], row[5], row[3], row[4], row[2], volume]
                 candles.append(_bar(symbol, normalized, 0, (1, 2, 3, 4, 5), "s"))
     elif exchange == "bitfinex":
         for row in payload:
