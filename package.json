@@ -4,10 +4,11 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "build": "uv run pywrangler deploy --dry-run",
+    "build": "uv run --group dev pytest -q && uv run --group dev ruff check . && uv run pywrangler deploy --dry-run",
     "deploy": "uv run pywrangler deploy",
     "test": "node --test",
-    "test:python": "uv run pytest"
+    "test:python": "uv run --group dev pytest -q",
+    "lint:python": "uv run --group dev ruff check ."
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
