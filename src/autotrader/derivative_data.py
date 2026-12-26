@@ -168,19 +168,35 @@ async def fetch_okx_market_snapshot(
         "/api/v5/public/mark-price",
         {"instType": inst_type, "instId": inst_id},
     )
-    if not ticker_payload.get("data") or not book_payload.get("data"):
-        raise RuntimeError("OKX returned an empty ticker or order book")
-    ticker = ticker_payload["data"][0]
-    book = book_payload["data"][0]
+    ticker_rows = ticker_payload.get("data")
+    book_rows = book_payload.get("data")
+    if not isinstance(ticker_rows, list) or not ticker_rows:
+        raise RuntimeError("OKX returned an empty ticker collection")
+    if not isinstance(book_rows, list) or not book_rows:
+        raise RuntimeError("OKX returned an empty order-book collection")
+    ticker = ticker_rows[0]
+    book = book_rows[0]
+    if not isinstance(ticker, dict) or ticker.get("instId") != inst_id:
+        raise RuntimeError("OKX ticker instrument does not match the requested instrument")
+    if not isinstance(book, dict) or book.get("instId") != inst_id:
+        raise RuntimeError("OKX order-book instrument does not match the requested instrument")
+    if not ticker.get("last"):
+        raise RuntimeError("OKX ticker has no last traded price")
     mark_rows = mark_payload.get("data", [])
-    mark = next((row for row in mark_rows if row.get("instId") == inst_id), None)
+    mark = next(
+        (row for row in mark_rows if isinstance(row, dict) and row.get("instId") == inst_id),
+        None,
+    )
 
     underlying = instrument.get("uly") or instrument.get("instFamily") or family
     index_payload = await get_json(
         "/api/v5/market/index-tickers", {"instId": underlying}
     )
     index_rows = index_payload.get("data", [])
-    index_ticker = index_rows[0] if index_rows else None
+    index_ticker = (
+        next((row for row in index_rows if isinstance(row, dict)), None)
+        if isinstance(index_rows, list) else None
+    )
 
     funding = None
     open_interest = None
@@ -192,20 +208,32 @@ async def fetch_okx_market_snapshot(
             "/api/v5/public/open-interest",
             {"instType": "SWAP", "instId": inst_id},
         )
-        funding = funding_payload.get("data", [None])[0]
-        open_interest = oi_payload.get("data", [None])[0]
+        funding_rows = funding_payload.get("data", [])
+        oi_rows = oi_payload.get("data", [])
+        funding = (
+            next((row for row in funding_rows if isinstance(row, dict)), None)
+            if isinstance(funding_rows, list) else None
+        )
+        open_interest = (
+            next((row for row in oi_rows if isinstance(row, dict)), None)
+            if isinstance(oi_rows, list) else None
+        )
 
     option_greeks = None
     if kind == "option":
         summary_payload = await get_json(
             "/api/v5/public/opt-summary", {"uly": family}
         )
-        option_greeks = next(
-            (
-                row for row in summary_payload.get("data", [])
-                if row.get("instId") == inst_id
-            ),
-            None,
+        option_rows = summary_payload.get("data", [])
+        option_greeks = (
+            next(
+                (
+                    row for row in option_rows
+                    if isinstance(row, dict) and row.get("instId") == inst_id
+                ),
+                None,
+            )
+            if isinstance(option_rows, list) else None
         )
 
     bid = ticker.get("bidPx")
@@ -229,7 +257,16 @@ async def fetch_okx_market_snapshot(
         "open_interest": open_interest,
         "option_greeks": option_greeks,
         "bid_ask_spread": spread,
-        "data_timestamp": datetime.now(timezone.utc).isoformat(),
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "exchange_timestamps": {
+            "ticker": ticker.get("ts"),
+            "order_book": book.get("ts"),
+            "mark_price": mark.get("ts") if mark else None,
+            "index": index_ticker.get("ts") if index_ticker else None,
+            "funding": funding.get("fundingTime") if funding else None,
+            "open_interest": open_interest.get("ts") if open_interest else None,
+            "option_greeks": option_greeks.get("ts") if option_greeks else None,
+        },
         "source": base,
         "data_mode": "live_public_exchange_api",
     }
