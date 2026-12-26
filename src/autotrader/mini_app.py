@@ -45,12 +45,12 @@ button:disabled{opacity:.55}
 <div class="controls">
 <input id="symbol" value="BTCUSDT" aria-label="Trading pair" autocapitalize="characters" spellcheck="false">
 <select id="exchange" aria-label="Exchange">
-<option value="binance">Binance</option><option value="bybit">Bybit</option><option value="okx">OKX</option><option value="kraken">Kraken</option><option value="coinbase">Coinbase</option><option value="mexc">MEXC</option><option value="kucoin">KuCoin</option>
+<option value="mexc">MEXC</option><option value="kraken">Kraken</option><option value="coinbase">Coinbase</option><option value="kucoin">KuCoin</option><option value="bitstamp">Bitstamp</option><option value="gemini">Gemini</option><option value="cryptocom">Crypto.com</option>
 </select>
 <button id="refresh">Refresh</button>
 </div>
 <section class="quote">
-<div class="label" id="pair">BINANCE / BTCUSDT</div>
+<div class="label" id="pair">MEXC / BTCUSDT</div>
 <div class="price" id="price">—</div>
 <div class="meta"><span id="candle">Waiting for market data</span><span id="updated">—</span></div>
 </section>
@@ -105,11 +105,12 @@ button:disabled{opacity:.55}
  $("refresh").addEventListener("click",refresh);
  $("exchange").addEventListener("change",()=>{
    const symbol=$("symbol");
-   if(symbol.value==="BTCUSDT"){
-     if($("exchange").value==="kraken")symbol.value="XBTUSD";
-     else if($("exchange").value==="coinbase")symbol.value="BTC-USD";
-     else if(["okx","kucoin"].includes($("exchange").value))symbol.value="BTC-USDT";
-     else symbol.value="BTCUSDT";
+   if(["BTCUSDT","XBTUSD","BTC-USD","BTC-USDT","BTCUSD"].includes(symbol.value)){
+     const defaults={
+       mexc:"BTCUSDT",kraken:"XBTUSD",coinbase:"BTC-USD",
+       kucoin:"BTC-USDT",bitstamp:"BTCUSD",gemini:"BTCUSD",cryptocom:"BTC-USDT"
+     };
+     symbol.value=defaults[$("exchange").value];
    }
    refresh();
  });
