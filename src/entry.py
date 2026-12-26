@@ -24,7 +24,7 @@ except ModuleNotFoundError as error:
             return {"body": body, "status": status}
 
 
-from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, portfolio_controls, portfolio_risk, risk, strategies, volatility, walk_forward  # noqa: F401
+from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, okx_private, portfolio_controls, portfolio_risk, risk, strategies, volatility, walk_forward  # noqa: F401
 from autotrader.telegram_auth import validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
@@ -166,12 +166,30 @@ class Default(WorkerEntrypoint):
                     "service": "online",
                     "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
                 "derivative_data_exchanges": ["okx"],
-                    "exchange_accounts": "not_configured",
+                    "exchange_accounts": (
+                        "okx_credentials_configured"
+                        if all(getattr(self.env, key, None) for key in (
+                            "OKX_API_KEY", "OKX_API_SECRET", "OKX_API_PASSPHRASE"
+                        ))
+                        else "not_configured"
+                    ),
                     "live_orders": "disabled",
                     "server_time": datetime.now(timezone.utc).isoformat(),
                 })
             except PermissionError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=401)
+
+        if path == "/api/account/okx" and method == "GET":
+            try:
+                _authorize_mini_app(request, self.env)
+                snapshot = await okx_private.fetch_okx_account_snapshot(self.env)
+                return Response.json({"ok": True, **snapshot})
+            except PermissionError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=401)
+            except RuntimeError as error:
+                message = str(error)
+                status = 503 if message == "okx_api_credentials_not_configured" else 502
+                return Response.json({"ok": False, "error": message}, status=status)
 
         if path == "/api/market-data" and method == "GET":
             try:
