@@ -25,7 +25,7 @@ def sample_variance(values: Sequence[float]) -> float:
 
 def realized_volatility(values: Sequence[float], periods_per_year: int) -> float:
     data = _returns(values)
-    if isinstance(periods_per_year, bool) or periods_per_year < 1:
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or periods_per_year < 1:
         raise ValueError("periods_per_year must be a positive integer")
     return sqrt(sample_variance(data) * periods_per_year)
 
