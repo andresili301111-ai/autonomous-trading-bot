@@ -96,6 +96,9 @@ def test_drawdown_switches_to_verified_reduce_only():
             current_instrument_quantity=Decimal("2"),
             reduce_only=True,
             opens_new_position=False,
+            gross_exposure_change=Decimal("-1000"),
+            initial_margin_change=Decimal("-100"),
+            delta_notional_change=Decimal("-1000"),
         ),
         stressed,
     )
@@ -164,3 +167,7 @@ def test_spot_cannot_sell_more_than_existing_inventory():
     )
     assert not result.allowed
     assert "spot sale exceeds available base-asset inventory" in result.reasons
+
+def test_policy_rejects_non_boolean_product_permissions():
+    with pytest.raises(ValueError, match="allow_options"):
+        policy(allow_options="false")
