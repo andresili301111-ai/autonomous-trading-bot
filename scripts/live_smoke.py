@@ -40,6 +40,21 @@ def json_get(url: str):
     return status, json.loads(body)
 
 
+def json_post(url: str, payload: dict):
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"User-Agent": "autonomous-trading-bot-live-smoke/1.0", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=25) as response:
+            return response.status, json.loads(response.read())
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {error.code}: {detail}") from error
+
+
 def main() -> int:
     failures = []
     expected_providers = {name for name, _ in MARKETS}
@@ -95,6 +110,32 @@ def main() -> int:
         except (HTTPError, URLError, TimeoutError, ValueError, KeyError, AssertionError, RuntimeError) as error:
             failures.append((exchange, str(error)))
             print(f"FAIL {exchange}: {error}")
+
+    math_checks = (
+        ("/quant/option/black76", {
+            "forward": 100, "strike": 100, "time_to_expiry_years": 1,
+            "volatility": 0.2, "risk_free_rate": 0, "right": "call",
+        }, lambda result: abs(result["result"]["price"] - 7.9655674554) < 1e-7),
+        ("/quant/option/black-scholes", {
+            "spot": 100, "strike": 100, "time_to_expiry_years": 1,
+            "volatility": 0.2, "risk_free_rate": 0.05, "dividend_yield": 0,
+            "right": "call",
+        }, lambda result: abs(result["result"]["price"] - 10.4505835722) < 1e-7),
+        ("/quant/futures/pnl", {
+            "multiplier": 1, "quantity": 2, "side": "long",
+            "entry_price": 100, "exit_price": 110, "mark_price": 110,
+            "funding_rate": 0.001,
+        }, lambda result: abs(result["realized_price_pnl"] - 20) < 1e-10),
+    )
+    for path, body, validator in math_checks:
+        try:
+            status, result = json_post(BASE + path, body)
+            if status != 200 or result.get("ok") is not True or not validator(result):
+                raise RuntimeError(f"quant endpoint returned invalid calculation: {result}")
+            print(f"PASS {path}: calculation matches independent reference")
+        except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
+            failures.append((path, str(error)))
+            print(f"FAIL {path}: {error}")
 
     for kind in ("future", "option"):
         try:
