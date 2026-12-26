@@ -143,3 +143,14 @@ The default market keys are:
 - `alpaca`
 
 Only markets enabled in `dashboard_config.json` are available.
+
+
+## Authentication requirement
+
+All `/api/v1/*` endpoints require a server-side bearer token. Set the environment
+variable named by `api.token_env` (default: `QTP_API_TOKEN`) to a strong random
+secret before starting the service. If the secret is missing, the bridge returns
+HTTP 503 and fails closed; it never silently disables authentication. Send the
+secret as `Authorization: Bearer <token>`. Requests with a JSON body are limited
+by `api.max_request_bytes` (default 1 MiB) and must use
+`Content-Type: application/json`.
