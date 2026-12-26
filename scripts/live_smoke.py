@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -109,6 +110,12 @@ def main() -> int:
             timestamps = [item["timestamp"] for item in candles]
             if timestamps != sorted(timestamps):
                 raise RuntimeError("candles are not chronological")
+            latest_time = datetime.fromisoformat(timestamps[-1].replace("Z", "+00:00"))
+            if latest_time.tzinfo is None or latest_time.utcoffset() is None:
+                raise RuntimeError("candle timestamp is not timezone-aware")
+            age = datetime.now(timezone.utc) - latest_time.astimezone(timezone.utc)
+            if age < timedelta(seconds=-60) or age > timedelta(minutes=10):
+                raise RuntimeError(f"latest completed candle is stale or future-dated: age={age}")
             if any(float(item["close"]) <= 0 for item in candles):
                 raise RuntimeError("exchange returned a non-positive close")
             if payload.get("data_mode") != "live_public_exchange_api":
