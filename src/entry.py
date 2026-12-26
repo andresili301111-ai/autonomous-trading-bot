@@ -24,7 +24,7 @@ except ModuleNotFoundError as error:
             return {"body": body, "status": status}
 
 
-from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, portfolio_risk, risk, strategies, walk_forward  # noqa: F401
+from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, portfolio_risk, risk, strategies, volatility, walk_forward  # noqa: F401
 from autotrader.telegram_auth import validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
@@ -212,6 +212,7 @@ class Default(WorkerEntrypoint):
                     "walk_forward_splits", "live_public_ohlcv_from_10_exchanges", "black76_option_price_and_greeks",
                     "implied_volatility_bisection", "linear_futures_pnl_and_funding",
                     "portfolio_covariance", "historical_var_cvar", "expected_shortfall",
+                    "realized_volatility", "ewma_volatility", "garch11_volatility",
                 ],
                 "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
@@ -291,6 +292,33 @@ class Default(WorkerEntrypoint):
                     "combined_pnl_before_fees": pnl + funding,
                     "trading_enabled": False,
                 })
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/quant/volatility":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                returns = payload["returns"]
+                model = str(payload["model"]).lower()
+                if model == "realized":
+                    value = volatility.realized_volatility(
+                        returns, int(payload["periods_per_year"])
+                    )
+                    return Response.json({"ok": True, "model": model, "annualized_volatility": value})
+                if model == "ewma":
+                    value = volatility.ewma_variance_forecast(
+                        returns, float(payload["decay"])
+                    )
+                    return Response.json({"ok": True, "model": model, "conditional_variance": value})
+                if model == "garch11":
+                    value = volatility.garch11_variance_forecast(
+                        returns, float(payload["omega"]), float(payload["alpha"]),
+                        float(payload["beta"]),
+                    )
+                    return Response.json({"ok": True, "model": model, "conditional_variance": value})
+                raise ValueError("model must be realized, ewma or garch11")
             except (ValueError, KeyError, TypeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
