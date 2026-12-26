@@ -60,6 +60,10 @@ class BacktestEngine:
     def __init__(self, config: BacktestConfig | None = None) -> None:
         self.config = config or BacktestConfig()
 
+    @property
+    def engine_name(self) -> str:
+        return "internal-ohclv"
+
     def run(self, bars: Sequence[OHLCVBar], strategy: Strategy) -> BacktestResult:
         if len(bars) < 2:
             raise ValueError("at least two bars are required")
