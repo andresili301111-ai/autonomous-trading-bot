@@ -42,15 +42,15 @@ npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 npx wrangler secret put BOT_BACKEND_TOKEN
 ```
 
-Set the backend URL as a Worker variable (not a secret):
+Set the backend URL as a Worker secret too, so the deployment-specific
+endpoint is not committed to source control:
 
 ```bash
 npx wrangler secret put BOT_BACKEND_URL
 ```
 
-Although the URL is not a credential, using a secret avoids accidentally
-publishing deployment-specific infrastructure details in configuration. The
-Worker requires an HTTPS URL.
+The Worker requires an HTTPS URL. The URL is treated as secret configuration
+for operational privacy, even though it is not an authentication credential.
 
 Deploy:
 
