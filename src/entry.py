@@ -177,7 +177,7 @@ class Default(WorkerEntrypoint):
             try:
                 _authorize_mini_app(request, self.env)
                 query = parse_qs(parsed.query)
-                exchange = query.get("exchange", ["binance"])[0].lower()
+                exchange = query.get("exchange", ["mexc"])[0].lower()
                 symbol = query.get("symbol", ["BTCUSDT"])[0]
                 interval = query.get("interval", ["1m"])[0]
                 limit = int(query.get("limit", ["100"])[0])
