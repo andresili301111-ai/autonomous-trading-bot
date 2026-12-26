@@ -32,6 +32,7 @@ button:disabled{opacity:.55}
 .rows{border-top:1px solid var(--line)}
 .row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}
 .row span:last-child{color:var(--muted);font-variant-numeric:tabular-nums}
+button.quiet{height:30px;padding:0 10px;background:transparent;color:var(--muted);border:1px solid var(--line);font-size:11px;font-weight:550}
 .notice{color:var(--muted);font-size:11px;line-height:1.55;padding-top:16px}
 #error{color:var(--red);font-size:12px;min-height:18px;padding-top:9px}
 @media(max-width:360px){.controls{grid-template-columns:1fr 96px}.controls button{grid-column:1/-1}}
@@ -58,7 +59,7 @@ button:disabled{opacity:.55}
 <div class="rows">
 <div class="row"><span>Service</span><span id="service">Checking</span></div>
 <div class="row"><span>Public feeds</span><span id="feeds">—</span></div>
-<div class="row"><span>OKX account</span><span id="account">Checking</span></div>
+<div class="row"><span>OKX account</span><span id="account">Not checked</span><button class="quiet" id="account-refresh" type="button">Load</button></div>
 <div class="row"><span>Live orders</span><span>Not implemented</span></div>
 </div>
 <div id="error" role="status"></div>
@@ -109,6 +110,22 @@ button:disabled{opacity:.55}
      $("error").textContent=error.message;
    }finally{$("refresh").disabled=false;}
  }
+ async function loadAccount(){
+   const button=$("account-refresh");
+   button.disabled=true;
+   $("error").textContent="";
+   try{
+     if(!initData)throw new Error("Open this page from your private Telegram bot.");
+     const account=await get("/api/account/okx");
+     const rows=account.balances||[];
+     const equity=rows.length&&rows[0].totalEq?money(rows[0].totalEq):"equity unavailable";
+     $("account").textContent=equity+" · "+(account.positions||[]).length+" positions";
+   }catch(error){
+     $("account").textContent=error.message.includes("not_configured")?"Not configured":"Unavailable";
+     $("error").textContent=error.message;
+   }finally{button.disabled=false;}
+ }
+ $("account-refresh").addEventListener("click",loadAccount);
  $("refresh").addEventListener("click",refresh);
  $("exchange").addEventListener("change",()=>{
    const symbol=$("symbol");
