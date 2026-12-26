@@ -33,6 +33,7 @@ def snapshot(**overrides):
         "current_position_quantity": D("0"),
         "mark_price": D("100"),
         "open_positions_count": 0,
+        "contract_multiplier": D("1"),
     }
     values.update(overrides)
     return RiskSnapshot(**values)
@@ -56,7 +57,8 @@ def test_risk_manager_rejects_order_notional_breach():
 
 def test_risk_manager_rejects_resulting_position_notional_breach():
     decision = RiskManager(limits()).evaluate(
-        intent(quantity="30"), snapshot(mark_price=D("100"))
+        intent(quantity="20"),
+        snapshot(current_position_quantity=D("31"), open_positions_count=1),
     )
     assert not decision.allowed
     assert "position notional" in decision.reason
@@ -66,9 +68,10 @@ def test_daily_loss_enters_reducing_state_and_blocks_new_entries():
     manager = RiskManager(limits())
     state = snapshot(equity=D("9500"))
     buy = manager.evaluate(intent(), state)
-    sell = manager.evaluate(intent(Side.SELL, "1"), snapshot(
-        equity=D("9500"), current_position_quantity=D("2")
-    ))
+    sell = manager.evaluate(
+        intent(Side.SELL, "1"),
+        snapshot(equity=D("9500"), current_position_quantity=D("2")),
+    )
     assert not buy.allowed
     assert buy.state is TradingState.REDUCING
     assert sell.allowed
@@ -113,7 +116,7 @@ def test_position_sizing_rounds_down_to_lot_step():
     assert quantity == D("18.1")
 
 
-def test_position_sizing_rejects_missing_or_invalid_stop_distance():
+def test_position_sizing_rejects_zero_stop_distance():
     with pytest.raises(ValueError, match="positive"):
         size_position_by_stop(
             equity=D("10000"),
