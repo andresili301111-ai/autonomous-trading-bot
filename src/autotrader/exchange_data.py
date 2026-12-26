@@ -98,18 +98,17 @@ async def fetch_exchange_klines(
     if exchange == "binance":
         path = f"/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
         urls = [f"https://{host}{path}" for host in (
-            "api.binance.com", "api-gcp.binance.com", "api1.binance.com",
-            "api2.binance.com", "api3.binance.com", "api4.binance.com",
-            "data-api.binance.vision",
+            "data-api.binance.vision", "api-gcp.binance.com", "api.binance.com",
+            "api1.binance.com", "api2.binance.com", "api3.binance.com", "api4.binance.com",
         )]
     elif exchange == "bybit":
         path = f"/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
         urls = [f"https://{host}{path}" for host in (
-            "api.bybit.com", "api.bytick.com", "api.bybit.eu",
+            "api.bybit.eu", "api.bytick.eu", "api.bybit.com", "api.bytick.com",
         )]
     elif exchange == "okx":
         path = f"/api/v5/market/candles?instId={encoded}&bar={iv}&limit={min(limit,300)}"
-        urls = [f"https://{host}{path}" for host in ("www.okx.com", "aws.okx.com")]
+        urls = [f"https://{host}{path}" for host in ("eea.okx.com", "openapi.okx.com", "www.okx.com", "aws.okx.com")]
     elif exchange == "kraken":
         pair = compact.replace("BTC", "XBT", 1) if compact.startswith("BTC") else compact
         path = f"/0/public/OHLC?pair={quote(pair, safe='')}&interval={iv}"
