@@ -160,3 +160,100 @@ def test_option_snapshot_uses_official_inst_family_parameter_and_exchange_greeks
     assert requested_summary
     assert result["option_greeks"]["markVol"] == "0.42"
     assert result["option_greeks"]["delta"] == "0.55"
+
+
+def test_option_surface_joins_real_instruments_tickers_and_exchange_iv():
+    import asyncio
+
+    from autotrader.derivative_data import fetch_okx_option_surface
+
+    class Response:
+        ok = True
+
+        def __init__(self, data):
+            self.data = data
+
+        async def json(self):
+            return {"code": "0", "data": self.data}
+
+    instruments = [
+        {
+            "instId": "BTC-USD-261227-38000-C", "instFamily": "BTC-USD",
+            "state": "live", "expTime": "1800000000000",
+            "stk": "38000", "optType": "C",
+        },
+        {
+            "instId": "BTC-USD-261227-40000-P", "instFamily": "BTC-USD",
+            "state": "live", "expTime": "1800000000000",
+            "stk": "40000", "optType": "P",
+        },
+    ]
+    summaries = [
+        {
+            "instId": "BTC-USD-261227-38000-C", "uly": "BTC-USD",
+            "markVol": "0.42", "bidVol": "0.40", "askVol": "0.44",
+            "delta": "0.55", "gamma": "0.0002", "vega": "0.08",
+            "theta": "-0.03", "fwdPx": "65000", "ts": "1800000000000",
+        },
+        {
+            "instId": "BTC-USD-261227-40000-P", "uly": "BTC-USD",
+            "markVol": "0.48", "bidVol": "0.46", "askVol": "0.50",
+            "delta": "-0.40", "gamma": "0.0003", "vega": "0.07",
+            "theta": "-0.02", "fwdPx": "65000", "ts": "1800000000000",
+        },
+    ]
+
+    async def fetcher(url, headers):
+        if "/public/instruments?" in url:
+            assert "instFamily=BTC-USD" in url
+            data = instruments
+        elif "/market/tickers?" in url:
+            data = [
+                {"instId": row["instId"], "last": "0.01", "ts": "1800000000000"}
+                for row in instruments
+            ]
+        elif "/public/opt-summary?" in url:
+            assert "instFamily=BTC-USD" in url
+            data = summaries
+        else:
+            raise AssertionError(f"unexpected OKX request: {url}")
+        return Response(data)
+
+    result = asyncio.run(fetch_okx_option_surface("BTC-USD", 20, fetcher=fetcher))
+    assert result["data_mode"] == "live_exchange_option_surface"
+    assert result["surface_method"] == "exchange_fitted_mark_implied_volatility"
+    assert result["interpolation"] is False
+    assert result["count"] == 2
+    assert result["points"][0]["implied_volatility"] == "0.42"
+    assert result["points"][1]["implied_volatility"] == "0.48"
+    assert result["points"][0]["delta"] == "0.55"
+
+
+def test_option_surface_fails_closed_when_exchange_has_no_iv_observations():
+    import asyncio
+
+    from autotrader.derivative_data import fetch_okx_option_surface
+
+    class Response:
+        ok = True
+
+        def __init__(self, data):
+            self.data = data
+
+        async def json(self):
+            return {"code": "0", "data": self.data}
+
+    async def fetcher(url, headers):
+        if "/public/instruments?" in url:
+            data = [{
+                "instId": "BTC-USD-261227-38000-C",
+                "instFamily": "BTC-USD", "state": "live",
+            }]
+        elif "/market/tickers?" in url:
+            data = [{"instId": "BTC-USD-261227-38000-C", "last": "0.01"}]
+        else:
+            data = []
+        return Response(data)
+
+    with pytest.raises(RuntimeError, match="no fitted option market data"):
+        asyncio.run(fetch_okx_option_surface("BTC-USD", 20, fetcher=fetcher))
