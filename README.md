@@ -39,12 +39,13 @@ to the repository.
 No trading strategy or risk values are silently assumed. A session must supply:
 
 - Market: `symbol`, `interval`.
-- Example strategy parameters: `fast_period`, `slow_period`, `quantity`.
+- Explicit strategy selection: `strategy = "sma_cross"` (the only paper strategy currently implemented).
+- Strategy parameters: `fast_period`, `slow_period`, `quantity`.
 - Simulation: `initial_cash`, `fee_rate`, `slippage_rate`.
 - Risk: `max_order_notional`, `max_position_notional`,
   `max_daily_loss_fraction`, `max_drawdown_fraction`, `max_open_positions`.
 
-The session warms its indicators from completed historical candles but does not
+A session is not created unless the operator explicitly selects `sma_cross` and supplies all strategy and risk values. The session warms its indicators from completed historical candles but does not
 simulate trades before the session is created. Signals are generated at candle
 close and can only be filled at the next candle open. All fills are simulated.
 
