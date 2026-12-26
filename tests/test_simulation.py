@@ -58,6 +58,7 @@ def test_fees_reduce_final_equity():
         BacktestConfig(Decimal("100"), Decimal("0.01"), Decimal("0"))
     ).run(bars, strategy)
     assert with_fee.final_equity < no_fee.final_equity
+    assert all(point.cash >= 0 for point in with_fee.equity_curve)
 
 
 def test_backtest_rejects_unsorted_bars():
