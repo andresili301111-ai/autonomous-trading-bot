@@ -21,9 +21,13 @@ and simulation boundary: normalized market events, deterministic event ordering,
 instrument/venue identity, portfolio state, order lifecycle, and consistent
 simulation semantics.
 
-Do not copy its Rust core. Its upstream README describes a Rust-native runtime
-and Python control plane. The current v2 transition and Python/Rust toolchain
-requirements must be rechecked before selecting a pinned release.
+Do not copy its Rust core. The upstream v1.231.0 tag inspected for this build
+requires Python >=3.12,<3.15 and declares LGPL-3.0-or-later; its package metadata
+classifies it as Beta. Our project currently supports Python >=3.10. Therefore
+NautilusTrader is the leading future adapter candidate, but it is deliberately
+not installed or pinned as a dependency yet. First raise/decide our minimum Python
+version, review LGPL distribution implications, and run adapter contract tests
+against an exact release. Do not mix v1 and v2 APIs.
 
 Upstream: https://github.com/nautechsystems/nautilus_trader
 
