@@ -141,6 +141,20 @@ def _authorize_mini_app(request, env) -> dict:
     )
 
 
+TELEGRAM_WEBHOOK_URL = "https://autonomous-trading-bot.fernjs44.workers.dev/telegram/webhook"
+
+
+def _telegram_webhook_payload(secret: str) -> dict:
+    if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret):
+        raise ValueError("TELEGRAM_WEBHOOK_SECRET must be 1-256 ASCII letters, digits, underscores or hyphens")
+    return {
+        "url": TELEGRAM_WEBHOOK_URL,
+        "secret_token": secret,
+        "allowed_updates": ["message", "edited_message"],
+        "drop_pending_updates": False,
+    }
+
+
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
         token = getattr(env, "TELEGRAM_BOT_TOKEN", None)
