@@ -14,7 +14,7 @@ from autotrader import analytics, backtest, contracts, data, integrations, marke
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
 from autotrader.market_data import fetch_binance_klines
-from autotrader.paper import initial_paper_state, process_paper_bar, validate_paper_config, warmup_paper_state
+from autotrader.paper import process_paper_bar, validate_paper_config, warmup_paper_state
 from autotrader.risk import RiskLimits, RiskManager, RiskSnapshot
 
 
