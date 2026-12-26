@@ -66,32 +66,90 @@ function animateCosmos(){
   draw();document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelAnimationFrame(frame);else if(!reduced)frame=requestAnimationFrame(draw)});
 }
 function renderLogin(message = "") {
-  root!.innerHTML = '<main class="auth-shell"><div class="auth-card">' +
-    '<div class="auth-brand"><span class="mark">A</span><div><b>AUTONOMOUS</b><small>TRADING SYSTEMS / PRIVATE INSTANCE</small></div></div>' +
-    '<div class="auth-kicker"><i></i> OWNER AUTHENTICATION</div><h1>Private access.<br><em>Nothing leaves your control.</em></h1>' +
-    '<p class="auth-copy">Enter your workspace password to continue. Sessions use a signed, HttpOnly cookie.</p>' +
-    '<form id="login-form" class="auth-form"><label for="workspace-password">WORKSPACE PASSWORD</label>' +
-    '<input id="workspace-password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>' +
-    '<p id="login-error" class="auth-error" role="alert">' + safe(message) + '</p>' +
-    '<button type="submit" id="login-submit">UNLOCK WORKSPACE <span>↗</span></button></form>' +
-    '<div class="auth-foot"><span>ENCRYPTED SESSION</span><span>RESEARCH FIRST · EXECUTION DISABLED</span></div></div></main>';
+  root!.innerHTML = `
+    <main class="auth-stage">
+      <div class="auth-gridlines" aria-hidden="true"></div>
+      <header class="auth-topline">
+        <div class="auth-wordmark"><span class="auth-symbol">AT<span></span></span><span>autonomous-trading-bot</span></div>
+        <div class="auth-environment"><i></i> PRIVATE NODE <b>/</b> LOCAL AUTHORITY</div>
+        <div class="auth-build">ACCESS GATE <span>01</span></div>
+      </header>
+      <section class="auth-layout">
+        <div class="auth-visual">
+          <div class="auth-visual-head"><span>NETWORK TOPOLOGY</span><span>STATIC / ENCRYPTED</span></div>
+          <div class="auth-visual-field" aria-hidden="true">
+            <svg viewBox="0 0 720 470" preserveAspectRatio="xMidYMid meet">
+              <defs>
+                <linearGradient id="flow-a" x1="0" x2="1"><stop stop-color="#6b9dbd" stop-opacity="0"/><stop offset=".48" stop-color="#78b8cf" stop-opacity=".8"/><stop offset="1" stop-color="#78b8cf" stop-opacity="0"/></linearGradient>
+                <radialGradient id="node-glow"><stop stop-color="#78c9c0" stop-opacity=".8"/><stop offset="1" stop-color="#78c9c0" stop-opacity="0"/></radialGradient>
+              </defs>
+              <g class="auth-contours" fill="none" stroke="#7199aa" stroke-opacity=".22">
+                <path d="M-20 312 C110 255 170 340 280 250 S470 170 740 205"/>
+                <path d="M-20 340 C110 283 170 368 280 278 S470 198 740 233"/>
+                <path d="M-20 284 C110 227 170 312 280 222 S470 142 740 177"/>
+                <path d="M-20 170 C130 225 180 130 300 190 S520 300 740 115"/>
+                <path d="M-20 198 C130 253 180 158 300 218 S520 328 740 143"/>
+                <ellipse cx="355" cy="228" rx="255" ry="104" transform="rotate(-17 355 228)"/>
+                <ellipse cx="355" cy="228" rx="195" ry="145" transform="rotate(32 355 228)"/>
+                <ellipse cx="355" cy="228" rx="120" ry="190" transform="rotate(68 355 228)"/>
+              </g>
+              <g fill="none" stroke="url(#flow-a)" stroke-width="1.5" stroke-dasharray="3 9">
+                <path class="auth-flow" d="M40 355 C160 285 220 310 330 225 S540 150 680 95"/>
+                <path class="auth-flow auth-flow-two" d="M35 105 C165 185 215 145 340 220 S520 330 690 365"/>
+              </g>
+              <g fill="#78c9c0"><circle cx="158" cy="293" r="3"/><circle cx="514" cy="155" r="3"/><circle cx="602" cy="325" r="2"/></g>
+              <circle cx="355" cy="228" r="68" fill="url(#node-glow)" opacity=".18"/>
+              <circle cx="355" cy="228" r="26" fill="#0b141b" stroke="#8ab7bd" stroke-opacity=".55"/>
+              <circle cx="355" cy="228" r="4" fill="#a2e2d4"/>
+              <circle cx="355" cy="228" r="40" fill="none" stroke="#8ab7bd" stroke-opacity=".24" stroke-dasharray="2 7"/>
+              <g fill="#8da8b4" font-family="monospace" font-size="9" letter-spacing="2"><text x="390" y="215">CORE / 00</text><text x="390" y="230" opacity=".55">NO EXECUTION</text><text x="72" y="392" opacity=".55">SIGNAL PATH // DORMANT</text><text x="505" y="70" opacity=".55">PRIVATE ROUTE</text></g>
+            </svg>
+            <div class="auth-coordinate auth-coordinate-a">51°30'26.4"N<br>00°07'39.0"W</div>
+            <div class="auth-coordinate auth-coordinate-b">NODE STATUS<br><b>SEALED</b></div>
+          </div>
+          <div class="auth-visual-foot"><span>01 — PRIVATE COMPUTE BOUNDARY</span><span>NO EXTERNAL STREAMS</span></div>
+          <div class="auth-principle"><div class="auth-principle-index">SYSTEM NOTE / 001</div><p>Research before execution.<br><em>Every action remains bounded.</em></p></div>
+        </div>
+        <div class="auth-access">
+          <div class="auth-access-meta"><span>IDENTITY CONTROL</span><span>01 / 01</span></div>
+          <div class="auth-access-body">
+            <div class="auth-status"><i></i> AUTHENTICATION REQUIRED</div>
+            <h1>Workspace<br><em>access</em></h1>
+            <p class="auth-description">This instance is restricted to its owner. Authenticate to open the private environment.</p>
+            <form id="login-form" class="auth-form">
+              <label for="workspace-password">ACCESS CREDENTIAL</label>
+              <div class="auth-input-wrap"><span>KEY</span><input id="workspace-password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus placeholder="Enter workspace password"><button class="auth-reveal" type="button" id="toggle-password" aria-label="Show password">◎</button></div>
+              <p id="login-error" class="auth-error" role="alert">${safe(message)}</p>
+              <button type="submit" id="login-submit" class="auth-submit"><span>VERIFY CREDENTIAL</span><b>↗</b></button>
+            </form>
+            <div class="auth-session-note"><span class="auth-lock">◇</span><span>Session is signed and stored in a secure, HttpOnly cookie. The credential is never stored in the browser.</span></div>
+          </div>
+          <div class="auth-access-foot"><span>AUTH SERVICE <b>AVAILABLE ON REQUEST</b></span><span>EXECUTION <b>DISABLED</b></span></div>
+        </div>
+      </section>
+      <footer class="auth-bottom"><span>autonomous-trading-bot <i>·</i> PRIVATE INSTANCE</span><span>ACCESS LAYER / PASSWORD AUTHENTICATION</span><span>© 2026</span></footer>
+    </main>`;
   const form=document.querySelector<HTMLFormElement>("#login-form");
   const input=document.querySelector<HTMLInputElement>("#workspace-password");
   const button=document.querySelector<HTMLButtonElement>("#login-submit");
   const error=document.querySelector<HTMLElement>("#login-error");
+  document.querySelector<HTMLButtonElement>("#toggle-password")?.addEventListener("click",()=>{
+    if(!input)return;const reveal=input.type==="password";input.type=reveal?"text":"password";
+    document.querySelector<HTMLButtonElement>("#toggle-password")!.setAttribute("aria-label",reveal?"Hide password":"Show password");
+  });
   form?.addEventListener("submit",async event=>{
     event.preventDefault();
     if(!input||!button||!error)return;
-    button.disabled=true;button.textContent="VERIFYING…";error.textContent="";
+    button.disabled=true;button.querySelector("span")!.textContent="VERIFYING CREDENTIAL…";error.textContent="";
     try{
       const response=await fetch("/api/auth/login",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({password:input.value})});
       const result=await response.json() as {error?:string;retry_after?:number};
       if(response.ok){input.value="";await boot();return}
-      if(response.status===429)error.textContent="Too many attempts. Try again in "+Math.max(1,Math.ceil((result.retry_after??900)/60))+" minute(s).";
-      else if(response.status===503)error.textContent="Authentication is not configured on this gateway. Contact the workspace owner.";
-      else error.textContent="Password not accepted. Check it and try again.";
-    }catch{error.textContent="The authentication gateway is unavailable. Try again shortly."}
-    finally{button.disabled=false;button.innerHTML='UNLOCK WORKSPACE <span>↗</span>';input.focus()}
+      if(response.status===429)error.textContent="Rate limit reached. Try again in "+Math.max(1,Math.ceil((result.retry_after??900)/60))+" minute(s).";
+      else if(response.status===503)error.textContent="Authentication service is not configured. Contact the workspace owner.";
+      else error.textContent="Credential rejected. Check the password and try again.";
+    }catch{error.textContent="Authentication service is unreachable. Retry in a moment."}
+    finally{button.disabled=false;button.querySelector("span")!.textContent="VERIFY CREDENTIAL";input.focus()}
   });
   input?.focus();
 }
