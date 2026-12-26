@@ -8,6 +8,9 @@ not generate synthetic prices, simulated fills, or pretend order confirmations.
 
 The current REST adapters target:
 
+- Binance Spot
+- Bybit Spot
+- OKX Spot
 - Kraken Spot
 - Coinbase Exchange
 - MEXC Spot
@@ -84,7 +87,7 @@ per-chat menu button.
 ## Live trading boundary
 
 **Authenticated exchange accounts and real order execution are not yet
-implemented.** The seven adapters above provide public market data only. They
+implemented.** The ten adapters above provide public market data only. They
 do not read private balances, create/cancel orders, or manage live positions.
 Those functions require exchange-specific credentials, signed private API
 requests, precision and lot-size rules, idempotency, reconciliation, and an
