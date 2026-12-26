@@ -3,7 +3,6 @@ from math import isclose
 import pytest
 
 from autotrader.derivatives import (
-    BlackScholesResult,
     InverseFuture,
     LinearFuture,
     accrued_borrow_interest,
