@@ -1,6 +1,6 @@
 # Private PWA Product & Visual Direction
 
-Status: approved product direction; implementation has not started.
+Status: approved product direction; initial interface implementation is in progress.
 
 ## Product decision
 
@@ -14,7 +14,7 @@ Status: approved product direction; implementation has not started.
 
 The approved visual reference is the dark, compact trading dashboard concept selected by the owner:
 - near-black and graphite surfaces;
-- restrained electric-blue and signal-green accents;
+- restrained antique-gold accents on black and graphite surfaces;
 - high information density with clear hierarchy;
 - precise typography, thin separators, carefully tuned spacing;
 - original cosmic/space atmosphere used as a subtle environmental layer, not as decoration competing with market information;
@@ -36,7 +36,7 @@ This is a bespoke design brief, not permission to install or imitate a generic d
 ## Core visual language
 
 - Base: deep black / graphite with layered tonal surfaces, not bright cards on a white canvas.
-- Accent: electric blue for navigation/selection and green for positive/healthy states.
+- Accent: muted gold for navigation, selection and primary highlights; neutral gray for secondary states; warning and danger colors only for actual faults and risk events.
 - Warning and danger colors reserved for actual risk states and system faults.
 - Cosmic atmosphere: restrained starfield/depth gradient and subtle orbital/data-flow motifs, ideally canvas/WebGL only if performance and accessibility budgets permit.
 - Data motion: custom SVG/canvas paths, low-amplitude particle drift, signal pulses, and state transitions. Motion should stop or simplify when the relevant view is inactive.
