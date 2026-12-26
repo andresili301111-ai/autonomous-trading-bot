@@ -165,7 +165,7 @@ class Default(WorkerEntrypoint):
                     "ok": True,
                     "service": "online",
                     "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
-                "derivative_data_exchanges": ["deribit"],
+                "derivative_data_exchanges": ["deribit", "okx"],
                     "exchange_accounts": "not_configured",
                     "live_orders": "disabled",
                     "server_time": datetime.now(timezone.utc).isoformat(),
@@ -197,7 +197,7 @@ class Default(WorkerEntrypoint):
                 "runtime": "cloudflare-python-workers",
                 "research_core_loaded": True,
                 "persistent_state": "d1",
-                "derivative_market_data": ["deribit_public_futures", "deribit_public_options"],
+                "derivative_market_data": ["deribit_public_futures", "deribit_public_options", "okx_public_futures", "okx_public_perpetuals", "okx_public_options"],
                 "market_data": list(exchange_data.SUPPORTED_EXCHANGES),
                 "telegram": "owner_only_when_TELEGRAM_ALLOWED_USER_ID_is_configured",
                 "mini_app": "/app",
@@ -218,7 +218,7 @@ class Default(WorkerEntrypoint):
                 "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
                 "mini_app": "telegram_init_data_authenticated",
-                "derivative_market_data": ["deribit_futures", "deribit_options"],
+                "derivative_market_data": ["deribit_futures", "deribit_options", "okx_futures", "okx_perpetuals", "okx_options"],
                 "broker_execution": "not_implemented",
                 "trading_enabled": False,
             })
@@ -227,12 +227,16 @@ class Default(WorkerEntrypoint):
             query = parse_qs(parsed.query)
             try:
                 exchange = query.get("exchange", ["deribit"])[0].lower()
-                if exchange != "deribit":
-                    raise ValueError("derivative market discovery currently supports Deribit only")
-                currency = query.get("currency", ["BTC"])[0]
                 kind = query.get("kind", ["option"])[0]
                 limit = int(query.get("limit", ["100"])[0])
-                markets = await derivative_data.fetch_deribit_markets(currency, kind, limit)
+                if exchange == "deribit":
+                    currency = query.get("currency", ["BTC"])[0]
+                    markets = await derivative_data.fetch_deribit_markets(currency, kind, limit)
+                elif exchange == "okx":
+                    family = query.get("family", ["BTC-USD"])[0]
+                    markets = await derivative_data.fetch_okx_markets(kind, family, limit)
+                else:
+                    raise ValueError("derivative market discovery supports Deribit and OKX")
                 return Response.json({"ok": True, **markets})
             except (ValueError, RuntimeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
