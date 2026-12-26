@@ -25,7 +25,8 @@ except ModuleNotFoundError as error:
             return {"body": body, "status": status}
 
 
-from autotrader import analytics, backtest, contracts, data, integrations, market_data, paper, risk, strategies, walk_forward  # noqa: F401
+from autotrader import analytics, backtest, contracts, data, exchange_data, integrations, market_data, mini_app, paper, risk, strategies, walk_forward  # noqa: F401
+from autotrader.telegram_auth import validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
 from autotrader.market_data import fetch_binance_klines
@@ -194,11 +195,68 @@ async def _tick_paper_session(db, session_id: str) -> dict:
     }
 
 
+def _authorize_mini_app(request, env) -> dict:
+    token = getattr(env, "TELEGRAM_BOT_TOKEN", None)
+    owner_id = getattr(env, "TELEGRAM_ALLOWED_USER_ID", None)
+    authorization = request.headers.get("Authorization") or ""
+    if not authorization.startswith("tma "):
+        raise PermissionError("Open the Mini App from the private Telegram bot")
+    return validate_init_data(
+        authorization[4:], str(token or ""), str(owner_id or "")
+    )
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         parsed = urlsplit(request.url)
         path = parsed.path
         method = request.method.upper()
+
+        if path == "/app" and method == "GET":
+            return Response(
+                mini_app.MINI_APP_HTML,
+                headers={
+                    "content-type": "text/html;charset=UTF-8",
+                    "cache-control": "no-store",
+                    "x-content-type-options": "nosniff",
+                    "referrer-policy": "no-referrer",
+                    "content-security-policy": "default-src 'self'; script-src 'self' https://telegram.org 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
+                },
+            )
+
+        if path == "/api/overview" and method == "GET":
+            try:
+                _authorize_mini_app(request, self.env)
+                row = await _first(
+                    self.env.DB,
+                    "SELECT COUNT(*) AS count FROM paper_sessions WHERE status = 'running'",
+                )
+                return Response.json({
+                    "ok": True,
+                    "service": "online",
+                    "running_sessions": int(_field(row, "count")),
+                    "live_orders": "disabled",
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                }, headers={"cache-control": "no-store"})
+            except PermissionError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=401)
+
+        if path == "/api/market-data" and method == "GET":
+            try:
+                _authorize_mini_app(request, self.env)
+                query = parse_qs(parsed.query)
+                exchange = query.get("exchange", ["binance"])[0].lower()
+                symbol = query.get("symbol", ["BTCUSDT"])[0]
+                interval = query.get("interval", ["1m"])[0]
+                limit = int(query.get("limit", ["100"])[0])
+                market = await exchange_data.fetch_exchange_klines(
+                    exchange, symbol, interval, limit
+                )
+                return Response.json({"ok": True, **market}, headers={"cache-control": "no-store"})
+            except PermissionError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=401)
+            except (ValueError, RuntimeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=502)
 
         if path == "/health" and method == "GET":
             return Response.json({
@@ -207,9 +265,10 @@ class Default(WorkerEntrypoint):
                 "runtime": "cloudflare-python-workers",
                 "research_core_loaded": True,
                 "persistent_state": "d1",
-                "market_data": "public_binance_spot",
+                "market_data": list(exchange_data.SUPPORTED_EXCHANGES),
                 "paper_trading": "enabled_when_session_configured",
-                "telegram": "webhook_requires_secrets",
+                "telegram": "owner_only_when_TELEGRAM_ALLOWED_USER_ID_is_configured",
+                "mini_app": "/app",
                 "paper_api_configured": bool(getattr(self.env, "BOT_API_TOKEN", None)),
                 "trading_enabled": False,
                 "live_execution": "not_implemented",
@@ -219,10 +278,12 @@ class Default(WorkerEntrypoint):
             return Response.json({
                 "research": [
                     "deterministic_backtesting", "risk_checks", "return_risk_analytics",
-                    "walk_forward_splits", "public_binance_ohlcv",
+                    "walk_forward_splits", "live_public_ohlcv_from_7_exchanges",
                 ],
                 "paper_trading": ["persistent_sessions", "scheduled_market_ticks", "risk_gated_simulated_fills"],
-                "telegram": ["webhook", "status_commands", "update_deduplication"],
+                "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "paper_session_controls", "mini_app", "update_deduplication"],
+                "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
+                "mini_app": "telegram_init_data_authenticated",
                 "broker_execution": "not_implemented",
                 "trading_enabled": False,
             })
@@ -238,28 +299,22 @@ class Default(WorkerEntrypoint):
             except (ValueError, KeyError, TypeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
+        if path == "/market-data/providers" and method == "GET":
+            return Response.json({
+                "providers": list(exchange_data.SUPPORTED_EXCHANGES),
+                "data_mode": "live_public_exchange_apis",
+                "authenticated_account_access": False,
+            })
+
         if path == "/market-data/klines" and method == "GET":
             query = parse_qs(parsed.query)
-            symbol = query.get("symbol", [""])[0].upper()
-            interval = query.get("interval", ["1m"])[0]
             try:
+                exchange = query.get("exchange", ["binance"])[0].lower()
+                symbol = query.get("symbol", [""])[0].upper()
+                interval = query.get("interval", ["1m"])[0]
                 limit = int(query.get("limit", ["100"])[0])
-                bars = await fetch_binance_klines(symbol, interval, limit, closed_only=True)
-                return Response.json({
-                    "ok": True,
-                    "provider": "binance_spot_public",
-                    "symbol": symbol,
-                    "interval": interval,
-                    "count": len(bars),
-                    "bars": _json_safe([
-                        {
-                            "timestamp": bar.timestamp,
-                            "open": bar.open, "high": bar.high, "low": bar.low,
-                            "close": bar.close, "volume": bar.volume,
-                        } for bar in bars
-                    ]),
-                    "trading_enabled": False,
-                })
+                market = await exchange_data.fetch_exchange_klines(exchange, symbol, interval, limit)
+                return Response.json({"ok": True, **market})
             except (ValueError, RuntimeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
 
@@ -384,51 +439,116 @@ class Default(WorkerEntrypoint):
                 update_id = str(int(update["update_id"]))
             except (ValueError, TypeError, KeyError):
                 return Response.json({"ok": False, "error": "invalid_telegram_update"}, status=400)
+            allowed_user_id = getattr(self.env, "TELEGRAM_ALLOWED_USER_ID", None)
+            if not allowed_user_id:
+                return Response.json({"ok": False, "error": "telegram_owner_id_not_configured"}, status=503)
+            message = update.get("message") or update.get("edited_message") or {}
+            sender = message.get("from") or {}
+            chat = message.get("chat") or {}
+            chat_id = chat.get("id")
+            sender_id = str(sender.get("id", ""))
+            if chat.get("type") != "private" or not hmac.compare_digest(sender_id, str(allowed_user_id)):
+                return Response.json({"ok": True, "ignored": True})
             claim = await self.env.DB.prepare(
                 "INSERT OR IGNORE INTO telegram_updates (update_id, processed_at) VALUES (?, ?)"
             ).bind(update_id, datetime.now(timezone.utc).isoformat()).run()
             if int(_field(_field(claim, "meta"), "changes")) == 0:
                 return Response.json({"ok": True, "duplicate": True})
-            message = update.get("message") or update.get("edited_message") or {}
-            chat = message.get("chat") or {}
-            chat_id = chat.get("id")
-            text = str(message.get("text") or "").strip().split(" ", 1)[0].lower()
+            command = str(message.get("text") or "").strip().split(" ", 1)[0].lower().split("@", 1)[0]
             reply = None
-            if chat_id is not None:
-                if text in ("/start", "/help"):
-                    reply = (
-                        "Autonomous Trading Bot\n"
-                        "Research and paper-trading monitor. No real orders are enabled.\n"
-                        "/status — service and paper sessions\n"
-                        "/help — this message"
-                    )
-                elif text == "/status":
-                    count_row = await _first(
-                        self.env.DB,
-                        "SELECT COUNT(*) AS count FROM paper_sessions WHERE status = 'running'",
-                    )
-                    reply = (
-                        "Service: online\n"
-                        f"Running paper sessions: {_field(count_row, 'count')}\n"
-                        "Live trading: disabled"
-                    )
-                else:
-                    reply = "Unknown command. Use /help. Real trading is disabled."
-                from pyodide.http import pyfetch
-                try:
-                    telegram_response = await pyfetch(
-                        f"https://api.telegram.org/bot{token}/sendMessage",
+            reply_markup = None
+            if command == "/start":
+                reply = (
+                    "Autonomous Trading Bot is online.\n"
+                    "This bot is private to its configured Telegram owner.\n"
+                    "Market data comes from live public exchange APIs.\n"
+                    "Real order execution is not enabled."
+                )
+                reply_markup = {"inline_keyboard": [[{
+                    "text": "Open market monitor",
+                    "web_app": {"url": "https://autonomous-trading-bot.fernjs44.workers.dev/app"},
+                }]]}
+            elif command in ("/help", "/commands"):
+                reply = (
+                    "Commands:\n"
+                    "/start — open the private monitor\n"
+                    "/app — open the mini app\n"
+                    "/status — service and session status\n"
+                    "/markets — connected public market-data exchanges\n"
+                    "/pause — pause all paper sessions\n"
+                    "/resume — resume paused paper sessions\n"
+                    "/stop — stop all paper sessions\n"
+                    "/help — command list"
+                )
+            elif command == "/app":
+                reply = "Open the private market monitor."
+                reply_markup = {"inline_keyboard": [[{
+                    "text": "Open market monitor",
+                    "web_app": {"url": "https://autonomous-trading-bot.fernjs44.workers.dev/app"},
+                }]]}
+            elif command == "/status":
+                count_row = await _first(
+                    self.env.DB,
+                    "SELECT COUNT(*) AS count FROM paper_sessions WHERE status = 'running'",
+                )
+                reply = (
+                    "Service: online\n"
+                    f"Running paper sessions: {_field(count_row, 'count')}\n"
+                    "Market data: 7 public exchange APIs\n"
+                    "Live orders: disabled"
+                )
+            elif command == "/markets":
+                reply = "Live public market data: " + ", ".join(exchange_data.SUPPORTED_EXCHANGES)
+            elif command == "/pause":
+                await self.env.DB.prepare(
+                    "UPDATE paper_sessions SET status = 'paused', updated_at = ? WHERE status = 'running'"
+                ).bind(datetime.now(timezone.utc).isoformat()).run()
+                reply = "All running paper sessions paused."
+            elif command == "/resume":
+                await self.env.DB.prepare(
+                    "UPDATE paper_sessions SET status = 'running', updated_at = ? WHERE status = 'paused'"
+                ).bind(datetime.now(timezone.utc).isoformat()).run()
+                reply = "All paused paper sessions resumed."
+            elif command == "/stop":
+                await self.env.DB.prepare(
+                    "UPDATE paper_sessions SET status = 'stopped', updated_at = ? WHERE status IN ('running','paused')"
+                ).bind(datetime.now(timezone.utc).isoformat()).run()
+                reply = "All paper sessions stopped. They will not restart automatically."
+            else:
+                reply = "Unknown command. Send /help to see available commands."
+            from pyodide.http import pyfetch
+            try:
+                telegram_response = await pyfetch(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                    body=json.dumps({
+                        "chat_id": chat_id,
+                        "text": reply,
+                        **({"reply_markup": reply_markup} if reply_markup else {}),
+                    }),
+                )
+                if not telegram_response.ok:
+                    raise RuntimeError("Telegram API returned a non-success status")
+                if command == "/start":
+                    await pyfetch(
+                        f"https://api.telegram.org/bot{token}/setChatMenuButton",
                         method="POST",
                         headers={"Content-Type": "application/json"},
-                        body=json.dumps({"chat_id": chat_id, "text": reply}),
+                        body=json.dumps({
+                            "chat_id": chat_id,
+                            "menu_button": {
+                                "type": "web_app",
+                                "text": "Open monitor",
+                                "web_app": {"url": "https://autonomous-trading-bot.fernjs44.workers.dev/app"},
+                            },
+                        }),
                     )
-                    if not telegram_response.ok:
-                        raise RuntimeError("Telegram API returned a non-success status")
-                except Exception:
-                    await self.env.DB.prepare(
-                        "DELETE FROM telegram_updates WHERE update_id = ?"
-                    ).bind(update_id).run()
-                    return Response.json({"ok": False, "error": "telegram_api_unavailable"}, status=503)
+            except Exception:
+                await self.env.DB.prepare(
+                    "DELETE FROM telegram_updates WHERE update_id = ?"
+                ).bind(update_id).run()
+                return Response.json({"ok": False, "error": "telegram_api_unavailable"}, status=503)
             return Response.json({"ok": True})
 
         return Response.json({"ok": False, "error": "not_found"}, status=404)
