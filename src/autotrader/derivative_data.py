@@ -99,3 +99,137 @@ async def fetch_okx_markets(
         "data_mode": "live_public_exchange_api",
         "markets": markets[:limit],
     }
+
+async def fetch_okx_market_snapshot(
+    inst_id: str,
+    kind: str,
+    *,
+    depth: int = 5,
+    fetcher=None,
+) -> dict:
+    """Fetch a live, exchange-sourced derivatives snapshot from OKX EEA.
+
+    The instrument must exist in the current public instrument catalogue.
+    Prices, book levels, mark/index values, funding and Greeks are returned
+    only when supplied by OKX. Missing venue fields remain null.
+    """
+    kind = kind.lower().strip()
+    if kind not in OKX_PRODUCT_TYPES:
+        raise ValueError(f"kind must be one of {', '.join(OKX_PRODUCT_TYPES)}")
+    if not isinstance(inst_id, str) or not inst_id.strip() or len(inst_id) > 80:
+        raise ValueError("inst_id must be a non-empty OKX instrument ID")
+    if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= 50:
+        raise ValueError("depth must be an integer from 1 to 50")
+    inst_id = inst_id.strip().upper()
+    parts = inst_id.split("-")
+    if len(parts) < 3:
+        raise ValueError("instrument ID does not look like an OKX derivative")
+    family = "-".join(parts[:2])
+    if fetcher is None:
+        from pyodide.http import pyfetch
+        fetcher = pyfetch
+
+    base = "https://eea.okx.com"
+    headers = {"Accept": "application/json", "User-Agent": "AutonomousTradingBot/1.0"}
+
+    async def get_json(path: str, params: dict) -> dict:
+        url = base + path + "?" + urlencode(params)
+        response = await fetcher(url, headers=headers)
+        if not response.ok:
+            detail = (await response.text())[:200]
+            raise RuntimeError(f"OKX EEA public API HTTP {response.status}: {detail}")
+        payload = _native(await response.json())
+        if not isinstance(payload, dict) or payload.get("code") != "0":
+            message = payload.get("msg", "invalid response") if isinstance(payload, dict) else "invalid response"
+            raise RuntimeError(f"OKX EEA API error: {message}")
+        return payload
+
+    inst_type = OKX_PRODUCT_TYPES[kind]
+    catalogue = await get_json(
+        "/api/v5/public/instruments",
+        {"instType": inst_type, "instFamily": family},
+    )
+    instrument = next(
+        (
+            item for item in catalogue.get("data", [])
+            if isinstance(item, dict) and item.get("instId") == inst_id
+        ),
+        None,
+    )
+    if instrument is None:
+        raise ValueError(f"{inst_id} is not an active {kind} instrument in OKX EEA")
+
+    ticker_payload = await get_json("/api/v5/market/ticker", {"instId": inst_id})
+    book_payload = await get_json(
+        "/api/v5/market/books", {"instId": inst_id, "sz": str(depth)}
+    )
+    mark_payload = await get_json(
+        "/api/v5/public/mark-price",
+        {"instType": inst_type, "instId": inst_id},
+    )
+    if not ticker_payload.get("data") or not book_payload.get("data"):
+        raise RuntimeError("OKX returned an empty ticker or order book")
+    ticker = ticker_payload["data"][0]
+    book = book_payload["data"][0]
+    mark_rows = mark_payload.get("data", [])
+    mark = next((row for row in mark_rows if row.get("instId") == inst_id), None)
+
+    underlying = instrument.get("uly") or instrument.get("instFamily") or family
+    index_payload = await get_json(
+        "/api/v5/market/index-tickers", {"instId": underlying}
+    )
+    index_rows = index_payload.get("data", [])
+    index_ticker = index_rows[0] if index_rows else None
+
+    funding = None
+    open_interest = None
+    if kind == "perpetual":
+        funding_payload = await get_json(
+            "/api/v5/public/funding-rate", {"instId": inst_id}
+        )
+        oi_payload = await get_json(
+            "/api/v5/public/open-interest",
+            {"instType": "SWAP", "instId": inst_id},
+        )
+        funding = funding_payload.get("data", [None])[0]
+        open_interest = oi_payload.get("data", [None])[0]
+
+    option_greeks = None
+    if kind == "option":
+        summary_payload = await get_json(
+            "/api/v5/public/opt-summary", {"uly": family}
+        )
+        option_greeks = next(
+            (
+                row for row in summary_payload.get("data", [])
+                if row.get("instId") == inst_id
+            ),
+            None,
+        )
+
+    bid = ticker.get("bidPx")
+    ask = ticker.get("askPx")
+    spread = None
+    if bid not in (None, "", "0") and ask not in (None, "", "0"):
+        bid_value, ask_value = Decimal(str(bid)), Decimal(str(ask))
+        if bid_value > 0 and ask_value >= bid_value:
+            spread = str(ask_value - bid_value)
+
+    return {
+        "exchange": "okx",
+        "kind": kind,
+        "instrument_id": inst_id,
+        "instrument": instrument,
+        "ticker": ticker,
+        "order_book": book,
+        "mark_price": mark,
+        "index_ticker": index_ticker,
+        "funding": funding,
+        "open_interest": open_interest,
+        "option_greeks": option_greeks,
+        "bid_ask_spread": spread,
+        "data_timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": base,
+        "data_mode": "live_public_exchange_api",
+    }
+
