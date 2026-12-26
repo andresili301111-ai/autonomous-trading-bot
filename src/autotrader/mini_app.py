@@ -57,16 +57,12 @@ button:disabled{opacity:.55}
 <div class="section"><strong>System</strong><span id="server-time">—</span></div>
 <div class="rows">
 <div class="row"><span>Service</span><span id="service">Checking</span></div>
-<div class="row"><span>Paper sessions</span><span id="sessions">—</span></div>
-<div class="row"><span>Live orders</span><span>Disabled</span></div>
-</div>
-<div class="controls" style="grid-template-columns:1fr 1fr 1fr;margin-top:16px">
-<button id="pause" type="button" style="background:#171d23;color:var(--text);border-color:var(--line)">Pause</button>
-<button id="resume" type="button" style="background:#171d23;color:var(--text);border-color:var(--line)">Resume</button>
-<button id="stop" type="button" style="background:#171d23;color:var(--red);border-color:#573333">Stop all</button>
+<div class="row"><span>Public feeds</span><span id="feeds">—</span></div>
+<div class="row"><span>Exchange accounts</span><span>Not connected</span></div>
+<div class="row"><span>Live orders</span><span>Not implemented</span></div>
 </div>
 <div id="error" role="status"></div>
-<p class="notice">Prices are fetched directly from the selected exchange's public API. This screen does not place orders. A missing feed is shown as unavailable; values are never filled with estimates.</p>
+<p class="notice">Prices are fetched directly from the selected exchange's public API. No account is connected and this screen does not place orders. A missing feed is shown as unavailable; values are never filled with estimates.</p>
 </main>
 <script>
 (() => {
@@ -81,16 +77,6 @@ button:disabled{opacity:.55}
    const data=await response.json();
    if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
    return data;
- }
- async function control(action){
-   $("error").textContent="";
-   try{
-     if(!initData)throw new Error("Open this page from your private Telegram bot.");
-     const response=await fetch("/api/sessions/control",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({action})});
-     const data=await response.json();
-     if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
-     await refresh();
-   }catch(error){$("error").textContent=error.message;}
  }
  async function refresh(){
    $("refresh").disabled=true;$("error").textContent="";
@@ -109,7 +95,7 @@ button:disabled{opacity:.55}
      $("candle").textContent="1m close · "+new Date(latest.timestamp).toLocaleTimeString();
      $("updated").textContent="Received "+new Date(market.data_timestamp).toLocaleTimeString();
      $("service").textContent="Online";
-     $("sessions").textContent=String(overview.running_sessions);
+     $("feeds").textContent=String(overview.market_data_exchanges.length);
      $("server-time").textContent=new Date(overview.server_time).toLocaleTimeString();
    }catch(error){
      $("connection").textContent="UNAVAILABLE";
@@ -117,9 +103,6 @@ button:disabled{opacity:.55}
    }finally{$("refresh").disabled=false;}
  }
  $("refresh").addEventListener("click",refresh);
- $("pause").addEventListener("click",()=>control("pause"));
- $("resume").addEventListener("click",()=>control("resume"));
- $("stop").addEventListener("click",()=>{if(confirm("Stop every paper session?"))control("stop");});
  $("exchange").addEventListener("change",()=>{
    const symbol=$("symbol");
    if(symbol.value==="BTCUSDT"){
