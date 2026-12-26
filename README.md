@@ -28,7 +28,10 @@ supports them. Symbol formats differ by exchange.
 
 These are public market-data integrations over REST. Persistent WebSocket
 streams and authenticated exchange-account connections are not yet
-implemented.
+implemented. Derivatives discovery is currently read-only on Deribit for BTC,
+ETH and USDC futures/options. The feed merges live instrument metadata with
+live order-book summaries; a missing exchange summary remains null rather than
+being synthesized.
 
 ## Telegram Mini App
 
@@ -49,6 +52,44 @@ only in a private chat. Other users are ignored. Commands:
 - /status — service and connection status
 - /markets — connected public market-data venues
 - /help — command list
+
+
+## Quantitative and derivatives engine
+
+The research API includes deterministic, caller-input-driven calculations:
+
+- European futures options: Black-76 price, forward delta, gamma, vega,
+  calendar theta, rho, and bounded bisection implied-volatility inversion.
+- Linear and inverse futures: contract-multiplier-aware PnL and funding
+  cashflows with settlement currency made explicit.
+- Spot-margin financing: simple accrued borrow interest from an explicit
+  principal, rate, and elapsed time.
+- Portfolio risk: sample covariance/correlation matrices, weighted portfolio
+  variance, annualized volatility, historical VaR and expected shortfall.
+- Volatility: realized volatility, EWMA conditional variance and
+  GARCH(1,1) conditional variance using caller-supplied calibrated parameters.
+
+All return inputs, market prices, rates, option parameters and contract
+multipliers must come from real exchange/account data or explicit operator
+inputs. The mathematical endpoints do not create market prices, account
+balances, orders or fills. Black-76 assumes European exercise and a
+forward/futures underlying; it is not a universal model for every option
+contract. Exchange-specific margin and liquidation calculations remain
+disabled until exact contract tiers, fees, funding, collateral haircuts and
+account mode are loaded from the relevant venue.
+
+Additional endpoints:
+
+- GET /derivatives/markets?exchange=deribit&currency=BTC&kind=option&limit=100
+- GET /derivatives/markets?exchange=deribit&currency=BTC&kind=future&limit=100
+- POST /quant/option/black76
+- POST /quant/option/implied-volatility
+- POST /quant/futures/pnl
+- POST /quant/volatility
+- POST /quant/portfolio/risk
+
+The historical backtest remains explicitly a historical simulation. It is not
+presented as live execution, and the live order router remains disabled.
 
 ## Endpoints
 
