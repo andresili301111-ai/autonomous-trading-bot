@@ -1,5 +1,3 @@
-import asyncio
-
 import pytest
 
 from autotrader.okx_private import _credentials, create_signature
