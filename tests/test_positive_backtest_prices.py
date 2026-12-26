@@ -7,6 +7,11 @@ from autotrader.backtest import BacktestEngine
 from autotrader.contracts import Bar
 
 
+class NoopStrategy:
+    def on_bar(self, bar):
+        return ()
+
+
 def test_backtest_rejects_zero_open_or_close_prices():
     candle = Bar(
         symbol="TEST",
@@ -18,4 +23,4 @@ def test_backtest_rejects_zero_open_or_close_prices():
         volume=Decimal(100),
     )
     with pytest.raises(ValueError, match="positive"):
-        BacktestEngine().run(lambda bar: (), [candle])
+        BacktestEngine().run(NoopStrategy(), [candle])
