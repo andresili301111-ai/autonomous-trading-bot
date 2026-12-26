@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from decimal import Decimal
-from typing import Sequence
+from collections.abc import Sequence
 
 from autotrader.contracts import Bar, OrderIntent, Side
 
@@ -20,7 +20,7 @@ class MovingAverageCross:
         symbol: str,
         fast_period: int = 5,
         slow_period: int = 20,
-        quantity: Decimal = Decimal("1"),
+        quantity: Decimal = Decimal(1),
     ) -> None:
         if fast_period < 1 or slow_period < 2:
             raise ValueError("moving-average periods must be positive")
@@ -45,7 +45,7 @@ class MovingAverageCross:
             return ()
 
         values = tuple(self._closes)
-        fast = sum(values[-self.fast_period :], Decimal("0")) / self.fast_period
+        fast = sum(values[-self.fast_period :], Decimal(0)) / self.fast_period
         slow = sum(values, Decimal("0")) / self.slow_period
         intents: list[OrderIntent] = []
 
