@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -16,8 +17,7 @@ class FakeResponse:
         return self.payload
 
 
-@pytest.mark.asyncio
-async def test_binance_adapter_normalizes_public_ohlcv():
+def test_binance_adapter_normalizes_public_ohlcv():
     payload = [[
         1609459200000, "100.0", "105.0", "99.0", "103.0", "12.5",
         1609459259999, "0", 10, "0", "0", "0",
@@ -28,7 +28,7 @@ async def test_binance_adapter_normalizes_public_ohlcv():
         assert "interval=1m" in url
         return FakeResponse(payload)
 
-    bars = await fetch_binance_klines("BTCUSDT", "1m", 1, fetcher=fake_fetcher)
+    bars = asyncio.run(fetch_binance_klines("BTCUSDT", "1m", 1, fetcher=fake_fetcher))
 
     assert len(bars) == 1
     assert bars[0].symbol == "BTCUSDT"
@@ -36,8 +36,7 @@ async def test_binance_adapter_normalizes_public_ohlcv():
     assert bars[0].timestamp == datetime(2021, 1, 1, tzinfo=timezone.utc)
 
 
-@pytest.mark.asyncio
-async def test_binance_adapter_rejects_open_candle():
+def test_binance_adapter_rejects_open_candle():
     payload = [[
         1609459200000, "100", "105", "99", "103", "12",
         9999999999999, "0", 10, "0", "0", "0",
@@ -47,10 +46,9 @@ async def test_binance_adapter_rejects_open_candle():
         return FakeResponse(payload)
 
     with pytest.raises(ValueError, match="no closed candles"):
-        await fetch_binance_klines("BTCUSDT", "1m", 1, fetcher=fake_fetcher)
+        asyncio.run(fetch_binance_klines("BTCUSDT", "1m", 1, fetcher=fake_fetcher))
 
 
-@pytest.mark.asyncio
-async def test_binance_adapter_rejects_invalid_symbol():
+def test_binance_adapter_rejects_invalid_symbol():
     with pytest.raises(ValueError, match="symbol"):
-        await fetch_binance_klines("BTC/USDT", fetcher=lambda _url: None)
+        asyncio.run(fetch_binance_klines("BTC/USDT", fetcher=lambda _url: None))
