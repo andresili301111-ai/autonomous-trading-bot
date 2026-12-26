@@ -96,20 +96,22 @@ class BacktestEngine:
                 raise ValueError("strategy target_weight must be finite and in [0, 1]")
 
             next_bar = bars[index + 1]
-            target_units = (equity * weight) / next_bar.open
+            open_equity = cash + units * next_bar.open
+            target_units = (open_equity * weight) / next_bar.open
             quantity_delta = target_units - units
             if quantity_delta == 0:
                 continue
 
             if quantity_delta > 0:
-                # Include entry costs in sizing so a fully allocated long position
-                # does not create a small accidental negative cash balance.
+                # Never spend more cash than is available after entry costs.
                 entry_cost_factor = (
                     (Decimal("1") + self.config.slippage_rate)
                     * (Decimal("1") + self.config.fee_rate)
                 )
-                target_units = (equity * weight) / (next_bar.open * entry_cost_factor)
-                quantity_delta = target_units - units
+                affordable_delta = cash / (next_bar.open * entry_cost_factor)
+                quantity_delta = min(quantity_delta, affordable_delta)
+                if quantity_delta <= 0:
+                    continue
                 fill_price = next_bar.open * (Decimal("1") + self.config.slippage_rate)
             else:
                 fill_price = next_bar.open * (Decimal("1") - self.config.slippage_rate)
