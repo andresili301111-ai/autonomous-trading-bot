@@ -257,3 +257,80 @@ def test_option_surface_fails_closed_when_exchange_has_no_iv_observations():
 
     with pytest.raises(RuntimeError, match="no fitted option market data"):
         asyncio.run(fetch_okx_option_surface("BTC-USD", 20, fetcher=fetcher))
+
+
+
+def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instruments():
+    import asyncio
+    from urllib.parse import parse_qs, urlsplit
+
+    from autotrader.derivative_data import fetch_okx_derivatives_catalogue
+
+    class Response:
+        ok = True
+
+        def __init__(self, data):
+            self.data = data
+
+        async def json(self):
+            return {"code": "0", "data": self.data}
+
+    calls = []
+
+    async def fetcher(url, headers):
+        calls.append(url)
+        parsed = urlsplit(url)
+        query = parse_qs(parsed.query)
+        if parsed.path.endswith("/public/underlying"):
+            inst_type = query["instType"][0]
+            families = {
+                "FUTURES": [["BTC-USD", "ETH-USD"]],
+                "SWAP": [["BTC-USDT"]],
+                "OPTION": [["BTC-USD", "ETH-USD"]],
+            }[inst_type]
+            return Response(families)
+        if parsed.path.endswith("/public/instruments"):
+            inst_type = query["instType"][0]
+            family_values = query["instFamily"][0].split(",")
+            assert len(family_values) <= 5
+            rows = {
+                "FUTURES": [
+                    {"instId": "BTC-USD-261227", "instFamily": "BTC-USD", "state": "live"},
+                    {"instId": "ETH-USD-261227", "instFamily": "ETH-USD", "state": "suspend"},
+                ],
+                "SWAP": [
+                    {"instId": "BTC-USDT-SWAP", "instFamily": "BTC-USDT", "state": "live"},
+                ],
+                "OPTION": [
+                    {"instId": "BTC-USD-261227-50000-C", "instFamily": "BTC-USD", "state": "live"},
+                    {"instId": "ETH-USD-261227-3000-C", "instFamily": "ETH-USD", "state": "live"},
+                ],
+            }[inst_type]
+            return Response([row for row in rows if row["instFamily"] in family_values])
+        if parsed.path.endswith("/market/tickers"):
+            return Response([
+                {"instId": "BTC-USD-261227", "last": "65000"},
+                {"instId": "BTC-USDT-SWAP", "last": "65000"},
+            ])
+        raise AssertionError(f"unexpected OKX request: {url}")
+
+    result = asyncio.run(fetch_okx_derivatives_catalogue(fetcher=fetcher))
+    by_kind = {item["kind"]: item for item in result["products"]}
+    assert result["data_mode"] == "live_public_exchange_api"
+    assert by_kind["future"]["families"] == ["BTC-USD", "ETH-USD"]
+    assert by_kind["future"]["total_count"] == 2
+    assert by_kind["future"]["live_count"] == 1
+    assert by_kind["future"]["non_live_count"] == 1
+    assert by_kind["perpetual"]["live_count"] == 1
+    assert by_kind["option"]["families_count"] == 2
+    assert by_kind["option"]["live_count"] == 2
+    assert any("/public/underlying?instType=FUTURES" in call for call in calls)
+
+
+def test_okx_full_catalogue_rejects_invalid_limit():
+    import asyncio
+    from autotrader.derivative_data import fetch_okx_derivatives_catalogue
+
+    for value in (0, 2001, True):
+        with pytest.raises(ValueError):
+            asyncio.run(fetch_okx_derivatives_catalogue(limit=value))
