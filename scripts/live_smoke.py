@@ -112,6 +112,22 @@ def main() -> int:
             failures.append((f"deribit-{kind}", str(error)))
             print(f"FAIL deribit-{kind}: {error}")
 
+    for kind, family in (("future", "BTC-USD"), ("option", "BTC-USD"), ("perpetual", "BTC-USDT")):
+        try:
+            query = urlencode({"exchange": "okx", "kind": kind, "family": family, "limit": 5})
+            status, payload = json_get(BASE + "/derivatives/markets?" + query)
+            markets = payload.get("markets", [])
+            if status != 200 or payload.get("ok") is not True or not markets:
+                raise RuntimeError(f"OKX {kind} market discovery returned no live instruments: {payload}")
+            if payload.get("data_mode") != "live_public_exchange_api":
+                raise RuntimeError("OKX response is not marked as live public exchange data")
+            if any(not item.get("instrument", {}).get("instId") for item in markets):
+                raise RuntimeError("OKX returned an instrument without its exchange ID")
+            print(f"PASS okx-{kind}: {len(markets)} live public instruments")
+        except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
+            failures.append((f"okx-{kind}", str(error)))
+            print(f"FAIL okx-{kind}: {error}")
+
     try:
         request = Request(BASE + "/api/overview")
         try:
