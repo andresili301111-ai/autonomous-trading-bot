@@ -35,7 +35,10 @@ streams and authenticated exchange-account connections are not yet
 implemented. Derivatives discovery is currently read-only on OKX EEA for
 futures, perpetual swaps and options. The feed merges live instrument
 metadata with exchange tickers; a missing ticker remains null rather than
-being synthesized.
+being synthesized. The live snapshot endpoint also retrieves exchange ticker,
+two-sided order book, mark price, underlying index, and—where applicable—
+perpetual funding/open interest or option Greeks. It validates that the
+requested instrument is present in the current OKX EEA catalogue.
 
 ## Telegram Mini App
 
@@ -91,6 +94,7 @@ Additional endpoints:
 - GET /derivatives/markets?exchange=okx&kind=option&family=BTC-USD&limit=100
 - GET /derivatives/markets?exchange=okx&kind=future&family=BTC-USD&limit=100
 - GET /derivatives/markets?exchange=okx&kind=perpetual&family=BTC-USDT&limit=100
+- GET /derivatives/snapshot?exchange=okx&kind=perpetual&instId=BTC-USDT-SWAP&depth=5
 - POST /quant/option/black76
 - POST /quant/option/black-scholes
 - POST /quant/option/portfolio-stress
@@ -161,4 +165,5 @@ Python 3.12+:
 
 Cloudflare build validation runs Python tests, Ruff, and a Python Worker dry
 run. The deployment command also runs real HTTP smoke checks against the
-deployed Worker and the exchange public APIs.
+deployed Worker the exchange public APIs, live derivative order books, mark/index prices,
+funding, open interest, and option Greeks.
