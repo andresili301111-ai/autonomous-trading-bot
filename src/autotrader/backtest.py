@@ -94,6 +94,7 @@ class BacktestResult:
     fills: tuple[Fill, ...]
     closed_trades: tuple[ClosedTrade, ...]
     equity_curve: tuple[EquityPoint, ...]
+    pending_orders: tuple[OrderIntent, ...]
     metrics: BacktestMetrics
 
 
@@ -150,14 +151,18 @@ class BacktestEngine:
                     if intent.side is Side.BUY
                     else bar.open * (ONE - self.config.slippage_rate)
                 )
-                fill_quantity = intent.quantity
+                volume_available_quantity = intent.quantity
                 if remaining_volume is not None:
-                    fill_quantity = min(fill_quantity, remaining_volume)
+                    volume_available_quantity = min(volume_available_quantity, remaining_volume)
+                fill_quantity = volume_available_quantity
+                cash_limited = False
 
                 if intent.side is Side.BUY:
                     unit_cost = fill_price * (ONE + self.config.fee_rate)
                     affordable_quantity = cash / unit_cost
-                    fill_quantity = min(fill_quantity, affordable_quantity)
+                    if affordable_quantity < fill_quantity:
+                        fill_quantity = affordable_quantity
+                        cash_limited = True
                     if fill_quantity > ZERO:
                         fee = fill_price * fill_quantity * self.config.fee_rate
                         cash -= fill_price * fill_quantity + fee
@@ -225,7 +230,7 @@ class BacktestEngine:
                         remaining_volume -= fill_quantity
 
                 unfilled_quantity = intent.quantity - fill_quantity
-                if unfilled_quantity > ZERO:
+                if unfilled_quantity > ZERO and not cash_limited:
                     next_pending.append(
                         OrderIntent(
                             symbol=intent.symbol,
@@ -250,7 +255,9 @@ class BacktestEngine:
             pending.extend(strategy.on_bar(bar))
 
         metrics = self._metrics(self.config.initial_cash, curve, closed)
-        return BacktestResult(tuple(fills), tuple(closed), tuple(curve), metrics)
+        return BacktestResult(
+            tuple(fills), tuple(closed), tuple(curve), tuple(pending), metrics
+        )
 
     @staticmethod
     def _metrics(
