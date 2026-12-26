@@ -18,11 +18,11 @@
     "adx_strong": 35
   },
   "okx": {
-    "enabled": true,
-    "label": "OKX \u00b7 Perpetual Futures",
+    "enabled": false,
+    "label": "OKX · Perpetual Futures",
     "exchange_id": "okx",
     "default_type": "swap",
-    "sandbox_mode": false,
+    "sandbox_mode": true,
     "positions_state_file": "./demo/okx_positions_state.json",
     "manual_actions_file": "./demo/okx_manual_actions.jsonl",
     "action_capabilities": [
@@ -47,7 +47,7 @@
   },
   "binance": {
     "enabled": false,
-    "label": "Binance \u00b7 USDT Futures",
+    "label": "Binance · USDT Futures",
     "exchange_id": "binance",
     "default_type": "future",
     "sandbox_mode": false,
@@ -74,7 +74,7 @@
   },
   "bybit": {
     "enabled": false,
-    "label": "Bybit \u00b7 USDT Perpetual",
+    "label": "Bybit · USDT Perpetual",
     "exchange_id": "bybit",
     "default_type": "swap",
     "sandbox_mode": false,
@@ -101,7 +101,7 @@
   },
   "alpaca": {
     "enabled": false,
-    "label": "Alpaca \u00b7 US Equities",
+    "label": "Alpaca · US Equities",
     "api_key": "",
     "api_secret": "",
     "positions_state_file": "/home/ubuntu/alpaca_bot/positions_state.json",
@@ -150,7 +150,7 @@
   },
   "phase2": {
     "trade_manager_enabled": true,
-    "manual_actions_enabled": true,
+    "manual_actions_enabled": false,
     "manual_actions_file": "./manual_actions.jsonl",
     "show_disabled_action_buttons": true,
     "max_timeline_events": 1000
@@ -173,10 +173,14 @@
   "phase5": {
     "enabled": true,
     "funding_report_refresh_seconds": 30,
-    "baseline_windows": [90, 30, 8],
+    "baseline_windows": [
+      90,
+      30,
+      8
+    ],
     "elevated_z": 1.5,
     "extreme_z": 2.5,
-    "min_std": 1e-08,
+    "min_std": 1e-8,
     "baseline_symbols": [
       "BTC/USDT:USDT",
       "ETH/USDT:USDT",
@@ -191,12 +195,37 @@
     "enabled": true,
     "diagnostics_refresh_seconds": 60,
     "stale_after_seconds": 300,
-    "allowed_entry_regimes": ["STRONG_BEAR", "STRONG_BULL", "TREND_DOWN", "TREND_UP"],
-    "forbidden_entry_regimes": ["CHOP", "NEUTRAL", "RANGE", "SHOCK"],
-    "bars_held_buckets": [5, 10, 20, 50],
+    "allowed_entry_regimes": [
+      "STRONG_BEAR",
+      "STRONG_BULL",
+      "TREND_DOWN",
+      "TREND_UP"
+    ],
+    "forbidden_entry_regimes": [
+      "CHOP",
+      "NEUTRAL",
+      "RANGE",
+      "SHOCK"
+    ],
+    "bars_held_buckets": [
+      5,
+      10,
+      20,
+      50
+    ],
     "required_trade_fields": [
-      "trade_id", "symbol", "signal", "regime", "exit_reason", "exit_r",
-      "mfe_r", "mae_r", "bars_held", "tp1_hit", "tp2_hit", "tp3_hit"
+      "trade_id",
+      "symbol",
+      "signal",
+      "regime",
+      "exit_reason",
+      "exit_r",
+      "mfe_r",
+      "mae_r",
+      "bars_held",
+      "tp1_hit",
+      "tp2_hit",
+      "tp3_hit"
     ]
   }
 }
