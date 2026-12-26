@@ -3,6 +3,7 @@ import pytest
 from autotrader.derivative_data import (
     SUPPORTED_CURRENCIES,
     SUPPORTED_KINDS,
+    OKX_PRODUCT_TYPES,
     validate_derivative_query,
 )
 
@@ -23,3 +24,6 @@ def test_deribit_query_normalizes_and_accepts_supported_inputs():
 def test_deribit_query_rejects_unsupported_inputs(currency, kind, limit):
     with pytest.raises(ValueError):
         validate_derivative_query(currency, kind, limit)
+
+def test_okx_product_types_are_explicit():
+    assert OKX_PRODUCT_TYPES == {"future": "FUTURES", "option": "OPTION", "perpetual": "SWAP"}
