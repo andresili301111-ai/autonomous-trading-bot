@@ -9,6 +9,11 @@ const icons: Record<string,string> = {
   grid:svg('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'),
   pulse:svg('<path d="M3 12h4l3-8 4 16 3-8h4"/>'),
   layers:svg('<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>'),
+  bot:svg('<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6"/>'),
+  agents:svg('<circle cx="12" cy="6" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10.5 8.5-4 7M13.5 8.5l4 7M8 18h8"/>'),
+  execution:svg('<path d="M4 7h16M4 12h10M4 17h16"/><path d="m16 10 3 2-3 2"/>'),
+  plug:svg('<path d="M9 7V3M15 7V3M7 11h10M12 11v10"/><path d="M7 7h10v4a5 5 0 0 1-10 0V7Z"/>'),
+  monitor:svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M6 11h3l2-3 2 6 2-3h3"/>'),
   shield:svg('<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>'),
   chart:svg('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 6-7"/>'),
   clock:svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
@@ -26,10 +31,15 @@ function render(email:string, gateway:boolean) {
         <div class="side-label">PRIVATE WORKSPACE</div>
         <nav class="nav">
           <a class="nav-link active" href="#overview">${icons.grid}Overview</a>
+          <a class="nav-link" href="#bots">${icons.bot}Bot fleet</a>
+          <a class="nav-link" href="#agents">${icons.agents}Agent control</a>
           <a class="nav-link" href="#market">${icons.pulse}Market scope</a>
           <a class="nav-link" href="#strategies">${icons.layers}Strategies</a>
+          <a class="nav-link" href="#execution">${icons.execution}Execution</a>
           <a class="nav-link" href="#risk">${icons.shield}Risk boundary</a>
           <a class="nav-link" href="#research">${icons.chart}Research</a>
+          <a class="nav-link" href="#integrations">${icons.plug}Integrations</a>
+          <a class="nav-link" href="#monitor">${icons.monitor}System monitor</a>
           <a class="nav-link" href="#journal">${icons.clock}Event journal</a>
         </nav>
         <div class="side-bottom"><div class="private-card">${icons.lock}<span><b>Single-owner access</b><small>Identity verified</small></span><i></i></div><div class="owner"><span>O</span><div><b>Workspace owner</b><small>${safe(email)}</small></div></div></div>
@@ -38,6 +48,20 @@ function render(email:string, gateway:boolean) {
         <header class="topbar"><div class="crumb">PRIVATE ENVIRONMENT <i>/</i> <b>OVERVIEW</b></div><div class="top-right"><span class="verified">${icons.lock} PASSWORD VERIFIED</span><time id="clock">--:--:--</time><button class="exit" id="logout" type="button" aria-label="Sign out" title="Sign out">${icons.exit}</button></div></header>
         <section class="hero"><div class="hero-text"><div class="eyebrow"><i></i> AUTONOMOUS SYSTEMS / PRIVATE INSTANCE</div><h1>Observe the market.<br><em>Control the edge.</em></h1><p>A private command environment for research, risk boundaries and future execution.</p></div><div class="orbit-art" aria-hidden="true"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="core"><i></i></div><b class="sat s1"></b><b class="sat s2"></b><b class="sat s3"></b><span>SIGNAL FIELD / STANDBY</span></div></section>
         <section class="system-strip"><div><small>ACCESS LAYER</small><b><i class="green"></i> VERIFIED</b><span>Signed password session</span></div><div><small>TRADING ENGINE</small><b><i class="dim"></i> NOT CONNECTED</b><span>Research core isolated</span></div><div><small>MARKET FEED</small><b><i class="dim"></i> NO LIVE FEED</b><span>No exchange data simulated</span></div><div><small>GATEWAY API</small><b><i class="${gateway?"green":"amber"}"></i> ${gateway?"RESPONDING":"UNAVAILABLE"}</b><span>Private gateway health check</span></div></section>
+        <section class="section-title" id="bots"><div><small>02 / BOT OPERATIONS</small><h2>Bot fleet <span>— runtime registry not connected</span></h2></div><label>NO ACTIVE PROCESSES</label></section>
+        <section class="ops-grid">
+          <article class="panel"><header><div><small>BOT REGISTRY</small><h3>Managed strategies</h3></div><label>EMPTY</label></header><div class="empty">${icons.bot}<b>No trading bots registered</b><p>Import, versioning, isolated runtime and lifecycle controls will appear after the bot manager API is integrated.</p></div></article>
+          <article class="panel" id="agents"><header><div><small>03 / AUTONOMOUS CONTROL</small><h3>Agent orchestration</h3></div><label>NOT CONFIGURED</label></header><div class="agent-roles"><div><span>01</span><b>Market analyst</b><small>NOT CONFIGURED</small></div><div><span>02</span><b>Strategy validator</b><small>NOT CONFIGURED</small></div><div><span>03</span><b>Execution supervisor</b><small>NOT CONFIGURED</small></div></div><p class="panel-note">Agent roles are reserved interface slots. No AI process is running and no autonomous decisions are being generated.</p></article>
+        </section>
+        <section class="section-title" id="execution"><div><small>04 / ORDER LIFECYCLE</small><h2>Execution operations <span>— disabled</span></h2></div><label>LIVE ROUTING UNAVAILABLE</label></section>
+        <section class="ops-grid">
+          <article class="panel"><header><div><small>ORDER MANAGER</small><h3>Order lifecycle</h3></div><label>DISABLED</label></header><div class="empty">${icons.execution}<b>No order service connected</b><p>Submissions, acknowledgements, partial fills, rejects and reconciliation will be shown only when backed by a verified execution service.</p></div></article>
+          <article class="panel" id="integrations"><header><div><small>05 / CONNECTIVITY</small><h3>Exchange integrations</h3></div><label>NO PROVIDERS</label></header><div class="integration-list"><div><span>Binance</span><b>NOT CONNECTED</b></div><div><span>Bybit</span><b>NOT CONNECTED</b></div><div><span>OKX</span><b>NOT CONNECTED</b></div><div><span>Kraken</span><b>NOT CONNECTED</b></div><div><span>CCXT adapter</span><b>NOT CONFIGURED</b></div></div><p class="panel-note">Credentials remain server-side. This view does not request or expose exchange secrets.</p></article>
+        </section>
+        <section class="ops-grid monitor-grid" id="monitor">
+          <article class="panel"><header><div><small>06 / INFRASTRUCTURE</small><h3>System monitor</h3></div><label>METRICS UNAVAILABLE</label></header><div class="integration-list"><div><span>CPU / memory</span><b>NO AGENT</b></div><div><span>Process health</span><b>NO AGENT</b></div><div><span>API latency</span><b>NO TELEMETRY</b></div><div><span>WebSocket state</span><b>NOT CONNECTED</b></div></div></article>
+          <article class="panel"><header><div><small>07 / CONTROL PLANE</small><h3>System recovery</h3></div><label>READ ONLY</label></header><div class="empty">${icons.monitor}<b>Diagnostics are not connected</b><p>Service restarts and recovery actions will remain unavailable until authenticated server-side controls and audit logging exist.</p></div></article>
+        </section>
         <section class="section-title" id="market"><div><small>01 / SYSTEM TELEMETRY</small><h2>Live state <span>— awaiting integration</span></h2></div><label>EMPTY BY DESIGN · NO MOCK VALUES</label></section>
         <section class="metrics"><article class="metric"><div>Portfolio equity <i>${icons.chart}</i></div><strong>—</strong><small>Account connection required</small><footer>ACCOUNT VALUE <b>NOT AVAILABLE</b></footer></article><article class="metric"><div>Daily P&amp;L <i>${icons.pulse}</i></div><strong>—</strong><small>No account performance loaded</small><footer>SESSION RESULT <b>NOT AVAILABLE</b></footer></article><article class="metric"><div>Open positions <i>${icons.layers}</i></div><strong>—</strong><small>Position service not connected</small><footer>EXPOSURE <b>NOT AVAILABLE</b></footer></article><article class="metric accent"><div>Risk utilization <i>${icons.shield}</i></div><strong>—</strong><small>Risk engine not connected</small><footer>INDEPENDENT GUARD <b>NOT VERIFIED</b></footer></article></section>
         <section class="main-grid"><article class="panel chart" id="research"><header><div><small>02 / RESEARCH FIELD</small><h3>Market structure</h3></div><label>AWAITING DATA</label></header><div class="plot"><div class="plot-grid"></div><b>NO MARKET STREAM</b><footer><span>STREAM DISCONNECTED</span><span>TIME SERIES WILL APPEAR HERE</span></footer></div><div class="legend"><span><i></i> PRICE SERIES <b>NO DATA</b></span><span><i></i> SIGNAL LAYER <b>NO DATA</b></span></div></article>
@@ -61,7 +85,7 @@ function animateCosmos(){
   let w=0,h=0,frame=0;
   const resize=()=>{const d=Math.min(devicePixelRatio||1,1.5);w=canvas.clientWidth;h=canvas.clientHeight;canvas.width=w*d;canvas.height=h*d;ctx!.setTransform(d,0,0,d,0,0)};resize();addEventListener("resize",resize,{passive:true});
   const draw=()=>{ctx!.clearRect(0,0,w,h);const t=reduced?0:performance.now();const p=nodes.map(n=>({x:n.x*w+Math.sin(t*.00012+n.phase)*13,y:(n.y*h+(reduced?0:t*.000015*(n.phase%7+1)*25))%h}));
-    p.forEach((v,i)=>{ctx!.beginPath();ctx!.arc(v.x,v.y,nodes[i].size,0,Math.PI*2);ctx!.fillStyle=i%4===0?"rgba(119,183,255,.55)":"rgba(75,224,173,.34)";ctx!.fill();for(let j=i+1;j<p.length;j++){const dx=v.x-p[j].x,dy=v.y-p[j].y,d=Math.hypot(dx,dy);if(d<100){ctx!.beginPath();ctx!.moveTo(v.x,v.y);ctx!.lineTo(p[j].x,p[j].y);ctx!.strokeStyle="rgba(119,183,255,"+(.07*(1-d/100))+")";ctx!.lineWidth=.6;ctx!.stroke()}}});
+    p.forEach((v,i)=>{ctx!.beginPath();ctx!.arc(v.x,v.y,nodes[i].size,0,Math.PI*2);ctx!.fillStyle=i%4===0?"rgba(214,182,107,.62)":"rgba(171,132,65,.32)";ctx!.fill();for(let j=i+1;j<p.length;j++){const dx=v.x-p[j].x,dy=v.y-p[j].y,d=Math.hypot(dx,dy);if(d<100){ctx!.beginPath();ctx!.moveTo(v.x,v.y);ctx!.lineTo(p[j].x,p[j].y);ctx!.strokeStyle="rgba(214,182,107,"+(.09*(1-d/100))+")";ctx!.lineWidth=.6;ctx!.stroke()}}});
     if(!reduced&&!document.hidden)frame=requestAnimationFrame(draw)};
   draw();document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelAnimationFrame(frame);else if(!reduced)frame=requestAnimationFrame(draw)});
 }
@@ -78,7 +102,7 @@ function renderLogin(message = "") {
             <div class="auth-visual" aria-hidden="true">
               <div class="auth-visual-grid"></div>
               <svg viewBox="0 0 640 230" preserveAspectRatio="none">
-                <defs><linearGradient id="authLine" x1="0" x2="1"><stop offset="0" stop-color="#4be0ad" stop-opacity="0"/><stop offset=".48" stop-color="#4be0ad" stop-opacity=".85"/><stop offset="1" stop-color="#77b7ff" stop-opacity=".15"/></linearGradient><linearGradient id="authFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4be0ad" stop-opacity=".16"/><stop offset="1" stop-color="#4be0ad" stop-opacity="0"/></linearGradient></defs>
+                <defs><linearGradient id="authLine" x1="0" x2="1"><stop offset="0" stop-color="#c5a15b" stop-opacity="0"/><stop offset=".48" stop-color="#4be0ad" stop-opacity=".85"/><stop offset="1" stop-color="#e0c47f" stop-opacity=".15"/></linearGradient><linearGradient id="authFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4be0ad" stop-opacity=".16"/><stop offset="1" stop-color="#4be0ad" stop-opacity="0"/></linearGradient></defs>
                 <path class="auth-area" d="M0 184 L42 176 78 181 116 142 154 151 190 118 226 132 266 91 302 108 341 72 377 93 415 54 451 68 488 39 526 57 562 22 602 37 640 13 V230 H0Z"/>
                 <path class="auth-line" d="M0 184 L42 176 78 181 116 142 154 151 190 118 226 132 266 91 302 108 341 72 377 93 415 54 451 68 488 39 526 57 562 22 602 37 640 13"/>
                 <path class="auth-line-secondary" d="M0 207 L65 201 118 210 172 183 224 192 278 165 330 177 386 143 438 159 493 126 548 140 598 111 640 119"/>
