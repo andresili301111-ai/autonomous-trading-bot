@@ -178,8 +178,12 @@ async def fetch_okx_market_snapshot(
     book = book_rows[0]
     if not isinstance(ticker, dict) or ticker.get("instId") != inst_id:
         raise RuntimeError("OKX ticker instrument does not match the requested instrument")
-    if not isinstance(book, dict) or book.get("instId") != inst_id:
-        raise RuntimeError("OKX order-book instrument does not match the requested instrument")
+    # OKX /market/books intentionally omits instId from each returned book row.
+    # The request is already scoped by instId; validate the documented book schema.
+    if not isinstance(book, dict):
+        raise RuntimeError("OKX returned an invalid order-book row")
+    if not isinstance(book.get("bids"), list) or not isinstance(book.get("asks"), list):
+        raise RuntimeError("OKX order book is missing bids or asks arrays")
     if not ticker.get("last"):
         raise RuntimeError("OKX ticker has no last traded price")
     mark_rows = mark_payload.get("data", [])
