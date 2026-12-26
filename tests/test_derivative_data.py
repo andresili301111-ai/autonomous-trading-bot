@@ -106,3 +106,57 @@ def test_live_snapshot_rejects_ticker_for_another_instrument():
         asyncio.run(fetch_okx_market_snapshot(
             "BTC-USDT-SWAP", "perpetual", fetcher=fetcher
         ))
+
+
+def test_option_snapshot_uses_official_inst_family_parameter_and_exchange_greeks():
+    import asyncio
+
+    from autotrader.derivative_data import fetch_okx_market_snapshot
+
+    class Response:
+        ok = True
+
+        def __init__(self, data):
+            self.data = data
+
+        async def json(self):
+            return {"code": "0", "data": self.data}
+
+    inst_id = "BTC-USD-261227-38000-C"
+    greeks = {
+        "instId": inst_id, "markVol": "0.42", "bidVol": "0.40",
+        "askVol": "0.44", "delta": "0.55", "gamma": "0.0002",
+        "vega": "0.08", "theta": "-0.03", "ts": "1800000000000",
+    }
+    requested_summary = False
+
+    async def fetcher(url, headers):
+        nonlocal requested_summary
+        if "/public/instruments?" in url:
+            data = [{
+                "instId": inst_id, "instFamily": "BTC-USD",
+                "uly": "BTC-USD", "state": "live",
+            }]
+        elif "/market/ticker?" in url:
+            data = [{"instId": inst_id, "last": "0.012", "ts": "1800000000000"}]
+        elif "/market/books?" in url:
+            data = [{"bids": [["0.011", "1"]], "asks": [["0.013", "1"]], "ts": "1800000000000"}]
+        elif "/public/mark-price?" in url:
+            data = []
+        elif "/market/index-tickers?" in url:
+            data = [{"instId": "BTC-USD", "idxPx": "65000", "ts": "1800000000000"}]
+        elif "/public/opt-summary?" in url:
+            assert "instFamily=BTC-USD" in url
+            assert "uly=" not in url
+            requested_summary = True
+            data = [greeks]
+        else:
+            raise AssertionError(f"unexpected OKX request: {url}")
+        return Response(data)
+
+    result = asyncio.run(fetch_okx_market_snapshot(
+        inst_id, "option", fetcher=fetcher
+    ))
+    assert requested_summary
+    assert result["option_greeks"]["markVol"] == "0.42"
+    assert result["option_greeks"]["delta"] == "0.55"
