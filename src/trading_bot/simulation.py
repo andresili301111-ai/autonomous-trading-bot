@@ -119,7 +119,7 @@ class BacktestEngine:
             notional = abs(quantity_delta * fill_price)
             fee = notional * self.config.fee_rate
             cash -= quantity_delta * fill_price + fee
-            units = target_units
+            units += quantity_delta
             trades += 1
 
         equities = [point.equity for point in curve]
