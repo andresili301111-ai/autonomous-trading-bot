@@ -1,21 +1,22 @@
 # Private PWA security checklist
 
-## Required before public deployment
+## Password authentication
 
-- [ ] Cloudflare Access application exists for the exact hostname.
-- [ ] Access Allow policy contains one exact owner email only.
-- [ ] MFA is required.
-- [ ] No bypass, Everyone, wildcard-domain, or service-token policy grants browser access.
-- [ ] Worker variables ACCESS_TEAM_DOMAIN, ACCESS_AUD, OWNER_EMAIL are configured.
-- [ ] Worker is the only origin for the hostname; static assets are not exposed through a second hostname.
-- [ ] Unauthenticated requests receive 401 at the Worker (and are redirected to Access login at the edge).
-- [ ] Owner identity receives 200 from /api/session.
-- [ ] A different authenticated identity receives 401 from the Worker.
-- [ ] Cache headers are private/no-store and no authenticated response is cached by the service worker.
+- [x] Password is read only from the encrypted Worker secret `APP_ACCESS_PASSWORD`; it is never shipped to browser code.
+- [x] Login accepts same-origin JSON POST requests only and rejects oversized or malformed bodies.
+- [x] Password comparison uses SHA-256 digests and a constant-time byte comparison.
+- [x] Successful login creates a signed HMAC session cookie with HttpOnly, Secure, SameSite=Strict, Path=/ and a 30-day expiry.
+- [x] Session verification is performed by the Worker on every API request; the browser cannot forge a session.
+- [x] Logout expires the session cookie.
+- [x] Failed login attempts are rate-limited per pseudonymized client IP in a dedicated EU D1 database (four attempts per 15-minute window; the fifth is blocked for the remainder of the window).
+- [ ] Add encrypted Worker secret `APP_ACCESS_PASSWORD` to the exact production Worker `autonomous-trading-bot-private-pwa`; require at least 16 characters.
+- [ ] Deploy the Worker and verify successful login, invalid password, rate limiting, session persistence, logout, and unauthenticated API rejection.
+- [ ] Only after those checks pass, decide whether to remove Cloudflare Access at the edge. Keep it enabled until the password flow is verified.
+- [ ] Ensure the Worker is the only origin for the hostname; static assets must not be exposed through a second hostname.
 - [ ] No exchange keys or trading actions exist in browser code.
 
 ## Operational notes
 
-The repository is currently public. This does not grant access to the deployed PWA, but it does expose source code. Consider making the repository private separately if source confidentiality is required. Do not store credentials, Access secrets, exchange keys, or personal account data in Git.
+The PWA currently contains only a protected presentation shell. The Python research engine, database-backed trading state, broker APIs, order execution, push notifications, and risk controls are not integrated. Never interpret the UI's online indicator as proof that the trading engine is online.
 
-The PWA currently contains only a protected presentation shell. The Python research engine, database, broker APIs, order execution, push notifications, and risk controls are not integrated. Never interpret the UI's online indicator as proof that the trading engine is online.
+The authentication rate-limit database stores only keyed hashes of client IP addresses, not raw IP addresses. It is separate from the Telegram application database.
