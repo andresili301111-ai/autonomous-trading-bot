@@ -6,6 +6,7 @@ fabricated.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -100,6 +101,125 @@ async def fetch_okx_markets(
         "data_mode": "live_public_exchange_api",
         "markets": markets[:limit],
     }
+
+async def fetch_okx_derivatives_catalogue(
+    limit: int = 2000,
+    *,
+    fetcher=None,
+) -> dict:
+    """Discover every available OKX EEA derivatives family and count live instruments.
+
+    The underlying endpoint is the source of families. Instruments are requested
+    in batches of at most five families, as supported by OKX. Counts are based on
+    instrument state, not ticker presence or a hard-coded BTC family.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+        raise ValueError("limit must be an integer from 1 to 2000")
+    if fetcher is None:
+        from pyodide.http import pyfetch
+        fetcher = pyfetch
+
+    base = "https://eea.okx.com"
+    headers = {"Accept": "application/json", "User-Agent": "AutonomousTradingBot/1.0"}
+    products = []
+    request_count = 0
+
+    async def get_json(path: str, params: dict) -> dict:
+        nonlocal request_count
+        # Stay comfortably below OKX's public-data request limits.
+        if request_count:
+            await asyncio.sleep(0.11)
+        request_count += 1
+        url = base + path + "?" + urlencode(params)
+        response = await fetcher(url, headers=headers)
+        if not response.ok:
+            detail = (await response.text())[:200]
+            raise RuntimeError(f"OKX EEA public API HTTP {response.status}: {detail}")
+        payload = _native(await response.json())
+        if not isinstance(payload, dict) or payload.get("code") != "0":
+            message = payload.get("msg", "invalid response") if isinstance(payload, dict) else "invalid response"
+            raise RuntimeError(f"OKX EEA API error: {message}")
+        return payload
+
+    for kind, inst_type in OKX_PRODUCT_TYPES.items():
+        underlying_payload = await get_json(
+            "/api/v5/public/underlying", {"instType": inst_type}
+        )
+        raw_families = underlying_payload.get("data")
+        if not isinstance(raw_families, list):
+            raise RuntimeError(f"OKX returned an invalid underlying collection for {inst_type}")
+
+        families = []
+        for item in raw_families:
+            values = item if isinstance(item, list) else [item]
+            for value in values:
+                if isinstance(value, str) and value.strip():
+                    families.append(value.strip().upper())
+        families = sorted(set(families))
+
+        instruments = []
+        for offset in range(0, len(families), 5):
+            batch = families[offset:offset + 5]
+            instrument_payload = await get_json(
+                "/api/v5/public/instruments",
+                {"instType": inst_type, "instFamily": ",".join(batch)},
+            )
+            rows = instrument_payload.get("data")
+            if not isinstance(rows, list):
+                raise RuntimeError(f"OKX returned an invalid instruments collection for {inst_type}")
+            instruments.extend(
+                row for row in rows
+                if isinstance(row, dict) and row.get("instId")
+            )
+
+        ticker_by_id = {}
+        if families:
+            ticker_payload = await get_json(
+                "/api/v5/market/tickers", {"instType": inst_type}
+            )
+            ticker_rows = ticker_payload.get("data")
+            if not isinstance(ticker_rows, list):
+                raise RuntimeError(f"OKX returned an invalid tickers collection for {inst_type}")
+            ticker_by_id = {
+                row["instId"]: row
+                for row in ticker_rows
+                if isinstance(row, dict) and row.get("instId")
+            }
+
+        live = [
+            row for row in instruments
+            if str(row.get("state", "")).lower() == "live"
+        ]
+        live.sort(key=lambda row: (
+            str(row.get("expTime") or "9999999999999"),
+            str(row.get("instId")),
+        ))
+        products.append({
+            "kind": kind,
+            "instrument_type": inst_type,
+            "families_count": len(families),
+            "families": families,
+            "total_count": len(instruments),
+            "live_count": len(live),
+            "non_live_count": len(instruments) - len(live),
+            "count": len(live),
+            "truncated": len(live) > limit,
+            "markets": [
+                {"instrument": row, "market": ticker_by_id.get(row["instId"])}
+                for row in live[:limit]
+            ],
+        })
+
+    return {
+        "exchange": "okx",
+        "region": "EEA",
+        "products": products,
+        "request_count": request_count,
+        "data_timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": base,
+        "data_mode": "live_public_exchange_api",
+    }
+
 
 async def fetch_okx_market_snapshot(
     inst_id: str,
