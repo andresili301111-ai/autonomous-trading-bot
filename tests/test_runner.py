@@ -1,4 +1,3 @@
-from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from trading_bot.data import CsvOHLCVDataSource
