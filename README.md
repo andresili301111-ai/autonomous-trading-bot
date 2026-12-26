@@ -119,6 +119,8 @@ presented as live execution, and the live order router remains disabled.
 - GET /market-data/klines?exchange=bybit&symbol=BTCUSDT&interval=1m&limit=100 — live public OHLCV.
 - GET /api/market-data?exchange=binance&symbol=BTCUSDT&interval=1m&limit=100 — same market data, owner-authenticated for Mini App use.
 - GET /api/overview — owner-authenticated service and connection status.
+- GET /api/account/okx — owner-authenticated live OKX balances, positions,
+  account configuration and pending orders (read-only API key).
 - POST /engine/backtest — historical research analysis. This is a backtest, not a live trade.
 - POST /risk/evaluate — deterministic risk decision using explicit input values.
 - POST /telegram/webhook — private Telegram webhook.
@@ -136,6 +138,10 @@ Configure these as encrypted Worker secrets, never in Git:
 - TELEGRAM_WEBHOOK_SECRET — Telegram webhook secret token.
 - TELEGRAM_ALLOWED_USER_ID — numeric Telegram user ID of the sole owner.
   Without it, Telegram and Mini App access fail closed.
+- OKX_API_KEY, OKX_API_SECRET, OKX_API_PASSPHRASE — optional encrypted
+  credentials for read-only account state. Grant **Read** permission only;
+  do not grant Trade or Withdraw permissions. Without all three, account
+  status remains Not configured. These credentials are never stored in Git.
 
 After secrets are configured, set the Telegram webhook to:
 
