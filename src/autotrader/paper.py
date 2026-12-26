@@ -30,7 +30,7 @@ def _decimal(value: Any, name: str) -> Decimal:
 
 def validate_paper_config(config: dict[str, Any]) -> dict[str, Any]:
     required = (
-        "symbol", "interval", "fast_period", "slow_period", "quantity",
+        "symbol", "interval", "strategy", "fast_period", "slow_period", "quantity",
         "initial_cash", "fee_rate", "slippage_rate", "max_order_notional",
         "max_position_notional", "max_daily_loss_fraction",
         "max_drawdown_fraction", "max_open_positions",
@@ -42,6 +42,8 @@ def validate_paper_config(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("symbol must be an uppercase alphanumeric spot symbol")
     if config["interval"] not in _ALLOWED_INTERVALS:
         raise ValueError("unsupported Binance kline interval")
+    if config["strategy"] != "sma_cross":
+        raise ValueError("strategy must be explicitly set to the supported value: sma_cross")
     fast = int(config["fast_period"])
     slow = int(config["slow_period"])
     if fast < 1 or slow < 2 or fast >= slow or slow > 990:
