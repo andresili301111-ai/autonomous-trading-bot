@@ -76,6 +76,11 @@ class BacktestMetrics:
     breakeven_trades: int
     win_rate: Decimal
     profit_factor: Decimal | None
+    average_win: Decimal | None
+    average_loss: Decimal | None
+    expectancy: Decimal | None
+    break_even_win_rate: Decimal | None
+    payoff_ratio: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,7 +234,20 @@ class BacktestEngine:
             Decimal(len(winners)) / Decimal(classified_trades)
             if classified_trades else ZERO
         )
+        average_win = gross_profit / Decimal(len(winners)) if winners else None
+        average_loss = gross_loss / Decimal(len(losers)) if losers else None
         profit_factor = gross_profit / gross_loss if gross_loss > ZERO else None
+        expectancy = None
+        break_even_win_rate = None
+        payoff_ratio = None
+        if average_win is not None and average_loss is not None:
+            expectancy = win_rate * average_win - (ONE - win_rate) * average_loss
+            average_total = average_win + average_loss
+            if average_total > ZERO:
+                break_even_win_rate = average_loss / average_total
+            if average_loss > ZERO:
+                payoff_ratio = average_win / average_loss
+
         return BacktestMetrics(
             initial_cash=initial_cash,
             final_equity=final_equity,
@@ -242,4 +260,9 @@ class BacktestEngine:
             breakeven_trades=breakeven_count,
             win_rate=win_rate,
             profit_factor=profit_factor,
+            average_win=average_win,
+            average_loss=average_loss,
+            expectancy=expectancy,
+            break_even_win_rate=break_even_win_rate,
+            payoff_ratio=payoff_ratio,
         )
