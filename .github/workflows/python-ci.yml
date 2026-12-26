@@ -37,6 +37,8 @@ jobs:
             quant-terminal-pro/requirements-visualizer.txt
       - name: Install dashboard runtime dependencies
         run: python -m pip install -r quant-terminal-pro/requirements.txt -r quant-terminal-pro/requirements-visualizer.txt
+      - name: Validate local launcher syntax
+        run: bash -n quant-terminal-pro/run_local.sh
       - name: Run upstream dashboard phase tests
         working-directory: quant-terminal-pro
         run: |
