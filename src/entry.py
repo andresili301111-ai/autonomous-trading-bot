@@ -192,7 +192,23 @@ class Default(WorkerEntrypoint):
         result = await response.json()
         if not isinstance(result, dict) or result.get("ok") is not True:
             raise RuntimeError("Telegram rejected webhook registration; check bot token and webhook secret")
-        print(f"Telegram webhook reconciled by cron: {controller.cron}")
+
+        verification = await pyfetch(
+            f"https://api.telegram.org/bot{token}/getWebhookInfo",
+            method="GET",
+        )
+        if not verification.ok:
+            raise RuntimeError("Telegram getWebhookInfo verification request failed")
+        verification_result = await verification.json()
+        webhook_info = verification_result.get("result") if isinstance(verification_result, dict) else None
+        if (
+            not isinstance(verification_result, dict)
+            or verification_result.get("ok") is not True
+            or not isinstance(webhook_info, dict)
+            or webhook_info.get("url") != TELEGRAM_WEBHOOK_URL
+        ):
+            raise RuntimeError("Telegram webhook URL verification failed")
+        print(f"Telegram webhook verified by cron: {controller.cron}")
 
     async def fetch(self, request):
         parsed = urlsplit(request.url)
