@@ -32,9 +32,9 @@ reported as connected or substituted with another venue's data.
 
 These are public market-data integrations over REST. Persistent WebSocket
 streams and authenticated exchange-account connections are not yet
-implemented. Derivatives discovery is currently read-only on Deribit for BTC,
-ETH and USDC futures/options. The feed merges live instrument metadata with
-live order-book summaries; a missing exchange summary remains null rather than
+implemented. Derivatives discovery is currently read-only on OKX EEA for
+futures, perpetual swaps and options. The feed merges live instrument
+metadata with exchange tickers; a missing ticker remains null rather than
 being synthesized.
 
 ## Telegram Mini App
