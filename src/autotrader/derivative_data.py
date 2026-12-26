@@ -7,6 +7,7 @@ fabricated.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from urllib.parse import urlencode
 
 OKX_PRODUCT_TYPES = {"future": "FUTURES", "option": "OPTION", "perpetual": "SWAP"}
