@@ -50,4 +50,4 @@ export default {
     if (url.pathname.startsWith("/api/")) return secure(json({ error: "not_found" }, 404));
     return secure(await env.ASSETS.fetch(request));
   },
-} satisfies ExportedHandler<Env>;
+};
