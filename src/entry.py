@@ -61,6 +61,13 @@ def _field(value: object, name: str):
         return getattr(value, name)
 
 
+def _env_binding(env, name: str):
+    try:
+        return env[name]
+    except (TypeError, KeyError, AttributeError):
+        return getattr(env, name, None)
+
+
 def run_backtest_payload(payload: dict) -> dict:
     required = (
         "symbol", "bars", "fast_period", "slow_period", "quantity",
@@ -158,10 +165,18 @@ def _telegram_webhook_payload(secret: str) -> dict:
 class Default(WorkerEntrypoint):
     async def scheduled(self, controller, env, ctx):
         runtime_env = self.env
-        token = getattr(runtime_env, "TELEGRAM_BOT_TOKEN", None)
-        secret = getattr(runtime_env, "TELEGRAM_WEBHOOK_SECRET", None)
+        token = _env_binding(runtime_env, "TELEGRAM_BOT_TOKEN") or _env_binding(env, "TELEGRAM_BOT_TOKEN")
+        secret = _env_binding(runtime_env, "TELEGRAM_WEBHOOK_SECRET") or _env_binding(env, "TELEGRAM_WEBHOOK_SECRET")
         if not token or not secret:
-            raise RuntimeError("Telegram webhook secrets are not configured")
+            print("Telegram cron binding diagnostics", {
+                "entrypoint_env_type": type(runtime_env).__name__,
+                "scheduled_env_type": type(env).__name__,
+                "entrypoint_token_present": bool(_env_binding(runtime_env, "TELEGRAM_BOT_TOKEN")),
+                "entrypoint_secret_present": bool(_env_binding(runtime_env, "TELEGRAM_WEBHOOK_SECRET")),
+                "scheduled_token_present": bool(_env_binding(env, "TELEGRAM_BOT_TOKEN")),
+                "scheduled_secret_present": bool(_env_binding(env, "TELEGRAM_WEBHOOK_SECRET")),
+            })
+            raise RuntimeError("Telegram webhook secrets are not accessible in the scheduled Worker environment")
 
         payload = _telegram_webhook_payload(str(secret))
         from pyodide.http import pyfetch
