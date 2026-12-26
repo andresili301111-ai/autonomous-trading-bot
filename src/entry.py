@@ -8,7 +8,22 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from workers import Response, WorkerEntrypoint
+try:
+    from workers import Response, WorkerEntrypoint
+except ModuleNotFoundError as error:
+    # The Workers SDK requires the JavaScript runtime. Keep pure engine tests
+    # runnable under CPython without changing the deployed Workers behavior.
+    if error.name != "js":
+        raise
+
+    class WorkerEntrypoint:
+        pass
+
+    class Response:
+        @staticmethod
+        def json(body, status=200):
+            return {"body": body, "status": status}
+
 
 from autotrader import analytics, backtest, contracts, data, integrations, market_data, paper, risk, strategies, walk_forward  # noqa: F401
 from autotrader.backtest import BacktestConfig, BacktestEngine
