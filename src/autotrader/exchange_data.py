@@ -118,7 +118,7 @@ async def fetch_exchange_klines(
     elif exchange == "gemini":
         path = f"/v2/candles/{compact}/{iv}"
         urls = [f"https://api.gemini.com{path}"]
-    else:
+    elif exchange == "cryptocom":
         pair = dashed.replace("-", "_")
         path = f"/exchange/v1/public/get-candlestick?instrument_name={quote(pair, safe='_')}&timeframe={iv}&count={limit}"
         urls = [f"https://api.crypto.com{path}"]
