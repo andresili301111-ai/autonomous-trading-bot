@@ -12,6 +12,7 @@ Required paper-session configuration fields:
 |---|---|
 | `symbol` | Uppercase Binance Spot symbol, e.g. BTCUSDT |
 | `interval` | Supported Binance candle interval |
+| `strategy` | Must explicitly be `sma_cross` (only supported paper strategy today) |
 | `fast_period`, `slow_period` | Moving-average periods; fast must be smaller |
 | `quantity` | Fixed simulated order quantity |
 | `initial_cash` | Starting simulated cash |
