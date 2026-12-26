@@ -62,7 +62,14 @@ def main() -> int:
     for attempt in range(30):
         try:
             _, current = json_get(BASE + "/market-data/providers")
-            if set(current.get("providers", [])) == expected_providers:
+            _, capabilities = json_get(BASE + "/engine/capabilities")
+            research = set(capabilities.get("research", []))
+            derivative_feeds = set(capabilities.get("derivative_market_data", []))
+            if (
+                set(current.get("providers", [])) == expected_providers
+                and "black_scholes_merton" in research
+                and {"deribit_options", "okx_options"}.issubset(derivative_feeds)
+            ):
                 deployment_ready = True
                 break
         except (HTTPError, URLError, TimeoutError, RuntimeError, ValueError):
