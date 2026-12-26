@@ -43,7 +43,7 @@ def test_orders_fill_on_next_bar_open_and_charge_costs():
 
     assert len(result.fills) == 2
     assert result.fills[0].timestamp == candles[1].timestamp
-    assert result.fills[0].price == Decimal("11")
+    assert result.fills[0].price == Decimal(11)
     assert result.fills[1].timestamp == candles[3].timestamp
     assert result.metrics.closed_trades == 1
     assert result.metrics.final_equity == Decimal(1000) + result.metrics.net_profit
@@ -60,8 +60,8 @@ def test_engine_rejects_multiple_symbols():
     first = bar(0, 10, 10)
     second = Bar(
         symbol="OTHER", timestamp=first.timestamp + timedelta(days=1),
-        open=Decimal("10"), high=Decimal("11"), low=Decimal("9"),
-        close=Decimal("10"), volume=Decimal(1),
+        open=Decimal(10), high=Decimal(11), low=Decimal(9),
+        close=Decimal(10), volume=Decimal(1),
     )
     with pytest.raises(ValueError, match="one symbol"):
         BacktestEngine().run(BuyThenSell(), [first, second])
