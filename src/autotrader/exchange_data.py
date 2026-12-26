@@ -90,9 +90,9 @@ async def fetch_exchange_klines(
     encoded = quote(dashed, safe="-")
     iv = _interval_for(exchange, interval)
     if exchange == "binance":
-        url = f"https://data-api.binance.vision/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
+        url = f"https://api.binance.com/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
     elif exchange == "bybit":
-        url = f"https://api.bybit.com/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
+        url = f"https://api.bytick.com/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
     elif exchange == "okx":
         url = f"https://www.okx.com/api/v5/market/candles?instId={encoded}&bar={iv}&limit={min(limit,300)}"
     elif exchange == "kraken":
@@ -105,9 +105,21 @@ async def fetch_exchange_klines(
     else:
         url = f"https://api.kucoin.com/api/v1/market/candles?symbol={encoded}&type={iv}"
 
-    response = await fetcher(url)
+    response = await fetcher(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; AutonomousTradingBot/1.0; +https://github.com/andresili301111-ai/autonomous-trading-bot)",
+        },
+    )
     if not response.ok:
-        raise RuntimeError(f"{exchange} public market-data API returned HTTP {response.status}")
+        try:
+            detail = (await response.text())[:240]
+        except Exception:
+            detail = "response body unavailable"
+        raise RuntimeError(
+            f"{exchange} public market-data API returned HTTP {response.status}: {detail}"
+        )
     payload = _native(await response.json())
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     duration_ms = INTERVAL_SECONDS[interval] * 1000
