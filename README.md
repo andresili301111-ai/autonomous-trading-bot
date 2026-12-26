@@ -94,6 +94,7 @@ Additional endpoints:
 - POST /quant/futures/pnl
 - POST /quant/volatility
 - POST /quant/portfolio/risk
+- POST /risk/pretrade — fail-closed portfolio-level pre-trade approval; no order is submitted.
 
 The historical backtest remains explicitly a historical simulation. It is not
 presented as live execution, and the live order router remains disabled.
