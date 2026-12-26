@@ -202,25 +202,33 @@ def main() -> int:
         failures.append(("risk-pretrade", str(error)))
         print(f"FAIL risk-pretrade: {error}")
 
-    for kind, family in (("future", "BTC-USD"), ("option", "BTC-USD"), ("perpetual", "BTC-USDT")):
-        try:
-            query = urlencode({"exchange": "okx", "kind": kind, "family": family, "limit": 5})
-            status, payload = json_get(BASE + "/derivatives/markets?" + query)
-            markets = payload.get("markets", [])
-            if status != 200 or payload.get("ok") is not True or not markets:
-                raise RuntimeError(f"OKX {kind} market discovery returned no live instruments: {payload}")
-            if payload.get("data_mode") != "live_public_exchange_api":
-                raise RuntimeError("OKX response is not marked as live public exchange data")
-            if any(not item.get("instrument", {}).get("instId") for item in markets):
-                raise RuntimeError("OKX returned an instrument without its exchange ID")
-            active = [
-                item for item in markets
-                if item.get("instrument", {}).get("state") == "live"
-                and item.get("instrument", {}).get("instId")
-            ]
-            if not active:
-                raise RuntimeError(f"OKX {kind} returned no live instruments")
-            instrument_id = active[0]["instrument"]["instId"]
+    try:
+        catalogue_status, catalogue = json_get(BASE + "/derivatives/catalogue?limit=2000")
+        if catalogue_status != 200 or catalogue.get("ok") is not True:
+            raise RuntimeError(f"OKX EEA full catalogue failed: {catalogue}")
+        if catalogue.get("data_mode") != "live_public_exchange_api":
+            raise RuntimeError("full catalogue is not marked as live exchange data")
+        products = {item["kind"]: item for item in catalogue.get("products", [])}
+        if set(products) != {"future", "perpetual", "option"}:
+            raise RuntimeError(f"catalogue product types are incomplete: {sorted(products)}")
+        for kind, product in products.items():
+            if product["live_count"] != len(product.get("markets", [])) and not product.get("truncated"):
+                raise RuntimeError(f"{kind} live count does not match returned live instruments")
+            if product["total_count"] < product["live_count"]:
+                raise RuntimeError(f"{kind} total count is below live count")
+            if any(row.get("instrument", {}).get("state") != "live" for row in product.get("markets", [])):
+                raise RuntimeError(f"{kind} catalogue contains non-live instruments")
+            if not product.get("families") and product["total_count"]:
+                raise RuntimeError(f"{kind} has instruments but no discovered families")
+            print(
+                f"PASS okx-{kind}-catalogue: {product['live_count']} live / "
+                f"{product['total_count']} total across {product['families_count']} families"
+            )
+            active_markets = product.get("markets", [])
+            if not active_markets:
+                print(f"INFO okx-{kind}: no live instruments currently listed by OKX EEA")
+                continue
+            instrument_id = active_markets[0]["instrument"]["instId"]
             snapshot_query = urlencode({
                 "exchange": "okx", "kind": kind, "instId": instrument_id, "depth": 5,
             })
@@ -245,13 +253,10 @@ def main() -> int:
                 greeks = snapshot["option_greeks"]
                 if not all(key in greeks for key in ("delta", "gamma", "vega", "theta")):
                     raise RuntimeError("OKX option Greeks payload is incomplete")
-            print(
-                f"PASS okx-{kind}: {len(markets)} instruments; "
-                f"live ticker, order book and instrument snapshot for {instrument_id}"
-            )
-        except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
-            failures.append((f"okx-{kind}", str(error)))
-            print(f"FAIL okx-{kind}: {error}")
+            print(f"PASS okx-{kind}-snapshot: live ticker and order book for {instrument_id}")
+    except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
+        failures.append(("okx-full-catalogue", str(error)))
+        print(f"FAIL okx-full-catalogue: {error}")
 
     try:
         surface_query = urlencode({"uly": "BTC-USD", "limit": 100})
