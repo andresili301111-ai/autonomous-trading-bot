@@ -45,7 +45,7 @@ button:disabled{opacity:.55}
 <div class="controls">
 <input id="symbol" value="BTCUSDT" aria-label="Trading pair" autocapitalize="characters" spellcheck="false">
 <select id="exchange" aria-label="Exchange">
-<option value="mexc">MEXC</option><option value="kraken">Kraken</option><option value="coinbase">Coinbase</option><option value="kucoin">KuCoin</option><option value="bitstamp">Bitstamp</option><option value="gemini">Gemini</option><option value="cryptocom">Crypto.com</option>
+<option value="binance">Binance</option><option value="bybit">Bybit</option><option value="okx">OKX</option><option value="mexc">MEXC</option><option value="kraken">Kraken</option><option value="coinbase">Coinbase</option><option value="kucoin">KuCoin</option><option value="bitstamp">Bitstamp</option><option value="gemini">Gemini</option><option value="cryptocom">Crypto.com</option>
 </select>
 <button id="refresh">Refresh</button>
 </div>
@@ -107,6 +107,7 @@ button:disabled{opacity:.55}
    const symbol=$("symbol");
    if(["BTCUSDT","XBTUSD","BTC-USD","BTC-USDT","BTCUSD"].includes(symbol.value)){
      const defaults={
+       binance:"BTCUSDT",bybit:"BTCUSDT",okx:"BTC-USDT",
        mexc:"BTCUSDT",kraken:"XBTUSD",coinbase:"BTC-USD",
        kucoin:"BTC-USDT",bitstamp:"BTCUSD",gemini:"BTCUSD",cryptocom:"BTC-USDT"
      };
