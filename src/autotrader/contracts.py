@@ -35,6 +35,9 @@ class Bar:
             raise ValueError("symbol must not be empty")
         if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
+        values = (self.open, self.high, self.low, self.close, self.volume)
+        if any(not value.is_finite() for value in values):
+            raise ValueError("OHLCV values must be finite")
         if min(self.open, self.high, self.low, self.close, self.volume) < 0:
             raise ValueError("OHLCV values must be non-negative")
         if self.high < max(self.open, self.close, self.low):
@@ -55,8 +58,10 @@ class OrderIntent:
     def __post_init__(self) -> None:
         if not self.symbol.strip():
             raise ValueError("symbol must not be empty")
-        if self.quantity <= 0:
-            raise ValueError("quantity must be positive")
+        if not isinstance(self.side, Side):
+            raise TypeError("side must be a Side enum value")
+        if not self.quantity.is_finite() or self.quantity <= 0:
+            raise ValueError("quantity must be finite and positive")
         if not self.reason.strip():
             raise ValueError("reason must not be empty")
 
