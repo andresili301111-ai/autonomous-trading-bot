@@ -5,6 +5,7 @@ synthetic fills, exchange credentials, or order endpoints are present here.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from urllib.parse import quote
@@ -138,20 +139,27 @@ async def fetch_exchange_klines(
     url = urls[0]
     last_error = "no exchange endpoint attempted"
     for candidate in urls:
-        try:
-            candidate_response = await fetcher(candidate, headers=headers)
-        except Exception as error:
-            last_error = str(error)[:240]
-            continue
-        if candidate_response.ok:
-            response = candidate_response
-            url = candidate
+        for attempt in range(3):
+            try:
+                candidate_response = await fetcher(candidate, headers=headers)
+            except Exception as error:
+                last_error = str(error)[:240]
+                break
+            if candidate_response.ok:
+                response = candidate_response
+                url = candidate
+                break
+            try:
+                detail = (await candidate_response.text())[:180]
+            except Exception:
+                detail = "response body unavailable"
+            last_error = f"HTTP {candidate_response.status}: {detail}"
+            if candidate_response.status == 429 and attempt < 2:
+                await asyncio.sleep(1 + attempt * 2)
+                continue
             break
-        try:
-            detail = (await candidate_response.text())[:180]
-        except Exception:
-            detail = "response body unavailable"
-        last_error = f"HTTP {candidate_response.status}: {detail}"
+        if response is not None:
+            break
     if response is None:
         raise RuntimeError(f"{exchange} public market-data API unavailable: {last_error}")
     payload = _native(await response.json())
