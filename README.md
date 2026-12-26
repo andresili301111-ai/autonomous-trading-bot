@@ -38,8 +38,11 @@ futures, perpetual swaps and options. The feed merges live instrument
 metadata with exchange tickers; a missing ticker remains null rather than
 being synthesized. The live snapshot endpoint also retrieves exchange ticker,
 two-sided order book, mark price, underlying index, and—where applicable—
-perpetual funding/open interest or option Greeks. It validates that the
-requested instrument is present in the current OKX EEA catalogue.
+perpetual funding/open interest or option Greeks. The option surface endpoint
+joins the live option catalogue with OKX's own fitted mark/bid/ask implied
+volatilities and Greeks. It does not interpolate, extrapolate or fill missing
+quotes. Both endpoints validate instruments against the current OKX EEA
+catalogue.
 
 ## Telegram Mini App
 
@@ -100,6 +103,7 @@ Additional endpoints:
 - GET /derivatives/markets?exchange=okx&kind=future&family=BTC-USD&limit=100
 - GET /derivatives/markets?exchange=okx&kind=perpetual&family=BTC-USDT&limit=100
 - GET /derivatives/snapshot?exchange=okx&kind=perpetual&instId=BTC-USDT-SWAP&depth=5
+- GET /derivatives/options/surface?uly=BTC-USD&limit=100 — live exchange-fitted option IV/Greeks surface
 - POST /quant/option/black76
 - POST /quant/option/black-scholes
 - POST /quant/option/american-binomial
