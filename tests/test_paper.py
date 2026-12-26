@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from autotrader.contracts import Bar
-from autotrader.paper import initial_paper_state, process_paper_bar, validate_paper_config
+from autotrader.paper import initial_paper_state, process_paper_bar, validate_paper_config, warmup_paper_state
 
 
 CONFIG = {
@@ -76,3 +76,15 @@ def test_paper_duplicate_candle_is_idempotent():
 
     assert unchanged == state
     assert events == []
+
+
+def test_warmup_seeds_indicators_without_creating_historical_trades():
+    config = validate_paper_config(CONFIG)
+    history = [bar(0, 100, 100), bar(1, 100, 99)]
+    state = warmup_paper_state(config, history)
+
+    assert state["last_bar_timestamp"] == history[-1].timestamp.isoformat()
+    assert state["pending_order"] is None
+    assert state["position_quantity"] == "0"
+    assert state["previous_fast"] is not None
+    assert state["previous_slow"] is not None
