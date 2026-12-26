@@ -25,3 +25,5 @@ jobs:
         run: uv run pytest
       - name: Validate Python Worker bundle
         run: uv run pywrangler deploy --dry-run
+      - name: Verify deployed Worker and real exchange APIs
+        run: uv run python scripts/live_smoke.py
