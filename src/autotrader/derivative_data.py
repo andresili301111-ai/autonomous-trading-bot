@@ -13,6 +13,18 @@ SUPPORTED_CURRENCIES = ("BTC", "ETH", "USDC")
 SUPPORTED_KINDS = ("future", "option")
 
 
+def validate_derivative_query(currency: str, kind: str, limit: int) -> tuple[str, str, int]:
+    currency = currency.upper().strip()
+    kind = kind.lower().strip()
+    if currency not in SUPPORTED_CURRENCIES:
+        raise ValueError(f"currency must be one of {', '.join(SUPPORTED_CURRENCIES)}")
+    if kind not in SUPPORTED_KINDS:
+        raise ValueError(f"kind must be one of {', '.join(SUPPORTED_KINDS)}")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise ValueError("limit must be an integer from 1 to 200")
+    return currency, kind, limit
+
+
 def _native(value):
     if hasattr(value, "to_py"):
         return value.to_py()
@@ -26,14 +38,7 @@ async def fetch_deribit_markets(
     *,
     fetcher=None,
 ) -> dict:
-    currency = currency.upper().strip()
-    kind = kind.lower().strip()
-    if currency not in SUPPORTED_CURRENCIES:
-        raise ValueError(f"currency must be one of {', '.join(SUPPORTED_CURRENCIES)}")
-    if kind not in SUPPORTED_KINDS:
-        raise ValueError(f"kind must be one of {', '.join(SUPPORTED_KINDS)}")
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
-        raise ValueError("limit must be an integer from 1 to 200")
+    currency, kind, limit = validate_derivative_query(currency, kind, limit)
     if fetcher is None:
         from pyodide.http import pyfetch
         fetcher = pyfetch
