@@ -207,7 +207,7 @@ class Default(WorkerEntrypoint):
             return Response.json({
                 "research": [
                     "deterministic_backtesting", "risk_checks", "return_risk_analytics",
-                    "walk_forward_splits", "live_public_ohlcv_from_7_exchanges",
+                    "walk_forward_splits", "live_public_ohlcv_from_10_exchanges",
                 ],
                 "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
