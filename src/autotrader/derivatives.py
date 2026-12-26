@@ -235,8 +235,10 @@ def implied_volatility_black76(
     _positive("time_to_expiry_years", time_to_expiry_years)
     _positive("tolerance", tolerance)
     _positive("max_volatility", max_volatility)
-    if max_iterations < 1:
-        raise ValueError("max_iterations must be positive")
+    if not isfinite(risk_free_rate):
+        raise ValueError("risk_free_rate must be finite")
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
+        raise ValueError("max_iterations must be a positive integer")
     right = OptionRight(right)
     discount = exp(-risk_free_rate * time_to_expiry_years)
     lower = discount * max(forward - strike, 0.0) if right is OptionRight.CALL else discount * max(strike - forward, 0.0)
