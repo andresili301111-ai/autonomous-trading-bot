@@ -8,13 +8,13 @@ not generate synthetic prices, simulated fills, or pretend order confirmations.
 
 The current REST adapters target:
 
-- Binance Spot
-- Bybit Spot
-- OKX Spot
 - Kraken Spot
 - Coinbase Exchange
 - MEXC Spot
 - KuCoin Spot
+- Bitstamp
+- Gemini
+- Crypto.com Exchange
 
 A deployment smoke test calls the actual Worker endpoints and verifies that
 each provider returns real completed OHLCV candles, chronological timestamps,
