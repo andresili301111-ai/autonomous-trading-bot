@@ -98,6 +98,14 @@ class BacktestEngine:
                 continue
 
             if quantity_delta > 0:
+                # Include entry costs in sizing so a fully allocated long position
+                # does not create a small accidental negative cash balance.
+                entry_cost_factor = (
+                    (Decimal("1") + self.config.slippage_rate)
+                    * (Decimal("1") + self.config.fee_rate)
+                )
+                target_units = (equity * weight) / (next_bar.open * entry_cost_factor)
+                quantity_delta = target_units - units
                 fill_price = next_bar.open * (Decimal("1") + self.config.slippage_rate)
             else:
                 fill_price = next_bar.open * (Decimal("1") - self.config.slippage_rate)
