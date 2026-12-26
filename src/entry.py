@@ -14,7 +14,7 @@ from autotrader import analytics, backtest, contracts, data, integrations, marke
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
 from autotrader.market_data import fetch_binance_klines
-from autotrader.paper import initial_paper_state, process_paper_bar, validate_paper_config
+from autotrader.paper import initial_paper_state, process_paper_bar, validate_paper_config, warmup_paper_state
 from autotrader.risk import RiskLimits, RiskManager, RiskSnapshot
 
 
@@ -286,7 +286,11 @@ class Default(WorkerEntrypoint):
                 config = validate_paper_config(await request.json())
                 session_id = str(uuid4())
                 now = datetime.now(timezone.utc).isoformat()
-                state = initial_paper_state(config)
+                warmup_bars = await fetch_binance_klines(
+                    config["symbol"], config["interval"],
+                    limit=config["slow_period"] + 1, closed_only=True,
+                )
+                state = warmup_paper_state(config, warmup_bars)
                 await self.env.DB.prepare(
                     "INSERT INTO paper_sessions (id, symbol, config_json, state_json, status, created_at, updated_at) "
                     "VALUES (?, ?, ?, ?, 'running', ?, ?)"
@@ -297,7 +301,8 @@ class Default(WorkerEntrypoint):
                 return Response.json({
                     "ok": True, "session_id": session_id, "status": "running",
                     "symbol": config["symbol"], "interval": config["interval"],
-                    "next_step": "The session will process closed candles on the minute schedule.",
+                    "warmed_up_through": state["last_bar_timestamp"],
+                    "next_step": "The session will process only new closed candles on the minute schedule.",
                     "trading_enabled": False,
                 }, status=201)
             except (ValueError, TypeError, KeyError) as error:
