@@ -3,7 +3,9 @@ from math import isclose
 import pytest
 
 from autotrader.derivatives import (
+    InverseFuture,
     LinearFuture,
+    accrued_borrow_interest,
     OptionRight,
     PositionSide,
     annualized_basis,
@@ -53,3 +55,14 @@ def test_linear_future_pnl_and_funding_are_signed():
 def test_basis_and_maintenance_buffer():
     assert isclose(annualized_basis(100, 101, 365), 0.01)
     assert isclose(isolated_liquidation_buffer(100, 0.05, 1000), 50)
+
+def test_inverse_future_pnl_is_settled_in_base_currency():
+    long = InverseFuture(100, 10, "long")
+    short = InverseFuture(100, 10, "short")
+    assert long.pnl_base_currency(10000, 11000) > 0
+    assert short.pnl_base_currency(10000, 11000) < 0
+    assert long.funding_cashflow_base_currency(10000, 0.001) < 0
+
+
+def test_margin_borrow_interest_uses_explicit_rate_and_elapsed_time():
+    assert isclose(accrued_borrow_interest(1000, 0.12, 30), 1000 * 0.12 * 30 / 365)
