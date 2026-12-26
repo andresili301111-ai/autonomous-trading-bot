@@ -5,7 +5,8 @@ no broker adapter, API keys, or live-order path.
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+import re
 from typing import Any
 
 from autotrader.contracts import Bar, OrderIntent, Side
@@ -14,6 +15,17 @@ from autotrader.risk import RiskLimits, RiskManager, RiskSnapshot
 D = Decimal
 ZERO = D("0")
 ONE = D("1")
+_ALLOWED_INTERVALS = frozenset({"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"})
+
+
+def _decimal(value: Any, name: str) -> Decimal:
+    try:
+        result = D(str(value))
+    except (InvalidOperation, ValueError, TypeError) as error:
+        raise ValueError(f"{name} must be a valid decimal number") from error
+    if not result.is_finite():
+        raise ValueError(f"{name} must be finite")
+    return result
 
 
 def validate_paper_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -26,18 +38,20 @@ def validate_paper_config(config: dict[str, Any]) -> dict[str, Any]:
     missing = [key for key in required if key not in config]
     if missing:
         raise ValueError(f"missing required paper configuration: {', '.join(missing)}")
-    if not isinstance(config["symbol"], str) or not config["symbol"].strip():
-        raise ValueError("symbol must be a non-empty string")
+    if not isinstance(config["symbol"], str) or not re.fullmatch(r"[A-Z0-9]{5,20}", config["symbol"]):
+        raise ValueError("symbol must be an uppercase alphanumeric spot symbol")
+    if config["interval"] not in _ALLOWED_INTERVALS:
+        raise ValueError("unsupported Binance kline interval")
     fast = int(config["fast_period"])
     slow = int(config["slow_period"])
-    if fast < 1 or slow < 2 or fast >= slow:
-        raise ValueError("periods must satisfy 1 <= fast_period < slow_period")
-    if D(str(config["quantity"])) <= ZERO:
+    if fast < 1 or slow < 2 or fast >= slow or slow > 990:
+        raise ValueError("periods must satisfy 1 <= fast_period < slow_period <= 990")
+    if _decimal(config["quantity"], "quantity") <= ZERO:
         raise ValueError("quantity must be positive")
-    if D(str(config["initial_cash"])) <= ZERO:
+    if _decimal(config["initial_cash"], "initial_cash") <= ZERO:
         raise ValueError("initial_cash must be positive")
     for key in ("fee_rate", "slippage_rate"):
-        value = D(str(config[key]))
+        value = _decimal(config[key], key)
         if not ZERO <= value < ONE:
             raise ValueError(f"{key} must be in [0, 1)")
     RiskLimits(
@@ -97,6 +111,12 @@ def process_paper_bar(
     slippage = D(str(config["slippage_rate"]))
     quantity = D(str(config["quantity"]))
     events: list[dict[str, str]] = []
+
+    # Reset the daily baseline before evaluating an order at the new UTC day.
+    current_day = bar.timestamp.date().isoformat()
+    if state.get("day") != current_day:
+        state["day"] = current_day
+        state["day_start_equity"] = str(cash + position * bar.open)
 
     # Fill an order generated on the previous closed candle at this candle's open.
     pending = state.get("pending_order")
@@ -158,12 +178,6 @@ def process_paper_bar(
                     "price": str(fill_price), "fee": str(fee), "reason": intent.reason,
                 })
         state["pending_order"] = None
-
-    # Reset daily loss baseline at UTC day boundary.
-    current_day = bar.timestamp.date().isoformat()
-    if state.get("day") != current_day:
-        state["day"] = current_day
-        state["day_start_equity"] = str(cash + position * bar.open)
 
     closes = [D(value) for value in state.get("closes", [])]
     closes.append(bar.close)
