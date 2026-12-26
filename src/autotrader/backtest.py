@@ -5,11 +5,11 @@ This module is a research simulator only: it never connects to a broker.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from collections.abc import Sequence
 
 from autotrader.contracts import Bar, OrderIntent, Side, Strategy
 
@@ -19,7 +19,7 @@ ONE = Decimal(1)
 
 @dataclass(frozen=True, slots=True)
 class BacktestConfig:
-    initial_cash: Decimal = Decimal("10000")
+    initial_cash: Decimal = Decimal(10000)
     fee_rate: Decimal = Decimal("0.001")
     slippage_rate: Decimal = Decimal("0.0005")
 
