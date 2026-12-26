@@ -8,13 +8,11 @@ version = "0.2.0"
 description = "Research and backtesting framework for algorithmic trading strategies"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-  "numpy>=1.26",
-  "pandas>=2.1",
-]
+dependencies = []
 
 [project.optional-dependencies]
 market-data = ["yfinance>=0.2.40"]
+research = ["numpy>=1.26", "pandas>=2.1"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [tool.setuptools.packages.find]
