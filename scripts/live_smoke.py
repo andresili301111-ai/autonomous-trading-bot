@@ -49,6 +49,7 @@ def main() -> int:
     status, content_type, html = get(BASE + "/app")
     assert status == 200 and "text/html" in content_type
     assert b"Market monitor" in html and b"Telegram" in html
+    assert b"Paper sessions" not in html and b"Live orders" in html
 
     for exchange, symbol in MARKETS:
         query = urlencode({
@@ -89,6 +90,20 @@ def main() -> int:
             print(f"PASS mini-app-auth: unauthenticated access denied ({private_status})")
     except (URLError, TimeoutError) as error:
         failures.append(("mini-app-auth", str(error)))
+
+    try:
+        request = Request(BASE + "/paper/sessions")
+        try:
+            with urlopen(request, timeout=15) as response:
+                paper_status = response.status
+        except HTTPError as error:
+            paper_status = error.code
+        if paper_status != 410:
+            failures.append(("paper-route", f"legacy paper endpoint returned HTTP {paper_status}, expected 410"))
+        else:
+            print("PASS paper-route: simulated trading endpoint is disabled (410)")
+    except (URLError, TimeoutError) as error:
+        failures.append(("paper-route", str(error)))
 
     if failures:
         print("\nLive smoke failures:")
