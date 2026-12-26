@@ -24,11 +24,22 @@
 - JSON write requests have a configurable content-length cap and must declare `application/json`.
 - Regression tests cover missing credentials, invalid credentials, valid authenticated writes, and oversized payloads.
 
-## Deployment blocker
+## No-cost local runtime
 
-The Cloudflare account connection was queried for the Containers application API. Cloudflare rejected the request because the account is not on the Workers Paid plan, which is required to deploy Containers. No plan upgrade, paid resource, VPS, DNS record, or public origin was created.
+The Flask dashboard can be run locally without Cloudflare Containers, a VPS, a new account connection, or a paid plan.
 
-The integration cannot be safely made live until one private Python hosting target is available. The next viable choices are to enable Workers Paid for Cloudflare Containers or provide an already-existing private VPS/origin. Do not deploy the Flask service as a public unauthenticated endpoint.
+- `quant-terminal-pro/run_local.sh` creates a project-local virtual environment, installs the dashboard requirements, and starts the app on `127.0.0.1:8050`.
+- The Flask entry point now binds to loopback by default. A public network bind requires an explicit `QTP_HOST` override and is not part of this setup.
+- Exchange adapters remain disabled in the safe working config; no exchange credentials are required.
+- The API bridge stays unavailable until a token is configured, and no browser-facing secret is created.
+
+This makes the dashboard runnable on the user's own computer. It does not make it remotely accessible or continuously hosted.
+
+## Remote deployment status
+
+No remote Python host is available in the connected infrastructure. Cloudflare Containers were checked and require Workers Paid, which the account does not currently have. No upgrade, paid resource, VPS, DNS record, public origin, or new connection was created.
+
+Remote access through the existing PWA therefore remains unimplemented. It requires a private Python host and a session-authenticated Worker proxy; do not expose Flask directly to the public internet.
 
 ## Not connected / not claimed
 
