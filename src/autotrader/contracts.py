@@ -58,6 +58,8 @@ class OrderIntent:
     def __post_init__(self) -> None:
         if not self.symbol.strip():
             raise ValueError("symbol must not be empty")
+        if not isinstance(self.side, Side):
+            raise ValueError("side must be a Side enum value")
         if not self.quantity.is_finite() or self.quantity <= 0:
             raise ValueError("quantity must be finite and positive")
         if not self.reason.strip():
