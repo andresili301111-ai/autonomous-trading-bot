@@ -9,13 +9,13 @@ from urllib.request import Request, urlopen
 
 BASE = "https://autonomous-trading-bot.fernjs44.workers.dev"
 MARKETS = (
-    ("binance", "BTCUSDT"),
-    ("bybit", "BTCUSDT"),
-    ("okx", "BTC-USDT"),
     ("kraken", "XBTUSD"),
     ("coinbase", "BTC-USD"),
     ("mexc", "BTCUSDT"),
     ("kucoin", "BTC-USDT"),
+    ("bitstamp", "BTCUSD"),
+    ("gemini", "BTCUSD"),
+    ("cryptocom", "BTC-USDT"),
 )
 
 
