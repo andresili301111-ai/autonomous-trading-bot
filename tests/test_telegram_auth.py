@@ -53,3 +53,22 @@ def test_signed_init_data_rejects_expired_authentication():
 def test_signed_init_data_fails_closed_without_owner_configuration():
     with pytest.raises(PermissionError, match="not configured"):
         validate_init_data(signed_init_data(), "bot:secret", "", now=1_800_000_030)
+
+
+def test_malformed_init_data_is_rejected_as_auth_error_not_value_error():
+    with pytest.raises(PermissionError, match="format is invalid"):
+        validate_init_data("not-a-query-string", "bot:secret", "424242")
+
+
+def test_init_data_rejects_duplicate_fields():
+    valid = signed_init_data()
+    with pytest.raises(PermissionError, match="duplicate"):
+        validate_init_data(valid + "&auth_date=1800000000", "bot:secret", "424242", now=1_800_000_030)
+
+
+def test_init_data_rejects_invalid_max_age_configuration():
+    with pytest.raises(ValueError, match="max_age_seconds"):
+        validate_init_data(
+            signed_init_data(), "bot:secret", "424242",
+            now=1_800_000_030, max_age_seconds=0,
+        )
