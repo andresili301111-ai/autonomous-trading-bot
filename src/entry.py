@@ -8,10 +8,9 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from pyodide.http import pyfetch
 from workers import Response, WorkerEntrypoint
 
-from autotrader import analytics, backtest, contracts, data, integrations, market_data, paper, risk, strategies, walk_forward
+from autotrader import analytics, backtest, contracts, data, integrations, market_data, paper, risk, strategies, walk_forward  # noqa: F401
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
 from autotrader.market_data import fetch_binance_klines
@@ -318,7 +317,7 @@ class Default(WorkerEntrypoint):
                     return Response.json({"ok": False, "error": str(error)}, status=502)
             if len(parts) == 4 and parts[3] in ("pause", "resume", "stop") and method == "POST":
                 status = {"pause": "paused", "resume": "running", "stop": "stopped"}[parts[3]]
-                result = await self.env.DB.prepare(
+                await self.env.DB.prepare(
                     "UPDATE paper_sessions SET status = ?, updated_at = ? WHERE id = ?"
                 ).bind(status, datetime.now(timezone.utc).isoformat(), session_id).run()
                 row = await _first(self.env.DB, "SELECT id FROM paper_sessions WHERE id = ?", session_id)
@@ -386,6 +385,7 @@ class Default(WorkerEntrypoint):
                     )
                 else:
                     reply = "Unknown command. Use /help. Real trading is disabled."
+                from pyodide.http import pyfetch
                 telegram_response = await pyfetch(
                     f"https://api.telegram.org/bot{token}/sendMessage",
                     method="POST",
