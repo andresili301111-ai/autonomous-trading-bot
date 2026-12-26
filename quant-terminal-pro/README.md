@@ -101,7 +101,29 @@ See [Trade Visualizer](docs/TRADE_VISUALIZER.md) for optional market chart gener
 | Alpaca | Yes, via alpaca-py | Yes | Yes | US equities |
 | Custom Bot | Optional | Yes | Yes | File-based adapter contract |
 
-## Quick Start
+## Quick Start (local, no hosting)
+
+You can run the dashboard on your own computer without buying hosting or
+connecting a cloud service. From the repository root:
+
+```bash
+cd quant-terminal-pro
+bash run_local.sh
+```
+
+Open `http://127.0.0.1:8050`. Stop the process with Ctrl+C.
+
+The launcher creates an isolated Python virtual environment inside this folder.
+It does not expose the dashboard to your network. Exchange connections and
+manual trading actions remain disabled in the safe default configuration.
+
+See [Local Run](LOCAL_RUN.md) for requirements and troubleshooting. This local
+mode is not a public website and is not connected to the Cloudflare app proxy.
+
+## Server Installation (optional, requires a separate host)
+
+The following instructions are for an already provisioned private server, not
+needed for local development:
 
 ```bash
 cd /home/ubuntu/quant/dashboard
