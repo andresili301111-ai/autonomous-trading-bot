@@ -18,7 +18,7 @@ const icons: Record<string,string> = {
 const safe = (value:string) => value.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c] ?? c));
 
 function render(email:string, gateway:boolean) {
-  root!.innerHTML = \`
+  root!.innerHTML = `
     <canvas class="cosmos" aria-hidden="true"></canvas><div class="grain"></div>
     <div class="frame">
       <aside class="sidebar">
@@ -45,7 +45,7 @@ function render(email:string, gateway:boolean) {
         <section class="lower-grid"><article class="panel" id="strategies"><header><div><small>04 / MODEL CONTROL</small><h3>Strategy registry</h3></div><label>EMPTY</label></header><div class="empty">\${icons.layers}<b>No strategies connected</b><p>Strategy versions and approval history will appear when the backend registry is integrated.</p></div></article><article class="panel" id="journal"><header><div><small>05 / TRACEABILITY</small><h3>Event journal</h3></div><label>NO EVENTS</label></header><div class="empty">\${icons.clock}<b>Waiting for signed system events</b><p>No synthetic trades, alerts or execution records are generated here.</p></div></article></section>
         <footer class="page-foot"><span>ATB / PRIVATE INSTANCE</span><span>RESEARCH FIRST · RISK ISOLATED · EXECUTION DISABLED</span><span>BUILD 0.1.0</span></footer>
       </main>
-    </div>\`;
+    </div>`;
   const clock=document.querySelector<HTMLElement>("#clock");
   const tick=()=>{if(clock)clock.textContent=new Intl.DateTimeFormat(undefined,{hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(new Date())};tick();window.setInterval(tick,1000);
   document.querySelectorAll<HTMLAnchorElement>(".nav-link").forEach(a=>a.addEventListener("click",()=>{document.querySelectorAll(".nav-link").forEach(n=>n.classList.remove("active"));a.classList.add("active")}));
