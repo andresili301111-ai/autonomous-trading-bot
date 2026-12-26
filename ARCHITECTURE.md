@@ -11,7 +11,7 @@
   and performance metrics.
 - `risk.py`: explicit-input pre-trade risk checks and stop-distance sizing.
 - `analytics.py`: Decimal return-series risk metrics.
-- `walk_forward.py`: chronological rolling/anchored train/test window splits.
+- `walk_forward.py`: chronological rolling/anchored train/validation/test window splits.
 
 ## Execution boundaries
 
