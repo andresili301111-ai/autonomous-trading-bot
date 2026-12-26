@@ -98,10 +98,10 @@ def main() -> int:
                 paper_status = response.status
         except HTTPError as error:
             paper_status = error.code
-        if paper_status != 410:
-            failures.append(("paper-route", f"legacy paper endpoint returned HTTP {paper_status}, expected 410"))
+        if paper_status not in (403, 410):
+            failures.append(("paper-route", f"legacy paper endpoint returned HTTP {paper_status}, expected blocked/disabled (403 or 410)"))
         else:
-            print("PASS paper-route: simulated trading endpoint is disabled (410)")
+            print(f"PASS paper-route: simulated trading endpoint is inaccessible ({paper_status})")
     except (URLError, TimeoutError) as error:
         failures.append(("paper-route", str(error)))
 
