@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Protocol, Sequence
+from typing import Protocol, Sequence, TYPE_CHECKING
 
 from trading_bot.domain import OHLCVBar
+
+if TYPE_CHECKING:
+    from trading_bot.simulation import BacktestResult
 
 
 class HistoricalDataSource(Protocol):
@@ -22,9 +25,14 @@ class Strategy(Protocol):
         """Return desired portfolio weight in the range [0, 1]."""
 
 
-class EngineAdapter(Protocol):
-    """Boundary for an optional external simulation engine adapter."""
+class SimulationEngine(Protocol):
+    """Contract implemented by the internal simulator or an external adapter."""
 
     @property
     def engine_name(self) -> str:
         """Human-readable engine identifier."""
+
+    def run(
+        self, bars: Sequence[OHLCVBar], strategy: Strategy
+    ) -> BacktestResult:
+        """Run a deterministic simulation and return normalized results."""
