@@ -61,12 +61,16 @@ class RiskSnapshot:
     contract_multiplier: Decimal = ONE
 
     def __post_init__(self) -> None:
-        _finite_positive("equity", self.equity)
+        if not self.equity.is_finite():
+            raise ValueError("equity must be finite")
         _finite_positive("day_start_equity", self.day_start_equity)
         _finite_positive("peak_equity", self.peak_equity)
         _finite_positive("mark_price", self.mark_price)
         _finite_positive("contract_multiplier", self.contract_multiplier)
-        if not self.current_position_quantity.is_finite() or self.current_position_quantity < ZERO:
+        if (
+            not self.current_position_quantity.is_finite()
+            or self.current_position_quantity < ZERO
+        ):
             raise ValueError("current_position_quantity must be finite and non-negative")
         if self.open_positions_count < 0:
             raise ValueError("open_positions_count must be non-negative")
@@ -86,13 +90,17 @@ class RiskManager:
         self.limits = limits
 
     def evaluate(self, intent: OrderIntent, snapshot: RiskSnapshot) -> RiskDecision:
-        daily_loss = max(ZERO, (snapshot.day_start_equity - snapshot.equity)
-                         / snapshot.day_start_equity)
-        drawdown = max(ZERO, (snapshot.peak_equity - snapshot.equity)
-                       / snapshot.peak_equity)
-
         if snapshot.equity <= ZERO:
             return RiskDecision(False, TradingState.HALTED, "equity is not positive")
+
+        daily_loss = max(
+            ZERO,
+            (snapshot.day_start_equity - snapshot.equity) / snapshot.day_start_equity,
+        )
+        drawdown = max(
+            ZERO,
+            (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity,
+        )
         if daily_loss >= self.limits.max_daily_loss_fraction:
             state = TradingState.REDUCING
             if intent.side is Side.SELL and intent.quantity <= snapshot.current_position_quantity:
@@ -104,7 +112,9 @@ class RiskManager:
                 return RiskDecision(True, state, "drawdown limit reached; position reduction only")
             return RiskDecision(False, state, "drawdown limit reached")
 
-        order_notional = intent.quantity * snapshot.mark_price * snapshot.contract_multiplier
+        order_notional = (
+            intent.quantity * snapshot.mark_price * snapshot.contract_multiplier
+        )
         if order_notional > self.limits.max_order_notional:
             return RiskDecision(False, TradingState.ACTIVE, "maximum order notional exceeded")
 
