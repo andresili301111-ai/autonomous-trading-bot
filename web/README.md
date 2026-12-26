@@ -13,7 +13,8 @@ Run npm install, then npm run dev. The production gateway intentionally denies a
 3. Require MFA in the Access authentication policy.
 4. Copy the Access application's AUD tag.
 5. Set Worker variables ACCESS_TEAM_DOMAIN, ACCESS_AUD, and OWNER_EMAIL. The Worker independently validates JWT signature, issuer, audience, and exact owner email.
-6. Deploy with npm run deploy.
+6. Add GitHub Actions repository secrets CLOUDFLARE_API_TOKEN and ATB_OWNER_EMAIL. The account ID, Access issuer and application AUD are already bound in the Worker config; the owner email is injected as a Worker secret during production deployment.
+7. Merge the reviewed PR to main only when ready; the main-branch workflow builds and deploys the Worker. For local deployment, use npm run deploy after configuring the Worker secret separately.
 7. Verify an unauthenticated request gets 401, the owner can sign in, and a different authenticated email gets 401.
 8. Keep the Worker and Access app on the same hostname; do not expose an alternate static-assets hostname.
 
