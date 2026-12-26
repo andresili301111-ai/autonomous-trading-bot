@@ -26,9 +26,13 @@ def get(url: str):
 
 
 def json_get(url: str):
-    status, content_type, body = get(url)
+    try:
+        status, content_type, body = get(url)
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {error.code}: {detail}") from error
     if "json" not in content_type:
-        raise RuntimeError(f"expected JSON from {url}, got {content_type}")
+        raise RuntimeError(f"expected JSON from {url}, got {content_type}: {body[:500]!r}")
     return status, json.loads(body)
 
 
