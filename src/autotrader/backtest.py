@@ -1,0 +1,237 @@
+"""Deterministic, long-only historical backtesting.
+
+Signals generated after a bar close are filled no earlier than the next bar open.
+This module is a research simulator only: it never connects to a broker.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Sequence
+
+from autotrader.contracts import Bar, OrderIntent, Side, Strategy
+
+ZERO = Decimal("0")
+ONE = Decimal("1")
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestConfig:
+    initial_cash: Decimal = Decimal("10000")
+    fee_rate: Decimal = Decimal("0.001")
+    slippage_rate: Decimal = Decimal("0.0005")
+
+    def __post_init__(self) -> None:
+        if self.initial_cash <= ZERO:
+            raise ValueError("initial_cash must be positive")
+        if not ZERO <= self.fee_rate < ONE:
+            raise ValueError("fee_rate must be in [0, 1)")
+        if not ZERO <= self.slippage_rate < ONE:
+            raise ValueError("slippage_rate must be in [0, 1)")
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    timestamp: object
+    symbol: str
+    side: Side
+    quantity: Decimal
+    price: Decimal
+    fee: Decimal
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClosedTrade:
+    symbol: str
+    quantity: Decimal
+    entry_price: Decimal
+    exit_price: Decimal
+    net_pnl: Decimal
+    entry_timestamp: object
+    exit_timestamp: object
+
+
+@dataclass(frozen=True, slots=True)
+class EquityPoint:
+    timestamp: object
+    cash: Decimal
+    position_quantity: Decimal
+    close_price: Decimal
+    equity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestMetrics:
+    initial_cash: Decimal
+    final_equity: Decimal
+    net_profit: Decimal
+    total_return: Decimal
+    max_drawdown: Decimal
+    closed_trades: int
+    winning_trades: int
+    losing_trades: int
+    win_rate: Decimal
+    profit_factor: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestResult:
+    fills: tuple[Fill, ...]
+    closed_trades: tuple[ClosedTrade, ...]
+    equity_curve: tuple[EquityPoint, ...]
+    metrics: BacktestMetrics
+
+
+@dataclass(slots=True)
+class _Lot:
+    quantity: Decimal
+    entry_price: Decimal
+    entry_fee_per_unit: Decimal
+    timestamp: object
+
+
+class BacktestEngine:
+    """Single-symbol, long-only engine with next-bar-open market fills."""
+
+    def __init__(self, config: BacktestConfig | None = None) -> None:
+        self.config = config or BacktestConfig()
+
+    def run(self, strategy: Strategy, bars: Sequence[Bar]) -> BacktestResult:
+        if not bars:
+            raise ValueError("at least one bar is required")
+        symbol = bars[0].symbol
+        previous_timestamp = None
+        for bar in bars:
+            if bar.symbol != symbol:
+                raise ValueError("one symbol per backtest is supported")
+            if previous_timestamp is not None and bar.timestamp <= previous_timestamp:
+                raise ValueError("bars must be strictly increasing by timestamp")
+            previous_timestamp = bar.timestamp
+
+        cash = self.config.initial_cash
+        lots: deque[_Lot] = deque()
+        pending: list[OrderIntent] = []
+        fills: list[Fill] = []
+        closed: list[ClosedTrade] = []
+        curve: list[EquityPoint] = []
+
+        for bar in bars:
+            # Execute only intents produced by a previous bar's close.
+            for intent in pending:
+                if intent.symbol != symbol:
+                    raise ValueError(f"strategy emitted intent for unexpected symbol: {intent.symbol}")
+                if intent.side is Side.BUY:
+                    fill_price = bar.open * (ONE + self.config.slippage_rate)
+                    fee = fill_price * intent.quantity * self.config.fee_rate
+                    total_cost = fill_price * intent.quantity + fee
+                    if total_cost > cash:
+                        continue
+                    cash -= total_cost
+                    lots.append(
+                        _Lot(
+                            quantity=intent.quantity,
+                            entry_price=fill_price,
+                            entry_fee_per_unit=fee / intent.quantity,
+                            timestamp=bar.timestamp,
+                        )
+                    )
+                else:
+                    available = sum((lot.quantity for lot in lots), ZERO)
+                    if intent.quantity > available:
+                        continue
+                    fill_price = bar.open * (ONE - self.config.slippage_rate)
+                    fee = fill_price * intent.quantity * self.config.fee_rate
+                    cash += fill_price * intent.quantity - fee
+                    remaining = intent.quantity
+                    while remaining > ZERO:
+                        lot = lots[0]
+                        closed_quantity = min(remaining, lot.quantity)
+                        allocated_entry_fee = lot.entry_fee_per_unit * closed_quantity
+                        net_pnl = (
+                            (fill_price - lot.entry_price) * closed_quantity
+                            - allocated_entry_fee
+                            - fee * closed_quantity / intent.quantity
+                        )
+                        closed.append(
+                            ClosedTrade(
+                                symbol=symbol,
+                                quantity=closed_quantity,
+                                entry_price=lot.entry_price,
+                                exit_price=fill_price,
+                                net_pnl=net_pnl,
+                                entry_timestamp=lot.timestamp,
+                                exit_timestamp=bar.timestamp,
+                            )
+                        )
+                        lot.quantity -= closed_quantity
+                        remaining -= closed_quantity
+                        if lot.quantity == ZERO:
+                            lots.popleft()
+
+                fills.append(
+                    Fill(
+                        timestamp=bar.timestamp,
+                        symbol=symbol,
+                        side=intent.side,
+                        quantity=intent.quantity,
+                        price=fill_price,
+                        fee=fee,
+                        reason=intent.reason,
+                    )
+                )
+            pending = []
+
+            position_quantity = sum((lot.quantity for lot in lots), ZERO)
+            equity = cash + position_quantity * bar.close
+            curve.append(
+                EquityPoint(
+                    timestamp=bar.timestamp,
+                    cash=cash,
+                    position_quantity=position_quantity,
+                    close_price=bar.close,
+                    equity=equity,
+                )
+            )
+            # Strategy observes this completed bar; its intents fill on the next bar.
+            pending = list(strategy.on_bar(bar))
+
+        metrics = self._metrics(self.config.initial_cash, curve, closed)
+        return BacktestResult(tuple(fills), tuple(closed), tuple(curve), metrics)
+
+    @staticmethod
+    def _metrics(
+        initial_cash: Decimal,
+        curve: Sequence[EquityPoint],
+        trades: Sequence[ClosedTrade],
+    ) -> BacktestMetrics:
+        final_equity = curve[-1].equity
+        peak = initial_cash
+        max_drawdown = ZERO
+        for point in curve:
+            peak = max(peak, point.equity)
+            if peak > ZERO:
+                max_drawdown = max(max_drawdown, (peak - point.equity) / peak)
+
+        winners = [trade.net_pnl for trade in trades if trade.net_pnl > ZERO]
+        losers = [trade.net_pnl for trade in trades if trade.net_pnl < ZERO]
+        gross_profit = sum(winners, ZERO)
+        gross_loss = -sum(losers, ZERO)
+        win_rate = Decimal(len(winners)) / Decimal(len(trades)) if trades else ZERO
+        profit_factor = (
+            gross_profit / gross_loss if gross_loss > ZERO
+            else (None if gross_profit == ZERO else Decimal("Infinity"))
+        )
+        return BacktestMetrics(
+            initial_cash=initial_cash,
+            final_equity=final_equity,
+            net_profit=final_equity - initial_cash,
+            total_return=(final_equity - initial_cash) / initial_cash,
+            max_drawdown=max_drawdown,
+            closed_trades=len(trades),
+            winning_trades=len(winners),
+            losing_trades=len(losers),
+            win_rate=win_rate,
+            profit_factor=profit_factor,
+        )
