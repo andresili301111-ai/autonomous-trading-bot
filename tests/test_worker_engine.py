@@ -1,0 +1,35 @@
+from worker.entry import run_backtest_payload
+
+
+def test_worker_backtest_endpoint_runs_research_engine():
+    payload = {
+        "symbol": "TEST",
+        "bars": [
+            {"timestamp": "2026-01-01T00:00:00+00:00", "open": "100", "high": "101", "low": "99", "close": "100", "volume": "1000"},
+            {"timestamp": "2026-01-02T00:00:00+00:00", "open": "101", "high": "102", "low": "100", "close": "101", "volume": "1000"},
+            {"timestamp": "2026-01-03T00:00:00+00:00", "open": "102", "high": "103", "low": "101", "close": "102", "volume": "1000"},
+        ],
+        "fast_period": 1,
+        "slow_period": 2,
+        "quantity": "1",
+        "initial_cash": "10000",
+        "fee_rate": "0.001",
+        "slippage_rate": "0.0005",
+    }
+
+    result = run_backtest_payload(payload)
+
+    assert result["mode"] == "research_backtest_only"
+    assert result["symbol"] == "TEST"
+    assert result["bar_count"] == 3
+    assert result["trading_enabled"] is False
+    assert "total_return" in result["metrics"]
+
+
+def test_worker_backtest_requires_explicit_parameters():
+    try:
+        run_backtest_payload({"symbol": "TEST", "bars": []})
+    except ValueError as error:
+        assert "missing required fields" in str(error)
+    else:
+        raise AssertionError("incomplete request must be rejected")

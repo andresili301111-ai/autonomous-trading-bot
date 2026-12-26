@@ -1,4 +1,4 @@
-name: Cloudflare Worker CI
+name: Cloudflare Python Worker CI
 
 on:
   push:
@@ -14,9 +14,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install dependencies
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Node dependencies
         run: npm install
-      - name: Run Worker tests
+      - name: Install Python dependencies
+        run: uv sync --group dev
+      - name: Run JavaScript gateway regression tests
         run: npm test
-      - name: Validate Worker bundle
-        run: npm run build
+      - name: Run Python trading-core tests
+        run: uv run pytest
+      - name: Validate Python Worker bundle
+        run: uv run pywrangler deploy --dry-run

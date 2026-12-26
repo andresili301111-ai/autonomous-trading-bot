@@ -1,6 +1,7 @@
 name = "autonomous-trading-bot"
-main = "src/worker/index.js"
+main = "src/worker/entry.py"
 compatibility_date = "2026-12-26"
+compatibility_flags = ["python_workers"]
 
 [observability]
 enabled = true

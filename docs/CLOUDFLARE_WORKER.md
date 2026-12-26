@@ -1,86 +1,52 @@
-# Cloudflare Telegram webhook gateway
+# Cloudflare Python Worker
 
-## Responsibility boundary
+## Runtime boundary
 
-This Worker is an HTTPS ingress and authenticated forwarding layer. It is not
-the Python trading engine and does not calculate signals, approve risk, place
-orders, or store exchange credentials. The Python service remains responsible
-for deterministic processing and must independently enforce risk limits.
+The Cloudflare Worker now runs the repository's Python research core using
+Cloudflare Python Workers (Pyodide). The Worker imports the contracts, CSV data
+adapter, example strategy, deterministic backtester, risk manager, analytics,
+walk-forward utilities, and integration catalog.
 
-The gateway accepts Telegram webhook updates at `POST /telegram/webhook`,
-checks Telegram's `X-Telegram-Bot-Api-Secret-Token` header, validates
-`update_id`, and forwards the unchanged JSON body to the configured Python
-backend over HTTPS. It sends a backend bearer token and a stable idempotency
-key derived from the Telegram update ID.
+This is a research/backtesting service, not a live trading engine. It does not
+connect to an exchange, submit orders, persist account/risk state, or run an
+autonomous strategy. The risk manager remains a separate deterministic
+component and is not silently bypassed or represented as a live execution
+guard.
 
-The backend must deduplicate repeated `update_id` values. Telegram retries
-webhook deliveries after retryable failures, so processing must be idempotent.
-The backend endpoint contract is:
+## Endpoints
 
-- Method: `POST`
-- Content-Type: `application/json`
-- Header: `Authorization: Bearer <BOT_BACKEND_TOKEN>`
-- Header: `X-Telegram-Update-Id: <integer>`
-- Header: `Idempotency-Key: telegram-update-<integer>`
-- Body: original Telegram Update JSON
+- `GET /health`: runtime and loaded-module health.
+- `GET /engine/capabilities`: implemented research features and explicit gaps.
+- `POST /engine/backtest`: run the existing moving-average research strategy
+  against caller-supplied OHLCV bars.
+- `POST /telegram/webhook`: deliberately returns HTTP 503 until a real
+  Telegram update handler and durable idempotency store are implemented.
 
-A 2xx backend response acknowledges the update to Telegram. A missing backend,
-network error, or non-2xx backend response returns a retryable error. The Worker
-does not log update bodies, authorization headers, or secrets.
+The backtest request must explicitly supply `symbol`, `bars`,
+`fast_period`, `slow_period`, `quantity`, `initial_cash`, `fee_rate`,
+and `slippage_rate`. Each bar must include an ISO-8601 timezone-aware
+`timestamp` and numeric `open`, `high`, `low`, `close`, and `volume`.
 
-## Cloudflare settings
+## Build and deploy
 
-- Root directory: `/`
-- Build command: `npm run build`
-- Deploy command: `npm run deploy`
-- Production branch: `main` after this feature branch has been reviewed and merged.
-
-Set these Worker secrets using Wrangler:
+The project uses the Cloudflare Python Worker toolchain:
 
 ```bash
-npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
-npx wrangler secret put BOT_BACKEND_TOKEN
+uv sync --group dev
+uv run pywrangler dev
+uv run pywrangler deploy
 ```
 
-Set the backend URL as a Worker secret too, so the deployment-specific
-endpoint is not committed to source control:
+Cloudflare Worker entry point: `src/worker/entry.py`.
 
-```bash
-npx wrangler secret put BOT_BACKEND_URL
-```
+## Deferred before paper/live trading
 
-The Worker requires an HTTPS URL. The URL is treated as secret configuration
-for operational privacy, even though it is not an authentication credential.
+- Exchange market-data and authenticated trading adapters.
+- Telegram command/update handler and durable update deduplication.
+- Durable account, position, order, and risk state.
+- Venue-specific precision, fees, funding, margin, and permission checks.
+- Paper-trading lifecycle and reconciliation.
+- Explicitly approved strategy and risk parameters.
 
-Deploy:
-
-```bash
-npm install
-npm run build
-npm run deploy
-```
-
-Check:
-
-```bash
-curl https://<your-worker-domain>/health
-```
-
-The health response reports only whether required settings are present; it
-never returns secret values.
-
-## Register Telegram webhook
-
-After deploying, set the webhook URL to
-`https://<your-worker-domain>/telegram/webhook` and supply the same
-`TELEGRAM_WEBHOOK_SECRET` value as Telegram's `secret_token` parameter when
-calling Telegram's `setWebhook` method. Keep the token out of source control
-and chat messages.
-
-## Current limitation
-
-The repository does not yet contain a running Python HTTP backend or a
-Telegram bot handler. Until that service is implemented and deployed,
-the Worker deliberately returns HTTP 503 for valid updates so Telegram retries
-instead of silently discarding them. Do not register this endpoint for
-production bot traffic until the backend is ready and tested.
+Never enable live execution until these components have independent tests and
+operational safeguards.

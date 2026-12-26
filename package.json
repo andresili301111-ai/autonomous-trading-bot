@@ -1,12 +1,13 @@
 {
-  "name": "autonomous-trading-bot-cloudflare-gateway",
+  "name": "autonomous-trading-bot",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "build": "wrangler deploy --dry-run",
-    "deploy": "wrangler deploy",
-    "test": "node --test"
+    "build": "uv run pywrangler deploy --dry-run",
+    "deploy": "uv run pywrangler deploy",
+    "test": "node --test",
+    "test:python": "uv run pytest"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
