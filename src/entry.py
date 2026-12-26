@@ -6,7 +6,6 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
 
 try:
     from workers import Response, WorkerEntrypoint
@@ -25,12 +24,10 @@ except ModuleNotFoundError as error:
             return {"body": body, "status": status}
 
 
-from autotrader import analytics, backtest, contracts, data, exchange_data, integrations, market_data, mini_app, paper, risk, strategies, walk_forward  # noqa: F401
+from autotrader import analytics, backtest, contracts, data, exchange_data, integrations, mini_app, risk, strategies, walk_forward  # noqa: F401
 from autotrader.telegram_auth import validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
-from autotrader.market_data import fetch_binance_klines
-from autotrader.paper import process_paper_bar, validate_paper_config, warmup_paper_state
 from autotrader.risk import RiskLimits, RiskManager, RiskSnapshot
 
 
@@ -61,15 +58,6 @@ def _field(value: object, name: str):
         return value[name]
     except (TypeError, KeyError, AttributeError):
         return getattr(value, name)
-
-
-async def _first(db, sql: str, *params):
-    return await db.prepare(sql).bind(*params).first()
-
-
-async def _all(db, sql: str, *params):
-    result = await db.prepare(sql).bind(*params).all()
-    return list(_field(result, "results"))
 
 
 def run_backtest_payload(payload: dict) -> dict:
@@ -141,60 +129,6 @@ def run_backtest_payload(payload: dict) -> dict:
     }
 
 
-async def _tick_paper_session(db, session_id: str) -> dict:
-    row = await _first(
-        db,
-        "SELECT id, symbol, config_json, state_json, status FROM paper_sessions WHERE id = ?",
-        session_id,
-    )
-    if row is None:
-        raise KeyError("paper session not found")
-    if _field(row, "status") != "running":
-        return {"session_id": session_id, "status": _field(row, "status"), "processed_bars": 0}
-
-    config = json.loads(_field(row, "config_json"))
-    state = json.loads(_field(row, "state_json"))
-    limit = min(max(int(config["slow_period"]) + 4, 10), 1000)
-    bars = await fetch_binance_klines(
-        config["symbol"], config["interval"], limit=limit, closed_only=True
-    )
-
-    processed = 0
-    events: list[dict] = []
-    for bar in bars:
-        last_timestamp = state.get("last_bar_timestamp")
-        if last_timestamp and bar.timestamp.isoformat() <= last_timestamp:
-            continue
-        state, bar_events = process_paper_bar(state, bar, config)
-        processed += 1
-        for event in bar_events:
-            event = {**event, "timestamp": bar.timestamp.isoformat(), "symbol": bar.symbol}
-            events.append(event)
-            if event["type"] == "fill":
-                await db.prepare(
-                    "INSERT INTO paper_fills (session_id, timestamp, symbol, side, quantity, price, fee, reason) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                ).bind(
-                    session_id, event["timestamp"], event["symbol"], event["side"],
-                    event["quantity"], event["price"], event["fee"], event["reason"],
-                ).run()
-
-    if processed:
-        now = datetime.now(timezone.utc).isoformat()
-        await db.prepare(
-            "UPDATE paper_sessions SET state_json = ?, updated_at = ? WHERE id = ?"
-        ).bind(json.dumps(state), now, session_id).run()
-
-    return {
-        "session_id": session_id,
-        "status": "running",
-        "processed_bars": processed,
-        "events": events,
-        "state": state,
-        "trading_enabled": False,
-    }
-
-
 def _authorize_mini_app(request, env) -> dict:
     token = getattr(env, "TELEGRAM_BOT_TOKEN", None)
     owner_id = getattr(env, "TELEGRAM_ALLOWED_USER_ID", None)
@@ -227,46 +161,16 @@ class Default(WorkerEntrypoint):
         if path == "/api/overview" and method == "GET":
             try:
                 _authorize_mini_app(request, self.env)
-                row = await _first(
-                    self.env.DB,
-                    "SELECT COUNT(*) AS count FROM paper_sessions WHERE status = 'running'",
-                )
                 return Response.json({
                     "ok": True,
                     "service": "online",
-                    "running_sessions": int(_field(row, "count")),
+                    "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
+                    "exchange_accounts": "not_configured",
                     "live_orders": "disabled",
                     "server_time": datetime.now(timezone.utc).isoformat(),
                 })
             except PermissionError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=401)
-
-        if path == "/api/sessions/control" and method == "POST":
-            try:
-                _authorize_mini_app(request, self.env)
-                payload = await request.json()
-                action = str(payload.get("action", ""))
-                statuses = {
-                    "pause": ("paused", ("running",)),
-                    "resume": ("running", ("paused",)),
-                    "stop": ("stopped", ("running", "paused")),
-                }
-                if action not in statuses:
-                    return Response.json({"ok": False, "error": "action must be pause, resume or stop"}, status=400)
-                next_status, previous_statuses = statuses[action]
-                placeholders = ",".join("?" for _ in previous_statuses)
-                result = await self.env.DB.prepare(
-                    f"UPDATE paper_sessions SET status = ?, updated_at = ? WHERE status IN ({placeholders})"
-                ).bind(next_status, datetime.now(timezone.utc).isoformat(), *previous_statuses).run()
-                changed = int(_field(_field(result, "meta"), "changes"))
-                return Response.json({
-                    "ok": True, "action": action, "changed_sessions": changed,
-                    "status": next_status, "execution": "paper_only",
-                })
-            except PermissionError as error:
-                return Response.json({"ok": False, "error": str(error)}, status=401)
-            except (ValueError, TypeError) as error:
-                return Response.json({"ok": False, "error": str(error)}, status=400)
 
         if path == "/api/market-data" and method == "GET":
             try:
@@ -293,10 +197,8 @@ class Default(WorkerEntrypoint):
                 "research_core_loaded": True,
                 "persistent_state": "d1",
                 "market_data": list(exchange_data.SUPPORTED_EXCHANGES),
-                "paper_trading": "enabled_when_session_configured",
                 "telegram": "owner_only_when_TELEGRAM_ALLOWED_USER_ID_is_configured",
                 "mini_app": "/app",
-                "paper_api_configured": bool(getattr(self.env, "BOT_API_TOKEN", None)),
                 "trading_enabled": False,
                 "live_execution": "not_implemented",
             })
@@ -307,8 +209,7 @@ class Default(WorkerEntrypoint):
                     "deterministic_backtesting", "risk_checks", "return_risk_analytics",
                     "walk_forward_splits", "live_public_ohlcv_from_7_exchanges",
                 ],
-                "paper_trading": ["persistent_sessions", "scheduled_market_ticks", "risk_gated_simulated_fills"],
-                "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "paper_session_controls", "mini_app", "update_deduplication"],
+                "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
                 "mini_app": "telegram_init_data_authenticated",
                 "broker_execution": "not_implemented",
@@ -380,76 +281,10 @@ class Default(WorkerEntrypoint):
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
         if path == "/paper/sessions" or path.startswith("/paper/sessions/"):
-            api_token = getattr(self.env, "BOT_API_TOKEN", None)
-            if not api_token:
-                return Response.json({"ok": False, "error": "paper_api_token_not_configured"}, status=503)
-            authorization = request.headers.get("Authorization") or ""
-            if not hmac.compare_digest(str(authorization), f"Bearer {api_token}"):
-                return Response.json({"ok": False, "error": "unauthorized"}, status=401)
-
-        if path == "/paper/sessions" and method == "POST":
-            try:
-                config = validate_paper_config(await request.json())
-                session_id = str(uuid4())
-                now = datetime.now(timezone.utc).isoformat()
-                warmup_bars = await fetch_binance_klines(
-                    config["symbol"], config["interval"],
-                    limit=config["slow_period"] + 1, closed_only=True,
-                )
-                state = warmup_paper_state(config, warmup_bars)
-                await self.env.DB.prepare(
-                    "INSERT INTO paper_sessions (id, symbol, config_json, state_json, status, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 'running', ?, ?)"
-                ).bind(
-                    session_id, config["symbol"], json.dumps(config),
-                    json.dumps(state), now, now,
-                ).run()
-                return Response.json({
-                    "ok": True, "session_id": session_id, "status": "running",
-                    "symbol": config["symbol"], "interval": config["interval"],
-                    "warmed_up_through": state["last_bar_timestamp"],
-                    "next_step": "The session will process only new closed candles on the minute schedule.",
-                    "trading_enabled": False,
-                }, status=201)
-            except (ValueError, TypeError, KeyError) as error:
-                return Response.json({"ok": False, "error": str(error)}, status=400)
-
-        if path.startswith("/paper/sessions/"):
-            parts = path.strip("/").split("/")
-            if len(parts) not in (3, 4):
-                return Response.json({"ok": False, "error": "not_found"}, status=404)
-            session_id = parts[2]
-            if len(parts) == 4 and parts[3] == "tick" and method == "POST":
-                try:
-                    return Response.json({"ok": True, **(await _tick_paper_session(self.env.DB, session_id))})
-                except KeyError as error:
-                    return Response.json({"ok": False, "error": str(error)}, status=404)
-                except (ValueError, RuntimeError) as error:
-                    return Response.json({"ok": False, "error": str(error)}, status=502)
-            if len(parts) == 4 and parts[3] in ("pause", "resume", "stop") and method == "POST":
-                status = {"pause": "paused", "resume": "running", "stop": "stopped"}[parts[3]]
-                await self.env.DB.prepare(
-                    "UPDATE paper_sessions SET status = ?, updated_at = ? WHERE id = ?"
-                ).bind(status, datetime.now(timezone.utc).isoformat(), session_id).run()
-                row = await _first(self.env.DB, "SELECT id FROM paper_sessions WHERE id = ?", session_id)
-                if row is None:
-                    return Response.json({"ok": False, "error": "paper session not found"}, status=404)
-                return Response.json({"ok": True, "session_id": session_id, "status": status, "trading_enabled": False})
-            if len(parts) == 3 and method == "GET":
-                row = await _first(
-                    self.env.DB,
-                    "SELECT id, symbol, state_json, status, created_at, updated_at FROM paper_sessions WHERE id = ?",
-                    session_id,
-                )
-                if row is None:
-                    return Response.json({"ok": False, "error": "paper session not found"}, status=404)
-                state = json.loads(_field(row, "state_json"))
-                return Response.json({
-                    "ok": True, "session_id": session_id, "symbol": _field(row, "symbol"),
-                    "status": _field(row, "status"), "state": state,
-                    "created_at": _field(row, "created_at"), "updated_at": _field(row, "updated_at"),
-                    "trading_enabled": False,
-                })
+            return Response.json({
+                "ok": False,
+                "error": "paper_trading_disabled; simulated executions are not part of this bot",
+            }, status=410)
 
         if path == "/telegram/webhook":
             if method != "POST":
@@ -500,11 +335,8 @@ class Default(WorkerEntrypoint):
                     "Commands:\n"
                     "/start — open the private monitor\n"
                     "/app — open the mini app\n"
-                    "/status — service and session status\n"
+                    "/status — service status\n"
                     "/markets — connected public market-data exchanges\n"
-                    "/pause — pause all paper sessions\n"
-                    "/resume — resume paused paper sessions\n"
-                    "/stop — stop all paper sessions\n"
                     "/help — command list"
                 )
             elif command == "/app":
@@ -514,33 +346,14 @@ class Default(WorkerEntrypoint):
                     "web_app": {"url": "https://autonomous-trading-bot.fernjs44.workers.dev/app"},
                 }]]}
             elif command == "/status":
-                count_row = await _first(
-                    self.env.DB,
-                    "SELECT COUNT(*) AS count FROM paper_sessions WHERE status = 'running'",
-                )
                 reply = (
                     "Service: online\n"
-                    f"Running paper sessions: {_field(count_row, 'count')}\n"
-                    "Market data: 7 public exchange APIs\n"
-                    "Live orders: disabled"
+                    f"Public market-data feeds: {len(exchange_data.SUPPORTED_EXCHANGES)}\n"
+                    "Exchange accounts: not connected\n"
+                    "Live order execution: not implemented"
                 )
             elif command == "/markets":
                 reply = "Live public market data: " + ", ".join(exchange_data.SUPPORTED_EXCHANGES)
-            elif command == "/pause":
-                await self.env.DB.prepare(
-                    "UPDATE paper_sessions SET status = 'paused', updated_at = ? WHERE status = 'running'"
-                ).bind(datetime.now(timezone.utc).isoformat()).run()
-                reply = "All running paper sessions paused."
-            elif command == "/resume":
-                await self.env.DB.prepare(
-                    "UPDATE paper_sessions SET status = 'running', updated_at = ? WHERE status = 'paused'"
-                ).bind(datetime.now(timezone.utc).isoformat()).run()
-                reply = "All paused paper sessions resumed."
-            elif command == "/stop":
-                await self.env.DB.prepare(
-                    "UPDATE paper_sessions SET status = 'stopped', updated_at = ? WHERE status IN ('running','paused')"
-                ).bind(datetime.now(timezone.utc).isoformat()).run()
-                reply = "All paper sessions stopped. They will not restart automatically."
             else:
                 reply = "Unknown command. Send /help to see available commands."
             from pyodide.http import pyfetch
@@ -567,9 +380,6 @@ class Default(WorkerEntrypoint):
                             {"command": "app", "description": "Open mini app"},
                             {"command": "status", "description": "Service status"},
                             {"command": "markets", "description": "Connected exchanges"},
-                            {"command": "pause", "description": "Pause paper sessions"},
-                            {"command": "resume", "description": "Resume paper sessions"},
-                            {"command": "stop", "description": "Stop paper sessions"},
                             {"command": "help", "description": "Show commands"},
                         ]}),
                     )
@@ -595,10 +405,3 @@ class Default(WorkerEntrypoint):
 
         return Response.json({"ok": False, "error": "not_found"}, status=404)
 
-    async def scheduled(self, controller, env, ctx):
-        rows = await _all(
-            env.DB,
-            "SELECT id FROM paper_sessions WHERE status = 'running' ORDER BY created_at LIMIT 25",
-        )
-        for row in rows:
-            await _tick_paper_session(env.DB, str(_field(row, "id")))
