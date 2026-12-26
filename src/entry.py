@@ -183,7 +183,7 @@ class Default(WorkerEntrypoint):
                 market = await exchange_data.fetch_exchange_klines(
                     exchange, symbol, interval, limit
                 )
-                return Response.json({"ok": True, **market}, headers={"cache-control": "no-store"})
+                return Response.json({"ok": True, **market})
             except PermissionError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=401)
             except (ValueError, RuntimeError) as error:
