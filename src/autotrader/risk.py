@@ -58,7 +58,7 @@ class RiskSnapshot:
     current_position_quantity: Decimal
     mark_price: Decimal
     open_positions_count: int
-    contract_multiplier: Decimal = ONE
+    contract_multiplier: Decimal
 
     def __post_init__(self) -> None:
         if not self.equity.is_finite():
