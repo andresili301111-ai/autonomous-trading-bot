@@ -106,9 +106,21 @@ def main() -> int:
             "limit": 2,
         })
         try:
-            status, payload = json_get(BASE + "/market-data/klines?" + query)
-            if status != 200 or payload.get("ok") is not True:
-                raise RuntimeError(f"HTTP {status}: {payload}")
+            last_error = None
+            for attempt in range(3):
+                try:
+                    status, payload = json_get(BASE + "/market-data/klines?" + query)
+                    if status != 200 or payload.get("ok") is not True:
+                        raise RuntimeError(f"HTTP {status}: {payload}")
+                    last_error = None
+                    break
+                except (HTTPError, URLError, TimeoutError, RuntimeError) as error:
+                    last_error = error
+                    if exchange != "gateio" or attempt == 2:
+                        raise
+                    time.sleep(2)
+            if last_error is not None:
+                raise last_error
             candles = payload.get("candles", [])
             if not candles:
                 raise RuntimeError("exchange returned no completed candles")
