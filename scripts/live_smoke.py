@@ -60,9 +60,10 @@ def main() -> int:
     assert status == 200 and health.get("ok") is True
     assert health.get("live_execution") == "not_implemented"
 
-    status, providers = json_get(BASE + "/market-data/providers")
-    assert status == 200
-    assert set(providers.get("providers", [])) == {name for name, _ in MARKETS}
+    providers = current
+    assert set(providers.get("providers", [])) == expected_providers, (
+        f"deployed provider list changed during smoke test: {providers.get('providers', [])}"
+    )
 
     status, content_type, html = get(BASE + "/app")
     assert status == 200 and "text/html" in content_type
