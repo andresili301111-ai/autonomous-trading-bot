@@ -1,0 +1,6 @@
+name = "autonomous-trading-bot-gateway"
+main = "src/worker/index.js"
+compatibility_date = "2026-12-26"
+
+[observability]
+enabled = true
