@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -141,6 +142,28 @@ def _authorize_mini_app(request, env) -> dict:
 
 
 class Default(WorkerEntrypoint):
+    async def scheduled(self, controller, env, ctx):
+        token = getattr(env, "TELEGRAM_BOT_TOKEN", None)
+        secret = getattr(env, "TELEGRAM_WEBHOOK_SECRET", None)
+        if not token or not secret:
+            raise RuntimeError("Telegram webhook secrets are not configured")
+
+        payload = _telegram_webhook_payload(str(secret))
+        from pyodide.http import pyfetch
+
+        response = await pyfetch(
+            f"https://api.telegram.org/bot{token}/setWebhook",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(payload),
+        )
+        if not response.ok:
+            raise RuntimeError("Telegram setWebhook request failed")
+        result = await response.json()
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            raise RuntimeError("Telegram rejected webhook registration; check bot token and webhook secret")
+        print(f"Telegram webhook reconciled by cron: {controller.cron}")
+
     async def fetch(self, request):
         parsed = urlsplit(request.url)
         path = parsed.path
