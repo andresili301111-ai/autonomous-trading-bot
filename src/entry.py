@@ -238,6 +238,24 @@ class Default(WorkerEntrypoint):
             except (ValueError, RuntimeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
 
+        if path == "/derivatives/snapshot" and method == "GET":
+            query = parse_qs(parsed.query)
+            try:
+                exchange = query.get("exchange", ["okx"])[0].lower()
+                if exchange != "okx":
+                    raise ValueError("live derivatives snapshots currently support verified OKX EEA data only")
+                kind = query.get("kind", ["perpetual"])[0]
+                inst_id = query.get("instId", [""])[0]
+                depth = int(query.get("depth", ["5"])[0])
+                snapshot = await derivative_data.fetch_okx_market_snapshot(
+                    inst_id, kind, depth=depth
+                )
+                return Response.json({"ok": True, **snapshot})
+            except ValueError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+            except RuntimeError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=502)
+
         if path == "/quant/option/black76":
             if method != "POST":
                 return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
