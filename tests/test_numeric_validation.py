@@ -12,10 +12,10 @@ def test_bar_rejects_non_finite_ohlcv():
             symbol="TEST",
             timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
             open=Decimal("NaN"),
-            high=Decimal("12"),
-            low=Decimal("9"),
-            close=Decimal("11"),
-            volume=Decimal("100"),
+            high=Decimal(12),
+            low=Decimal(9),
+            close=Decimal(11),
+            volume=Decimal(100),
         )
 
 
