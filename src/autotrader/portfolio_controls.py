@@ -74,6 +74,9 @@ class PortfolioRiskPolicy:
         _fraction("max_drawdown_fraction", self.max_drawdown_fraction)
         if isinstance(self.max_open_positions, bool) or not isinstance(self.max_open_positions, int) or self.max_open_positions < 1:
             raise ValueError("max_open_positions must be a positive integer")
+        for name in ("allow_margin", "allow_futures", "allow_perpetuals", "allow_options"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name} must be a boolean")
 
 
 @dataclass(frozen=True, slots=True)
