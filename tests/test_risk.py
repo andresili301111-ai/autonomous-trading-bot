@@ -64,6 +64,14 @@ def test_risk_manager_rejects_resulting_position_notional_breach():
     assert "position notional" in decision.reason
 
 
+def test_risk_manager_rejects_new_position_when_position_count_is_full():
+    decision = RiskManager(limits()).evaluate(
+        intent(quantity="1"), snapshot(open_positions_count=3)
+    )
+    assert not decision.allowed
+    assert "open positions" in decision.reason
+
+
 def test_daily_loss_enters_reducing_state_and_blocks_new_entries():
     manager = RiskManager(limits())
     state = snapshot(equity=D("9500"))
