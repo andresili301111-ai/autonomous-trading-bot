@@ -23,7 +23,7 @@ be supplied by the caller.
    for volatility, Sharpe, Sortino, historical VaR/CVaR, and drawdown.
 7. `size_position_by_stop` computes a risk-budget quantity rounded down to
    the supplied lot step. It does not guarantee a maximum realized loss.
-8. `walk_forward_splits` yields rolling or anchored chronological train/test
+8. `walk_forward_splits` yields rolling or anchored chronological train/validation/test
    windows. It does not train models or optimize strategy parameters.
 
 ## Trading state policy
