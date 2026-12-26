@@ -10,8 +10,8 @@ from autotrader.exchange_data import (
 
 def test_public_exchange_adapters_are_explicitly_listed():
     assert SUPPORTED_EXCHANGES == (
-        "binance", "bybit", "okx", "kraken", "coinbase", "mexc", "kucoin",
-        "bitstamp", "gemini", "cryptocom",
+        "okx", "kraken", "coinbase", "mexc", "kucoin",
+        "bitstamp", "gemini", "cryptocom", "gateio", "bitfinex",
     )
 
 
@@ -46,3 +46,7 @@ def test_coinbase_rejects_unsupported_thirty_minute_and_four_hour_candles():
         _interval_for("coinbase", "30m")
     with pytest.raises(ValueError, match="does not support"):
         _interval_for("coinbase", "4h")
+
+def test_gateio_and_bitfinex_intervals_are_mapped_to_native_api_values():
+    assert _interval_for("gateio", "1m") == "1m"
+    assert _interval_for("bitfinex", "1d") == "1D"
