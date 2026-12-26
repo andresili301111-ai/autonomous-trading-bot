@@ -69,8 +69,12 @@ def main() -> int:
             if (
                 set(current.get("providers", [])) == expected_providers
                 and "black_scholes_merton" in research
+                and "american_option_crr" in research
+                and "bsm_implied_volatility" in research
                 and "multi_asset_pretrade_risk" in research
                 and {"okx_options", "okx_futures"}.issubset(derivative_feeds)
+                and "okx_authenticated_read_only_account_snapshot"
+                    in set(capabilities.get("account_access", []))
             ):
                 deployment_ready = True
                 break
