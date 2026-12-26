@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 BASE = "https://autonomous-trading-bot.fernjs44.workers.dev"
 MARKETS = (
+    ("binance", "BTCUSDT"),
+    ("bybit", "BTCUSDT"),
+    ("okx", "BTC-USDT"),
     ("kraken", "XBTUSD"),
     ("coinbase", "BTC-USD"),
     ("mexc", "BTCUSDT"),
@@ -38,6 +42,20 @@ def json_get(url: str):
 
 def main() -> int:
     failures = []
+    expected_providers = {name for name, _ in MARKETS}
+    deployment_ready = False
+    for attempt in range(30):
+        try:
+            _, current = json_get(BASE + "/market-data/providers")
+            if set(current.get("providers", [])) == expected_providers:
+                deployment_ready = True
+                break
+        except (HTTPError, URLError, TimeoutError, RuntimeError, ValueError):
+            pass
+        time.sleep(10)
+    if not deployment_ready:
+        raise RuntimeError("deployed Worker did not expose the expected ten-provider build within five minutes")
+
     status, health = json_get(BASE + "/health")
     assert status == 200 and health.get("ok") is True
     assert health.get("live_execution") == "not_implemented"
