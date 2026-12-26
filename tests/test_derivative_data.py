@@ -275,6 +275,13 @@ def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instrume
         async def json(self):
             return {"code": "0", "data": self.data}
 
+    class InvalidFamilyResponse:
+        ok = False
+        status = 400
+
+        async def text(self):
+            return '{"code":"51000","msg":"Parameter instFamily error"}'
+
     calls = []
 
     async def fetcher(url, headers):
@@ -284,7 +291,7 @@ def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instrume
         if parsed.path.endswith("/public/underlying"):
             inst_type = query["instType"][0]
             families = {
-                "FUTURES": [["BTC-USD", "ETH-USD"]],
+                "FUTURES": [["BTC-USD", "ETH-USD", "0G-USD"]],
                 "SWAP": [["BTC-USDT"]],
                 "OPTION": [["BTC-USD", "ETH-USD"]],
             }[inst_type]
@@ -292,6 +299,8 @@ def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instrume
         if parsed.path.endswith("/public/instruments"):
             inst_type = query["instType"][0]
             family_values = query["instFamily"][0]
+            if family_values == "0G-USD":
+                return InvalidFamilyResponse()
             rows = {
                 "FUTURES": [
                     {"instId": "BTC-USD-261227", "instFamily": "BTC-USD", "state": "live"},
@@ -320,6 +329,12 @@ def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instrume
     by_kind = {item["kind"]: item for item in result["products"]}
     assert result["data_mode"] == "live_public_exchange_api"
     assert by_kind["future"]["families"] == ["BTC-USD", "ETH-USD"]
+    assert by_kind["future"]["families_count"] == 2
+    assert by_kind["future"]["discovered_families_count"] == 3
+    assert by_kind["future"]["unavailable_families"] == [{
+        "family": "0G-USD",
+        "reason": "not_available_in_okx_eea_instruments_catalogue",
+    }]
     assert by_kind["future"]["total_count"] == 2
     assert by_kind["future"]["live_count"] == 1
     assert by_kind["future"]["non_live_count"] == 1
