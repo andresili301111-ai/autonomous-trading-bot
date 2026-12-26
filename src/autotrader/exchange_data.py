@@ -139,7 +139,7 @@ async def fetch_exchange_klines(
         # Kraken's final row is the currently forming candle, so discard it.
         for row in rows[:-1]:
             if int(row[0]) * 1000 + duration_ms <= now_ms:
-                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4), "s") | {"volume": str(Decimal(str(row[6])))})
+                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 6), "s"))
     elif exchange == "coinbase":
         for row in payload:
             if int(row[0]) * 1000 + duration_ms <= now_ms:
