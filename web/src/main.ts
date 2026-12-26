@@ -66,23 +66,69 @@ function animateCosmos(){
   draw();document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelAnimationFrame(frame);else if(!reduced)frame=requestAnimationFrame(draw)});
 }
 function renderLogin(message = "") {
-  root!.innerHTML = '<main class="auth-shell"><div class="auth-card">' +
-    '<div class="auth-brand"><span class="mark">A</span><div><b>AUTONOMOUS</b><small>TRADING SYSTEMS / PRIVATE INSTANCE</small></div></div>' +
-    '<div class="auth-kicker"><i></i> OWNER AUTHENTICATION</div><h1>Private access.<br><em>Nothing leaves your control.</em></h1>' +
-    '<p class="auth-copy">Enter your workspace password to continue. Sessions use a signed, HttpOnly cookie.</p>' +
-    '<form id="login-form" class="auth-form"><label for="workspace-password">WORKSPACE PASSWORD</label>' +
-    '<input id="workspace-password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>' +
-    '<p id="login-error" class="auth-error" role="alert">' + safe(message) + '</p>' +
-    '<button type="submit" id="login-submit">UNLOCK WORKSPACE <span>↗</span></button></form>' +
-    '<div class="auth-foot"><span>ENCRYPTED SESSION</span><span>RESEARCH FIRST · EXECUTION DISABLED</span></div></div></main>';
+  root!.innerHTML = `
+    <main class="auth-shell">
+      <div class="auth-layout">
+        <section class="auth-context" aria-label="System information">
+          <div class="auth-wordmark"><span class="auth-wordmark-line"></span><span>AUTONOMOUS TRADING BOT</span><span class="auth-wordmark-version">PRIVATE DEPLOYMENT</span></div>
+          <div class="auth-context-main">
+            <div class="auth-index"><span>ACCESS CONTROL</span><span>01 — 01</span></div>
+            <h1>Research infrastructure.<br><em>Under your control.</em></h1>
+            <p class="auth-description">A private environment for systematic market research, strategy validation and controlled development.</p>
+            <div class="auth-visual" aria-hidden="true">
+              <div class="auth-visual-grid"></div>
+              <svg viewBox="0 0 640 230" preserveAspectRatio="none">
+                <defs><linearGradient id="authLine" x1="0" x2="1"><stop offset="0" stop-color="#4be0ad" stop-opacity="0"/><stop offset=".48" stop-color="#4be0ad" stop-opacity=".85"/><stop offset="1" stop-color="#77b7ff" stop-opacity=".15"/></linearGradient><linearGradient id="authFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4be0ad" stop-opacity=".16"/><stop offset="1" stop-color="#4be0ad" stop-opacity="0"/></linearGradient></defs>
+                <path class="auth-area" d="M0 184 L42 176 78 181 116 142 154 151 190 118 226 132 266 91 302 108 341 72 377 93 415 54 451 68 488 39 526 57 562 22 602 37 640 13 V230 H0Z"/>
+                <path class="auth-line" d="M0 184 L42 176 78 181 116 142 154 151 190 118 226 132 266 91 302 108 341 72 377 93 415 54 451 68 488 39 526 57 562 22 602 37 640 13"/>
+                <path class="auth-line-secondary" d="M0 207 L65 201 118 210 172 183 224 192 278 165 330 177 386 143 438 159 493 126 548 140 598 111 640 119"/>
+                <circle cx="488" cy="39" r="3" class="auth-point"/><circle cx="562" cy="22" r="2" class="auth-point auth-point-secondary"/>
+              </svg>
+              <div class="auth-visual-caption"><span>MARKET SIGNAL / SIMULATION LAYER</span><span>AWAITING AUTHORIZATION</span></div>
+            </div>
+          </div>
+          <div class="auth-context-footer"><span>RESEARCH FIRST</span><span>EXECUTION DISABLED</span><span>NO SYNTHETIC MARKET DATA</span></div>
+        </section>
+        <section class="auth-panel" aria-labelledby="auth-title">
+          <div class="auth-panel-top"><span class="auth-panel-label">SECURE WORKSPACE</span><span class="auth-status"><i></i> GATEWAY READY</span></div>
+          <div class="auth-form-wrap">
+            <div class="auth-lock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 10V7a5 5 0 0 1 10 0v3" /><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M12 14v3"/></svg></div>
+            <div class="auth-eyebrow">IDENTITY VERIFICATION</div>
+            <h2 id="auth-title">Sign in</h2>
+            <p class="auth-copy">Enter the password assigned to this workspace.</p>
+            <form id="login-form" class="auth-form" novalidate>
+              <label for="workspace-password">WORKSPACE PASSWORD</label>
+              <div class="auth-input-wrap">
+                <input id="workspace-password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus aria-describedby="login-error">
+                <button class="auth-reveal" id="password-visibility" type="button" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+              </div>
+              <p id="login-error" class="auth-error" role="alert" aria-live="polite">${safe(message)}</p>
+              <button type="submit" id="login-submit">Continue <span aria-hidden="true">→</span></button>
+            </form>
+            <div class="auth-session-note"><span class="auth-session-icon">⌁</span><span>Successful authentication creates a signed, HttpOnly session.</span></div>
+          </div>
+          <div class="auth-panel-footer"><span>ACCESS IS RESTRICTED</span><span>ATB / 0.1.0</span></div>
+        </section>
+      </div>
+    </main>`;
   const form=document.querySelector<HTMLFormElement>("#login-form");
   const input=document.querySelector<HTMLInputElement>("#workspace-password");
   const button=document.querySelector<HTMLButtonElement>("#login-submit");
   const error=document.querySelector<HTMLElement>("#login-error");
+  const visibility=document.querySelector<HTMLButtonElement>("#password-visibility");
+  visibility?.addEventListener("click",()=>{
+    if(!input||!visibility)return;
+    const reveal=input.type==="password";
+    input.type=reveal?"text":"password";
+    visibility.setAttribute("aria-label",reveal?"Hide password":"Show password");
+    visibility.setAttribute("aria-pressed",String(reveal));
+    input.focus();
+  });
   form?.addEventListener("submit",async event=>{
     event.preventDefault();
     if(!input||!button||!error)return;
-    button.disabled=true;button.textContent="VERIFYING…";error.textContent="";
+    if(!input.value){error.textContent="Enter your workspace password to continue.";input.focus();return}
+    button.disabled=true;button.textContent="Verifying…";error.textContent="";
     try{
       const response=await fetch("/api/auth/login",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({password:input.value})});
       const result=await response.json() as {error?:string;retry_after?:number};
@@ -91,7 +137,7 @@ function renderLogin(message = "") {
       else if(response.status===503)error.textContent="Authentication is not configured on this gateway. Contact the workspace owner.";
       else error.textContent="Password not accepted. Check it and try again.";
     }catch{error.textContent="The authentication gateway is unavailable. Try again shortly."}
-    finally{button.disabled=false;button.innerHTML='UNLOCK WORKSPACE <span>↗</span>';input.focus()}
+    finally{button.disabled=false;button.innerHTML='Continue <span aria-hidden="true">→</span>';input.focus()}
   });
   input?.focus();
 }
