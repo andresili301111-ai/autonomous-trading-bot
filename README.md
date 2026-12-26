@@ -13,7 +13,7 @@ from optional external engines and broker gateways.
 - Next-bar-open fills to avoid same-bar look-ahead execution.
 - Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
 - Optional deterministic volume-participation cap with remainder carried forward
-  as partial simulated fills. This is a simple bar-volume approximation.
+  as partial simulated fills; unfilled end-of-run intents are returned explicitly.
 - Breakeven classification, average win/loss, expectancy, break-even win rate,
   payoff ratio, and profit factor.
 - Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
