@@ -35,9 +35,9 @@ function render(email:string, gateway:boolean) {
         <div class="side-bottom"><div class="private-card">${icons.lock}<span><b>Single-owner access</b><small>Identity verified</small></span><i></i></div><div class="owner"><span>O</span><div><b>Workspace owner</b><small>${safe(email)}</small></div></div></div>
       </aside>
       <main class="content" id="overview">
-        <header class="topbar"><div class="crumb">PRIVATE ENVIRONMENT <i>/</i> <b>OVERVIEW</b></div><div class="top-right"><span class="verified">${icons.lock} ACCESS VERIFIED</span><time id="clock">--:--:--</time><a class="exit" href="/cdn-cgi/access/logout" aria-label="Sign out" title="Sign out">${icons.exit}</a></div></header>
+        <header class="topbar"><div class="crumb">PRIVATE ENVIRONMENT <i>/</i> <b>OVERVIEW</b></div><div class="top-right"><span class="verified">${icons.lock} ACCESS VERIFIED</span><time id="clock">--:--:--</time><button class="exit" id="logout" type="button" aria-label="Sign out" title="Sign out">${icons.exit}</button></div></header>
         <section class="hero"><div class="hero-text"><div class="eyebrow"><i></i> AUTONOMOUS SYSTEMS / PRIVATE INSTANCE</div><h1>Observe the market.<br><em>Control the edge.</em></h1><p>A private command environment for research, risk boundaries and future execution.</p></div><div class="orbit-art" aria-hidden="true"><div class="orbit o1"></div><div class="orbit o2"></div><div class="orbit o3"></div><div class="core"><i></i></div><b class="sat s1"></b><b class="sat s2"></b><b class="sat s3"></b><span>SIGNAL FIELD / STANDBY</span></div></section>
-        <section class="system-strip"><div><small>ACCESS LAYER</small><b><i class="green"></i> VERIFIED</b><span>Cloudflare Access assertion</span></div><div><small>TRADING ENGINE</small><b><i class="dim"></i> NOT CONNECTED</b><span>Research core isolated</span></div><div><small>MARKET FEED</small><b><i class="dim"></i> NO LIVE FEED</b><span>No exchange data simulated</span></div><div><small>GATEWAY API</small><b><i class="${gateway?"green":"amber"}"></i> ${gateway?"RESPONDING":"UNAVAILABLE"}</b><span>Private gateway health check</span></div></section>
+        <section class="system-strip"><div><small>ACCESS LAYER</small><b><i class="green"></i> VERIFIED</b><span>Signed password session</span></div><div><small>TRADING ENGINE</small><b><i class="dim"></i> NOT CONNECTED</b><span>Research core isolated</span></div><div><small>MARKET FEED</small><b><i class="dim"></i> NO LIVE FEED</b><span>No exchange data simulated</span></div><div><small>GATEWAY API</small><b><i class="${gateway?"green":"amber"}"></i> ${gateway?"RESPONDING":"UNAVAILABLE"}</b><span>Private gateway health check</span></div></section>
         <section class="section-title" id="market"><div><small>01 / SYSTEM TELEMETRY</small><h2>Live state <span>— awaiting integration</span></h2></div><label>EMPTY BY DESIGN · NO MOCK VALUES</label></section>
         <section class="metrics"><article class="metric"><div>Portfolio equity <i>${icons.chart}</i></div><strong>—</strong><small>Account connection required</small><footer>ACCOUNT VALUE <b>NOT AVAILABLE</b></footer></article><article class="metric"><div>Daily P&amp;L <i>${icons.pulse}</i></div><strong>—</strong><small>No account performance loaded</small><footer>SESSION RESULT <b>NOT AVAILABLE</b></footer></article><article class="metric"><div>Open positions <i>${icons.layers}</i></div><strong>—</strong><small>Position service not connected</small><footer>EXPOSURE <b>NOT AVAILABLE</b></footer></article><article class="metric accent"><div>Risk utilization <i>${icons.shield}</i></div><strong>—</strong><small>Risk engine not connected</small><footer>INDEPENDENT GUARD <b>NOT VERIFIED</b></footer></article></section>
         <section class="main-grid"><article class="panel chart" id="research"><header><div><small>02 / RESEARCH FIELD</small><h3>Market structure</h3></div><label>AWAITING DATA</label></header><div class="plot"><div class="plot-grid"></div><b>NO MARKET STREAM</b><footer><span>STREAM DISCONNECTED</span><span>TIME SERIES WILL APPEAR HERE</span></footer></div><div class="legend"><span><i></i> PRICE SERIES <b>NO DATA</b></span><span><i></i> SIGNAL LAYER <b>NO DATA</b></span></div></article>
@@ -49,6 +49,9 @@ function render(email:string, gateway:boolean) {
   const clock=document.querySelector<HTMLElement>("#clock");
   const tick=()=>{if(clock)clock.textContent=new Intl.DateTimeFormat(undefined,{hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(new Date())};tick();window.setInterval(tick,1000);
   document.querySelectorAll<HTMLAnchorElement>(".nav-link").forEach(a=>a.addEventListener("click",()=>{document.querySelectorAll(".nav-link").forEach(n=>n.classList.remove("active"));a.classList.add("active")}));
+  document.querySelector<HTMLButtonElement>("#logout")?.addEventListener("click", async () => {
+    try { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); } finally { renderLogin(); }
+  });
   animateCosmos();
 }
 function animateCosmos(){
@@ -62,15 +65,46 @@ function animateCosmos(){
     if(!reduced&&!document.hidden)frame=requestAnimationFrame(draw)};
   draw();document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelAnimationFrame(frame);else if(!reduced)frame=requestAnimationFrame(draw)});
 }
+function renderLogin(message = "") {
+  root!.innerHTML = '<main class="auth-shell"><div class="auth-card">' +
+    '<div class="auth-brand"><span class="mark">A</span><div><b>AUTONOMOUS</b><small>TRADING SYSTEMS / PRIVATE INSTANCE</small></div></div>' +
+    '<div class="auth-kicker"><i></i> OWNER AUTHENTICATION</div><h1>Private access.<br><em>Nothing leaves your control.</em></h1>' +
+    '<p class="auth-copy">Enter your workspace password to continue. Sessions use a signed, HttpOnly cookie.</p>' +
+    '<form id="login-form" class="auth-form"><label for="workspace-password">WORKSPACE PASSWORD</label>' +
+    '<input id="workspace-password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>' +
+    '<p id="login-error" class="auth-error" role="alert">' + safe(message) + '</p>' +
+    '<button type="submit" id="login-submit">UNLOCK WORKSPACE <span>↗</span></button></form>' +
+    '<div class="auth-foot"><span>ENCRYPTED SESSION</span><span>RESEARCH FIRST · EXECUTION DISABLED</span></div></div></main>';
+  const form=document.querySelector<HTMLFormElement>("#login-form");
+  const input=document.querySelector<HTMLInputElement>("#workspace-password");
+  const button=document.querySelector<HTMLButtonElement>("#login-submit");
+  const error=document.querySelector<HTMLElement>("#login-error");
+  form?.addEventListener("submit",async event=>{
+    event.preventDefault();
+    if(!input||!button||!error)return;
+    button.disabled=true;button.textContent="VERIFYING…";error.textContent="";
+    try{
+      const response=await fetch("/api/auth/login",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({password:input.value})});
+      const result=await response.json() as {error?:string;retry_after?:number};
+      if(response.ok){input.value="";await boot();return}
+      if(response.status===429)error.textContent="Too many attempts. Try again in "+Math.max(1,Math.ceil((result.retry_after??900)/60))+" minute(s).";
+      else if(response.status===503)error.textContent="Authentication is not configured on this gateway. Contact the workspace owner.";
+      else error.textContent="Password not accepted. Check it and try again.";
+    }catch{error.textContent="The authentication gateway is unavailable. Try again shortly."}
+    finally{button.disabled=false;button.innerHTML='UNLOCK WORKSPACE <span>↗</span>';input.focus()}
+  });
+  input?.focus();
+}
 async function boot(){
   try{
     const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-    if(response.status===401||response.status===403){root!.innerHTML='<main class="denied"><span class="mark">A</span><h1>Access not authorized</h1><p>This private workspace is restricted to its owner.</p><a href="/cdn-cgi/access/login">Authenticate with Cloudflare Access</a></main>';return}
+    if(response.status===401){renderLogin();return}
+    if(response.status===503){renderLogin("Authentication is not configured on this gateway.");return}
     if(!response.ok)throw new Error("Gateway unavailable");
     const session=await response.json() as Session;if(!session.authenticated||!session.email)throw new Error("Invalid session");
     let health=false;try{health=(await fetch("/api/health",{credentials:"same-origin",cache:"no-store"})).ok}catch{/* gateway status remains unavailable */}
     render(session.email,health);
-  }catch{root!.innerHTML='<main class="denied"><span class="mark">A</span><h1>Private gateway unavailable</h1><p>Access remains closed until the authenticated gateway is configured and reachable. No demo mode is available.</p></main>'}
+  }catch{root!.innerHTML='<main class="denied"><span class="mark">A</span><h1>Private gateway unavailable</h1><p>Access remains closed until the authenticated gateway is reachable. No demo mode is available.</p></main>'}
 }
 if("serviceWorker"in navigator)addEventListener("load",()=>{void navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(()=>undefined)});
 void boot();
