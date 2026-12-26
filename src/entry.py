@@ -25,7 +25,7 @@ except ModuleNotFoundError as error:
 
 
 from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, okx_private, portfolio_controls, portfolio_risk, risk, strategies, volatility, walk_forward  # noqa: F401
-from autotrader.telegram_auth import validate_init_data
+from autotrader.telegram_auth import is_owner_private_message, validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
 from autotrader.risk import RiskLimits, RiskManager, RiskSnapshot
@@ -624,16 +624,9 @@ class Default(WorkerEntrypoint):
             if not allowed_user_id:
                 return Response.json({"ok": False, "error": "telegram_owner_id_not_configured"}, status=503)
             message = update.get("message") or update.get("edited_message") or {}
-            sender = message.get("from") or {}
-            chat = message.get("chat") or {}
-            chat_id = chat.get("id")
-            sender_id = str(sender.get("id", ""))
-            if (
-                chat.get("type") != "private"
-                or not hmac.compare_digest(sender_id, str(allowed_user_id))
-                or not hmac.compare_digest(str(chat_id or ""), str(allowed_user_id))
-            ):
+            if not is_owner_private_message(message, str(allowed_user_id)):
                 return Response.json({"ok": True, "ignored": True})
+            chat_id = message["chat"]["id"]
             claim = await self.env.DB.prepare(
                 "INSERT OR IGNORE INTO telegram_updates (update_id, processed_at) VALUES (?, ?)"
             ).bind(update_id, datetime.now(timezone.utc).isoformat()).run()
