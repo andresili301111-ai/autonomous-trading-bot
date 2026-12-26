@@ -166,6 +166,44 @@ class LinearFuture:
         return -sign * self.quantity * self.multiplier * mark_price * funding_rate
 
 
+@dataclass(frozen=True, slots=True)
+class InverseFuture:
+    """Inverse USD-face-value futures; PnL and funding settle in base currency."""
+    contract_value_usd: float
+    quantity: float
+    side: PositionSide | str
+
+    def __post_init__(self) -> None:
+        _positive("contract_value_usd", self.contract_value_usd)
+        _positive("quantity", self.quantity)
+        object.__setattr__(self, "side", PositionSide(self.side))
+
+    def pnl_base_currency(self, entry_price: float, exit_price: float) -> float:
+        _positive("entry_price", entry_price)
+        _positive("exit_price", exit_price)
+        sign = 1.0 if self.side is PositionSide.LONG else -1.0
+        return sign * self.quantity * self.contract_value_usd * (1.0 / entry_price - 1.0 / exit_price)
+
+    def funding_cashflow_base_currency(self, mark_price: float, funding_rate: float) -> float:
+        _positive("mark_price", mark_price)
+        if not isfinite(funding_rate):
+            raise ValueError("funding_rate must be finite")
+        sign = 1.0 if self.side is PositionSide.LONG else -1.0
+        return -sign * self.quantity * self.contract_value_usd / mark_price * funding_rate
+
+
+def accrued_borrow_interest(
+    principal: float, annual_rate: float, elapsed_days: float, *, day_count: float = 365.0
+) -> float:
+    """Simple accrued interest for a spot-margin borrow, excluding exchange fees."""
+    _positive("principal", principal)
+    _positive("elapsed_days", elapsed_days, allow_zero=True)
+    _positive("day_count", day_count)
+    if not isfinite(annual_rate) or annual_rate < 0:
+        raise ValueError("annual_rate must be finite and non-negative")
+    return principal * annual_rate * elapsed_days / day_count
+
+
 def annualized_basis(spot: float, future: float, days_to_expiry: float) -> float:
     """Simple annualized futures basis; returns decimal rate, not percent."""
     _positive("spot", spot)
