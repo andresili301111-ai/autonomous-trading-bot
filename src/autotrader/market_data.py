@@ -49,6 +49,8 @@ async def fetch_binance_klines(
     if not response.ok:
         raise RuntimeError(f"market data provider returned HTTP {response.status}")
     payload = await response.json()
+    if hasattr(payload, "to_py"):
+        payload = payload.to_py()
     if not isinstance(payload, list):
         raise ValueError("market data provider returned an invalid payload")
 
