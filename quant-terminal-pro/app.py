@@ -1927,6 +1927,8 @@ def healthz():
 
 
 if __name__ == "__main__":
-    port = CONFIG.get("port", 8050)
-    logger.info(f"Starting dashboard → http://0.0.0.0:{port}  (markets: {list(registry.markets.keys())})")
-    app.run(host="0.0.0.0", port=port, threaded=True)
+    # Local-first by default. A public bind must be an explicit deployment decision.
+    host = os.environ.get("QTP_HOST", "127.0.0.1")
+    port = int(os.environ.get("QTP_PORT", CONFIG.get("port", 8050)))
+    logger.info(f"Starting dashboard → http://{host}:{port}  (markets: {list(registry.markets.keys())})")
+    app.run(host=host, port=port, threaded=True)
