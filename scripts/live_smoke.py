@@ -14,7 +14,7 @@ MARKETS = (
     ("okx", "BTC-USDT"),
     ("kraken", "XBTUSD"),
     ("coinbase", "BTC-USD"),
-    ("bitget", "BTCUSDT"),
+    ("mexc", "BTCUSDT"),
     ("kucoin", "BTC-USDT"),
 )
 
