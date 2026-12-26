@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
-from decimal import Decimal
 from collections.abc import Sequence
+from decimal import Decimal
 
 from autotrader.contracts import Bar, OrderIntent, Side
 
@@ -46,7 +46,7 @@ class MovingAverageCross:
 
         values = tuple(self._closes)
         fast = sum(values[-self.fast_period :], Decimal(0)) / self.fast_period
-        slow = sum(values, Decimal("0")) / self.slow_period
+        slow = sum(values, Decimal(0)) / self.slow_period
         intents: list[OrderIntent] = []
 
         if self._previous_fast is not None and self._previous_slow is not None:
