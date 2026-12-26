@@ -12,6 +12,8 @@ from optional external engines and broker gateways.
 - Deterministic single-symbol, long-only event-driven backtester.
 - Next-bar-open fills to avoid same-bar look-ahead execution.
 - Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
+- Optional deterministic volume-participation cap with remainder carried forward
+  as partial simulated fills. This is a simple bar-volume approximation.
 - Breakeven classification, average win/loss, expectancy, break-even win rate,
   payoff ratio, and profit factor.
 - Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
@@ -19,6 +21,7 @@ from optional external engines and broker gateways.
 - Stop-distance position sizing with explicit costs, multiplier, and lot step.
 - Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
   and maximum drawdown calculations.
+- Rolling/anchored chronological walk-forward window generation.
 - Tests and GitHub Actions CI for pytest and Ruff.
 
 ## Quick start
@@ -40,15 +43,21 @@ timestamp,symbol,open,high,low,close,volume
 ## Safety and limitations
 
 This is a research simulator, not a production trading system. It currently
-supports one symbol and long-only positions, assumes complete fills, and does
-not model order-book depth, partial fills, market impact, funding, borrow,
-corporate actions, exchange calendars, margin, or intrabar order execution.
+supports one symbol and long-only positions. Volume participation is only a
+bar-volume cap; it is not a real order-book queue or market-impact model.
 Open positions are marked to market at the final close and are not force-liquidated.
 
 Risk checks are a separately callable module and must be applied by the caller;
 they are not yet wired into the backtest execution loop. Risk limits and sizing
-inputs must be supplied explicitly. Historical risk metrics are estimates, not
-guarantees. No broker connection or real order submission is implemented.
+inputs must be supplied explicitly. Walk-forward utilities create chronological
+windows but do not train or optimize strategies automatically. Historical risk
+metrics are estimates, not guarantees. No broker connection or real order
+submission is implemented.
+
+Still missing are venue-aware market impact, funding/borrow, corporate actions,
+exchange calendars, margin, multi-currency conversion, external cash-flow
+adjusted returns, full walk-forward orchestration, paper trading, broker
+integration, and durable key revocation.
 
 See `ARCHITECTURE.md`, `docs/RISK_ARCHITECTURE.md`, `TESTING.md`,
 `RUNBOOK.md`, and `docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions
