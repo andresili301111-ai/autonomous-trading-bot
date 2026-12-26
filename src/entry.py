@@ -776,7 +776,11 @@ class Default(WorkerEntrypoint):
                     catalogue = await derivative_data.fetch_okx_derivatives_catalogue(limit=2000)
                     derivative_counts = [
                         f"{product['kind']}: {product['live_count']} live instruments "
-                        f"across {product['families_count']} families"
+                        f"across {product['families_count']} available families"
+                        + (
+                            f" ({len(product['unavailable_families'])} unsupported families skipped)"
+                            if product["unavailable_families"] else ""
+                        )
                         for product in catalogue["products"]
                     ]
                     reply = "OKX EEA public derivatives catalogue (all discovered families)\n" + "\n".join(derivative_counts)
