@@ -659,7 +659,9 @@ class Default(WorkerEntrypoint):
                     "/start — open the private monitor\n"
                     "/app — open the mini app\n"
                     "/status — service status\n"
-                    "/markets — connected public market-data exchanges\n"
+                    "/markets — live public spot feeds\n"
+                    "/derivatives — live futures, perpetuals and options\n"
+                    "/account — read-only OKX account snapshot\n"
                     "/help — command list"
                 )
             elif command == "/app":
@@ -672,8 +674,11 @@ class Default(WorkerEntrypoint):
                 reply = (
                     "Service: online\n"
                     f"Public market-data feeds: {len(exchange_data.SUPPORTED_EXCHANGES)}\n"
-                    "Exchange accounts: not connected\n"
-                    "Live order execution: not implemented"
+                    "OKX API credentials: "
+                    + ("configured" if all(getattr(self.env, key, None) for key in (
+                        "OKX_API_KEY", "OKX_API_SECRET", "OKX_API_PASSPHRASE"
+                    )) else "not configured")
+                    + "\nLive order execution: not implemented"
                 )
             elif command == "/markets":
                 reply = "Live public spot market data: " + ", ".join(exchange_data.SUPPORTED_EXCHANGES)
