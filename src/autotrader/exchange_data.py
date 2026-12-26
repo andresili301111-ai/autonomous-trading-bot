@@ -90,36 +90,63 @@ async def fetch_exchange_klines(
     encoded = quote(dashed, safe="-")
     iv = _interval_for(exchange, interval)
     if exchange == "binance":
-        url = f"https://api.binance.com/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
+        path = f"/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
+        urls = [f"https://{host}{path}" for host in (
+            "api.binance.com", "api-gcp.binance.com", "api1.binance.com",
+            "api2.binance.com", "api3.binance.com", "api4.binance.com",
+            "data-api.binance.vision",
+        )]
     elif exchange == "bybit":
-        url = f"https://api.bytick.com/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
+        path = f"/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
+        urls = [f"https://{host}{path}" for host in (
+            "api.bybit.com", "api.bytick.com", "api.bybit.eu",
+        )]
     elif exchange == "okx":
-        url = f"https://www.okx.com/api/v5/market/candles?instId={encoded}&bar={iv}&limit={min(limit,300)}"
+        path = f"/api/v5/market/candles?instId={encoded}&bar={iv}&limit={min(limit,300)}"
+        urls = [f"https://{host}{path}" for host in ("www.okx.com", "aws.okx.com")]
     elif exchange == "kraken":
         pair = compact.replace("BTC", "XBT", 1) if compact.startswith("BTC") else compact
-        url = f"https://api.kraken.com/0/public/OHLC?pair={quote(pair, safe='')}&interval={iv}"
+        path = f"/0/public/OHLC?pair={quote(pair, safe='')}&interval={iv}"
+        urls = [f"https://api.kraken.com{path}"]
     elif exchange == "coinbase":
-        url = f"https://api.exchange.coinbase.com/products/{encoded}/candles?granularity={iv}"
+        path = f"/products/{encoded}/candles?granularity={iv}"
+        urls = [f"https://api.exchange.coinbase.com{path}"]
     elif exchange == "bitget":
-        url = f"https://api.bitget.com/api/v3/market/candles?category=SPOT&symbol={compact}&interval={iv}&limit={limit}"
+        path_v3 = f"/api/v3/market/candles?category=SPOT&symbol={compact}&interval={iv}&limit={limit}"
+        v2_interval = {
+            "1m":"1min", "5m":"5min", "15m":"15min", "30m":"30min",
+            "1h":"1h", "4h":"4h", "1d":"1day",
+        }[interval]
+        path_v2 = f"/api/v2/spot/market/candles?symbol={compact}&granularity={v2_interval}&limit={limit}"
+        urls = [f"https://api.bitget.com{path_v3}", f"https://api.bitget.com{path_v2}"]
     else:
-        url = f"https://api.kucoin.com/api/v1/market/candles?symbol={encoded}&type={iv}"
+        path = f"/api/v1/market/candles?symbol={encoded}&type={iv}"
+        urls = [f"https://api.kucoin.com{path}"]
 
-    response = await fetcher(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "Mozilla/5.0 (compatible; AutonomousTradingBot/1.0; +https://github.com/andresili301111-ai/autonomous-trading-bot)",
-        },
-    )
-    if not response.ok:
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; AutonomousTradingBot/1.0)",
+    }
+    response = None
+    url = urls[0]
+    last_error = "no exchange endpoint attempted"
+    for candidate in urls:
         try:
-            detail = (await response.text())[:240]
+            candidate_response = await fetcher(candidate, headers=headers)
+        except Exception as error:
+            last_error = str(error)[:240]
+            continue
+        if candidate_response.ok:
+            response = candidate_response
+            url = candidate
+            break
+        try:
+            detail = (await candidate_response.text())[:180]
         except Exception:
             detail = "response body unavailable"
-        raise RuntimeError(
-            f"{exchange} public market-data API returned HTTP {response.status}: {detail}"
-        )
+        last_error = f"HTTP {candidate_response.status}: {detail}"
+    if response is None:
+        raise RuntimeError(f"{exchange} public market-data API unavailable: {last_error}")
     payload = _native(await response.json())
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     duration_ms = INTERVAL_SECONDS[interval] * 1000
