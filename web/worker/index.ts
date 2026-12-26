@@ -74,6 +74,25 @@ async function rateLimit(env: Env, req: Request, secret: string): Promise<number
   if (!row) throw new Error("Rate limiter unavailable");
   return row.attempts >= 5 || row.blocked_until > now ? Math.max(1, row.blocked_until-now) : 0;
 }
+async function readLimited(req: Request, maxBytes: number): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > maxBytes) { await reader.cancel(); return null; }
+      chunks.push(part.value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(bytes);
+}
 async function handleLogin(req: Request, url: URL, env: Env): Promise<Response> {
   if (req.headers.get("Origin") !== url.origin) return json({error:"origin_not_allowed"},403);
   if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return json({error:"content_type_not_supported"},415);
@@ -81,8 +100,11 @@ async function handleLogin(req: Request, url: URL, env: Env): Promise<Response> 
   const secret = env.APP_ACCESS_PASSWORD;
   if (!secret || secret.length < 16 || !env.AUTH_DB) return json({error:"authentication_not_configured"},503);
   let body: unknown;
-  try { const raw = await req.text(); if (raw.length > 2048) return json({error:"request_too_large"},413); body = JSON.parse(raw); }
-  catch { return json({error:"invalid_request"},400); }
+  try {
+    const raw = await readLimited(req, 2048);
+    if (raw === null) return json({error:"request_too_large"},413);
+    body = JSON.parse(raw);
+  } catch { return json({error:"invalid_request"},400); }
   const password = body && typeof body === "object" ? (body as {password?:unknown}).password : undefined;
   if (typeof password !== "string" || !password.length || password.length > 512) return json({error:"invalid_credentials"},401);
   try {
