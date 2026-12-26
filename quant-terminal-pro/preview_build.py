@@ -40,6 +40,10 @@ html = template.render(
     refresh_seconds=15,
     sidebar_default_pinned=True,
 )
+html = html.replace(
+    '<script src="/static/dashboard.js"></script>',
+    '<script src="/static/preview.js"></script>\\n  <script src="/static/dashboard.js"></script>',
+)
 # Explicitly distinguish this visual-only deployment from a live trading terminal.
 html = html.replace(
     '<div class="ticker" id="ticker"',
