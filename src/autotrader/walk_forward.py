@@ -10,6 +10,7 @@ from autotrader.contracts import Bar
 @dataclass(frozen=True, slots=True)
 class WalkForwardFold:
     train: tuple[Bar, ...]
+    validation: tuple[Bar, ...]
     test: tuple[Bar, ...]
 
 
@@ -17,20 +18,22 @@ def walk_forward_splits(
     bars: Sequence[Bar],
     *,
     train_size: int,
+    validation_size: int,
     test_size: int,
     step_size: int,
     anchored: bool = False,
 ) -> Iterator[WalkForwardFold]:
-    """Yield chronological train/test folds.
+    """Yield chronological train/validation/test folds.
 
     With anchored=True, each training window starts at the first observation.
     Otherwise, training windows roll forward. No shuffling or parameter tuning
     is performed by this utility.
     """
-    if train_size < 1 or test_size < 1 or step_size < 1:
-        raise ValueError("train_size, test_size, and step_size must be positive")
-    if len(bars) < train_size + test_size:
-        raise ValueError("not enough observations for one train/test fold")
+    if min(train_size, validation_size, test_size, step_size) < 1:
+        raise ValueError("all window sizes must be positive")
+    window_size = train_size + validation_size + test_size
+    if len(bars) < window_size:
+        raise ValueError("not enough observations for one train/validation/test fold")
 
     symbol = bars[0].symbol
     previous_timestamp = None
@@ -42,12 +45,14 @@ def walk_forward_splits(
         previous_timestamp = bar.timestamp
 
     start = 0
-    while start + train_size + test_size <= len(bars):
+    while start + window_size <= len(bars):
         train_start = 0 if anchored else start
         train_end = start + train_size
-        test_end = train_end + test_size
+        validation_end = train_end + validation_size
+        test_end = validation_end + test_size
         yield WalkForwardFold(
             train=tuple(bars[train_start:train_end]),
-            test=tuple(bars[train_end:test_end]),
+            validation=tuple(bars[train_end:validation_end]),
+            test=tuple(bars[validation_end:test_end]),
         )
         start += step_size
