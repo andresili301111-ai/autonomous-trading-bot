@@ -127,7 +127,7 @@ async def fetch_exchange_klines(
         path = f"/api/v4/spot/candlesticks?currency_pair={quote(pair, safe='_')}&interval={iv}&limit={limit}"
         urls = [f"https://api.gateio.ws{path}"]
     else:
-        path = f"/v2/candles/trade:{iv}:t{compact}/hist?limit={limit}&sort=1"
+        path = f"/v2/candles/trade:{iv}:t{compact}/hist?limit={limit}&sort=-1"
         urls = [f"https://api-pub.bitfinex.com{path}"]
 
     headers = {
