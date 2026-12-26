@@ -291,8 +291,7 @@ def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instrume
             return Response(families)
         if parsed.path.endswith("/public/instruments"):
             inst_type = query["instType"][0]
-            family_values = query["instFamily"][0].split(",")
-            assert len(family_values) <= 5
+            family_values = query.get("instFamily", [None])[0]
             rows = {
                 "FUTURES": [
                     {"instId": "BTC-USD-261227", "instFamily": "BTC-USD", "state": "live"},
@@ -306,7 +305,10 @@ def test_okx_full_catalogue_discovers_all_families_and_counts_only_live_instrume
                     {"instId": "ETH-USD-261227-3000-C", "instFamily": "ETH-USD", "state": "live"},
                 ],
             }[inst_type]
-            return Response([row for row in rows if row["instFamily"] in family_values])
+            return Response([
+                row for row in rows
+                if family_values is None or row["instFamily"] == family_values
+            ])
         if parsed.path.endswith("/market/tickers"):
             return Response([
                 {"instId": "BTC-USD-261227", "last": "65000"},
