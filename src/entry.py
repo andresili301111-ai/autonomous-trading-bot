@@ -228,13 +228,13 @@ class Default(WorkerEntrypoint):
                 "research": [
                     "deterministic_backtesting", "risk_checks", "return_risk_analytics",
                     "walk_forward_splits", "live_public_ohlcv_from_10_exchanges", "black76_option_price_and_greeks", "black_scholes_merton", "american_option_crr", "bsm_implied_volatility",
-                    "option_portfolio_greek_stress",
+                    "option_portfolio_greek_stress", "exchange_fitted_option_iv_surface",
                     "implied_volatility_bisection", "linear_futures_pnl_and_funding",
                     "portfolio_covariance", "historical_var_cvar", "expected_shortfall",
                     "multi_asset_pretrade_risk", "reduce_only_and_halt_modes",
                     "realized_volatility", "ewma_volatility", "garch11_volatility",
                 ],
-                "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
+                "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "derivatives_command", "read_only_account_command", "mini_app", "update_deduplication"],
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
                 "mini_app": "telegram_init_data_authenticated",
                 "derivative_market_data": ["okx_futures", "okx_perpetuals", "okx_options"],
@@ -254,7 +254,9 @@ class Default(WorkerEntrypoint):
                 limit = int(query.get("limit", ["100"])[0])
                 markets = await derivative_data.fetch_okx_markets(kind, family, limit)
                 return Response.json({"ok": True, **markets})
-            except (ValueError, RuntimeError) as error:
+            except ValueError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+            except RuntimeError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
 
         if path == "/derivatives/options/surface" and method == "GET":
