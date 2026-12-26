@@ -1,0 +1,176 @@
+"""Read-only public OHLCV adapters for major spot exchanges.
+
+Every adapter calls the exchange's real public REST API. No fabricated candles,
+synthetic fills, exchange credentials, or order endpoints are present here.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from urllib.parse import quote
+
+INTERVAL_SECONDS = {
+    "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
+    "1h": 3600, "4h": 14400, "1d": 86400,
+}
+SUPPORTED_EXCHANGES = ("binance", "bybit", "okx", "kraken", "coinbase", "bitget", "kucoin")
+
+
+def _native(value):
+    if hasattr(value, "to_py"):
+        return value.to_py()
+    return value
+
+
+def _compact_symbol(symbol: str) -> str:
+    return symbol.upper().replace("/", "").replace("-", "").replace("_", "")
+
+
+def _dash_symbol(symbol: str) -> str:
+    raw = symbol.upper().replace("/", "-").replace("_", "-")
+    if "-" in raw:
+        return raw
+    for quote_asset in ("USDT", "USDC", "USD", "EUR", "BTC", "ETH", "GBP"):
+        if raw.endswith(quote_asset) and len(raw) > len(quote_asset):
+            return raw[:-len(quote_asset)] + "-" + quote_asset
+    raise ValueError("symbol must include a recognized quote asset")
+
+
+def _timestamp_ms(value, unit="ms") -> int:
+    result = int(value)
+    return result * 1000 if unit == "s" else result
+
+
+def _bar(symbol: str, row, timestamp_index: int, values: tuple[int, int, int, int, int], unit="ms"):
+    ts = _timestamp_ms(row[timestamp_index], unit)
+    return {
+        "timestamp": datetime.fromtimestamp(ts / 1000, tz=timezone.utc).isoformat(),
+        "open": str(Decimal(str(row[values[0]]))),
+        "high": str(Decimal(str(row[values[1]]))),
+        "low": str(Decimal(str(row[values[2]]))),
+        "close": str(Decimal(str(row[values[3]]))),
+        "volume": str(Decimal(str(row[values[4]]))),
+    }
+
+
+def _interval_for(exchange: str, interval: str) -> str:
+    mapping = {
+        "binance": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1d"},
+        "bybit": {"1m":"1","5m":"5","15m":"15","30m":"30","1h":"60","4h":"240","1d":"D"},
+        "okx": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1H","4h":"4H","1d":"1Dutc"},
+        "kraken": {"1m":"1","5m":"5","15m":"15","30m":"30","1h":"60","4h":"240","1d":"1440"},
+        "coinbase": {"1m":"60","5m":"300","15m":"900","30m":"1800","1h":"3600","4h":"14400","1d":"86400"},
+        "bitget": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1H","4h":"4H","1d":"1D"},
+        "kucoin": {"1m":"1min","5m":"5min","15m":"15min","30m":"30min","1h":"1hour","4h":"4hour","1d":"1day"},
+    }
+    try:
+        return mapping[exchange][interval]
+    except KeyError as error:
+        raise ValueError(f"{exchange} does not support interval {interval}") from error
+
+
+async def fetch_exchange_klines(
+    exchange: str, symbol: str, interval: str = "1m", limit: int = 100, *, fetcher=None
+) -> dict:
+    exchange = exchange.lower().strip()
+    if exchange not in SUPPORTED_EXCHANGES:
+        raise ValueError(f"unsupported exchange; choose one of: {', '.join(SUPPORTED_EXCHANGES)}")
+    if interval not in INTERVAL_SECONDS:
+        raise ValueError("unsupported interval; choose 1m, 5m, 15m, 30m, 1h, 4h or 1d")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("limit must be an integer from 1 to 500")
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("symbol is required")
+    if fetcher is None:
+        from pyodide.http import pyfetch
+        fetcher = pyfetch
+
+    compact = _compact_symbol(symbol)
+    dashed = _dash_symbol(symbol)
+    encoded = quote(dashed, safe="-")
+    iv = _interval_for(exchange, interval)
+    if exchange == "binance":
+        url = f"https://data-api.binance.vision/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
+    elif exchange == "bybit":
+        url = f"https://api.bybit.com/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
+    elif exchange == "okx":
+        url = f"https://www.okx.com/api/v5/market/candles?instId={encoded}&bar={iv}&limit={min(limit,300)}"
+    elif exchange == "kraken":
+        pair = compact.replace("BTC", "XBT", 1) if compact.startswith("BTC") else compact
+        url = f"https://api.kraken.com/0/public/OHLC?pair={quote(pair, safe='')}&interval={iv}"
+    elif exchange == "coinbase":
+        url = f"https://api.exchange.coinbase.com/products/{encoded}/candles?granularity={iv}"
+    elif exchange == "bitget":
+        url = f"https://api.bitget.com/api/v3/market/candles?category=SPOT&symbol={compact}&interval={iv}&limit={limit}"
+    else:
+        url = f"https://api.kucoin.com/api/v1/market/candles?symbol={encoded}&type={iv}"
+
+    response = await fetcher(url)
+    if not response.ok:
+        raise RuntimeError(f"{exchange} public market-data API returned HTTP {response.status}")
+    payload = _native(await response.json())
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    duration_ms = INTERVAL_SECONDS[interval] * 1000
+    candles = []
+
+    if exchange == "binance":
+        rows = _native(payload)
+        for row in rows:
+            if int(row[6]) < now_ms:
+                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
+    elif exchange == "bybit":
+        if int(payload.get("retCode", -1)) != 0:
+            raise RuntimeError(f"Bybit rejected market-data request: {payload.get('retMsg', 'unknown error')}")
+        for row in payload["result"]["list"]:
+            if int(row[0]) + duration_ms <= now_ms:
+                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
+    elif exchange == "okx":
+        if payload.get("code") != "0":
+            raise RuntimeError(f"OKX rejected market-data request: {payload.get('msg', 'unknown error')}")
+        for row in payload.get("data", []):
+            if len(row) > 8 and row[8] == "1" and int(row[0]) + duration_ms <= now_ms:
+                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
+    elif exchange == "kraken":
+        if payload.get("error"):
+            raise RuntimeError(f"Kraken rejected market-data request: {payload['error']}")
+        result = payload.get("result", {})
+        pair_key = next((key for key in result if key != "last"), None)
+        rows = result.get(pair_key, []) if pair_key else []
+        # Kraken's final row is the currently forming candle, so discard it.
+        for row in rows[:-1]:
+            if int(row[0]) * 1000 + duration_ms <= now_ms:
+                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4), "s") | {"volume": str(Decimal(str(row[6])))})
+    elif exchange == "coinbase":
+        for row in payload:
+            if int(row[0]) * 1000 + duration_ms <= now_ms:
+                # Coinbase Exchange schema: [time, low, high, open, close, volume].
+                candles.append(_bar(symbol, row, 0, (3, 2, 1, 4, 5), "s"))
+    elif exchange == "bitget":
+        if payload.get("code") != "00000":
+            raise RuntimeError(f"Bitget rejected market-data request: {payload.get('msg', 'unknown error')}")
+        for row in payload.get("data", []):
+            if int(row[0]) + duration_ms <= now_ms:
+                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
+    else:
+        if str(payload.get("code", "0")) != "200000":
+            raise RuntimeError(f"KuCoin rejected market-data request: {payload.get('msg', 'unknown error')}")
+        for row in payload.get("data", []):
+            if int(row[0]) * 1000 + duration_ms <= now_ms:
+                # KuCoin schema: [time, open, close, high, low, volume, turnover].
+                normalized = [row[0], row[1], row[3], row[4], row[2], row[5]]
+                candles.append(_bar(symbol, normalized, 0, (1, 2, 3, 4, 5), "s"))
+
+    candles.sort(key=lambda item: item["timestamp"])
+    candles = candles[-limit:]
+    if not candles:
+        raise RuntimeError(f"{exchange} returned no completed candles for {symbol} {interval}")
+    return {
+        "exchange": exchange,
+        "symbol": symbol.upper(),
+        "interval": interval,
+        "count": len(candles),
+        "data_timestamp": datetime.now(timezone.utc).isoformat(),
+        "candles": candles,
+        "source": url.split("?", 1)[0],
+        "data_mode": "live_public_exchange_api",
+    }
