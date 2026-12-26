@@ -58,7 +58,9 @@ async def fetch_okx_markets(
         response = await fetcher(url, headers=headers)
         if not response.ok:
             detail = (await response.text())[:200]
-            raise RuntimeError(f"OKX EEA public API HTTP {response.status}: {detail}")
+            raise RuntimeError(
+                f"OKX EEA public API HTTP {response.status} for {path} {params}: {detail}"
+            )
         payload = _native(await response.json())
         if not isinstance(payload, dict) or payload.get("code") != "0":
             message = payload.get("msg", "invalid response") if isinstance(payload, dict) else "invalid response"
