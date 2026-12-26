@@ -1,12 +1,12 @@
 # Autonomous Trading Bot
 
-A Python-first trading-system codebase deployed on Cloudflare Workers. Market
-prices are obtained from real public exchange APIs. No market candle, quote, or
-exchange response is fabricated by the deployed service.
+Python-first trading-system infrastructure deployed on Cloudflare Workers.
+Market data is obtained from real public exchange APIs. The live runtime does
+not generate synthetic prices, simulated fills, or pretend order confirmations.
 
-## Real integrations currently implemented
+## Verified public market-data integrations
 
-The public market-data layer has direct REST adapters for:
+The current REST adapters target:
 
 - Binance Spot
 - Bybit Spot
@@ -16,38 +16,35 @@ The public market-data layer has direct REST adapters for:
 - MEXC Spot
 - KuCoin Spot
 
-All adapters normalize completed OHLCV candles to one schema, preserve the
-exchange/source identity, reject unsupported intervals, and return provider
-errors rather than substituting made-up values. Supported intervals are
-1m, 5m, 15m, 30m, 1h, 4h and 1d where supported by the venue. Some venues have
-different symbol conventions; Kraken and Coinbase commonly use USD pairs,
-while OKX and KuCoin use dashed symbols.
+A deployment smoke test calls the actual Worker endpoints and verifies that
+each provider returns real completed OHLCV candles, chronological timestamps,
+and positive prices. If an upstream exchange blocks the Worker or fails, the
+adapter returns an error; it never replaces the missing response with fake
+data. Supported intervals are 1m, 5m, 15m, 30m, 1h, 4h and 1d where the venue
+supports them. Symbol formats differ by exchange.
 
-The service currently uses public REST market data. It does not yet maintain
-persistent WebSocket market streams or authenticated exchange account
-connections.
+These are public market-data integrations over REST. Persistent WebSocket
+streams and authenticated exchange-account connections are not yet
+implemented.
 
 ## Telegram Mini App
 
-A bespoke, single-screen market monitor is served at /app. It has no UI
-framework or prebuilt dashboard template. It displays the latest completed
-candle fetched from the selected exchange, service status, and paper-session
-count. The Mini App can pause, resume, or stop existing paper sessions.
+A hand-authored, single-screen market monitor is served at /app. It uses no
+frontend framework, dashboard kit, or prebuilt UI template. It displays the
+latest completed candle from the selected exchange, service status, public
+feed count, and account-connection state.
 
-The app sends Telegram's raw initData to the backend. The backend verifies
-Telegram's HMAC signature, freshness, and the configured owner ID on every
-private API request. initDataUnsafe is not used for authorization.
+The app sends Telegram's raw initData to the backend. The backend verifies its
+HMAC signature, freshness, and the configured owner ID on every private API
+request. initDataUnsafe is not used for authorization.
 
 The Telegram webhook accepts commands only from the configured owner ID and
 only in a private chat. Other users are ignored. Commands:
 
 - /start — owner welcome and Mini App button
 - /app — open the Mini App
-- /status — service status
+- /status — service and connection status
 - /markets — connected public market-data venues
-- /pause — pause all paper sessions
-- /resume — resume paused paper sessions
-- /stop — stop all paper sessions
 - /help — command list
 
 ## Endpoints
@@ -57,28 +54,24 @@ only in a private chat. Other users are ignored. Commands:
 - GET /market-data/providers — public market-data adapters.
 - GET /market-data/klines?exchange=bybit&symbol=BTCUSDT&interval=1m&limit=100 — live public OHLCV.
 - GET /api/market-data?exchange=binance&symbol=BTCUSDT&interval=1m&limit=100 — same market data, owner-authenticated for Mini App use.
-- GET /api/overview — owner-authenticated service/session status.
-- POST /api/sessions/control — owner-authenticated paper-session controls.
-- POST /engine/backtest — historical research/backtesting.
+- GET /api/overview — owner-authenticated service and connection status.
+- POST /engine/backtest — historical research analysis. This is a backtest, not a live trade.
 - POST /risk/evaluate — deterministic risk decision using explicit input values.
-- POST /paper/sessions — create a persistent paper session.
-- GET /paper/sessions/{id} — read a paper session.
-- POST /paper/sessions/{id}/tick — process new closed candles.
-- POST /paper/sessions/{id}/pause, resume, or stop — paper-session controls.
 - POST /telegram/webhook — private Telegram webhook.
 
-Paper-session endpoints still require Authorization: Bearer <BOT_API_TOKEN>.
-Mini App API endpoints require Authorization: tma <Telegram initData>.
+Legacy /paper/sessions routes now return HTTP 410. The Paper Trading module,
+simulated-fill logic, and minute Cron Trigger have been removed from the active
+runtime and repository. Existing empty D1 paper tables are removed by
+migrations/0002_remove_paper_simulation.sql.
 
 ## Required Cloudflare secrets
 
-Configure these as Worker secrets, never in Git:
+Configure these as encrypted Worker secrets, never in Git:
 
 - TELEGRAM_BOT_TOKEN — token from BotFather.
 - TELEGRAM_WEBHOOK_SECRET — Telegram webhook secret token.
-- TELEGRAM_ALLOWED_USER_ID — your numeric Telegram user ID. Without it,
-  Telegram and Mini App access fail closed.
-- BOT_API_TOKEN — separate random bearer token for the legacy paper API.
+- TELEGRAM_ALLOWED_USER_ID — numeric Telegram user ID of the sole owner.
+  Without it, Telegram and Mini App access fail closed.
 
 After secrets are configured, set the Telegram webhook to:
 
@@ -88,21 +81,19 @@ Use the same value as TELEGRAM_WEBHOOK_SECRET as Telegram's secret_token.
 Send /start in a private chat to receive the Mini App button and install the
 per-chat menu button.
 
-## Important boundaries
+## Live trading boundary
 
-**Real exchange order execution is not implemented and remains disabled.**
-The seven exchange adapters above are public market-data adapters only; they
-do not read private balances, create/cancel orders, or manage positions on an
-exchange. Authenticated trading requires exchange-specific API credentials
-with the minimum necessary permissions, venue-specific signing, precision and
-lot-size handling, reconciliation, idempotency, and an explicitly approved
-strategy/risk configuration. Never grant withdrawal permission.
+**Authenticated exchange accounts and real order execution are not yet
+implemented.** The seven adapters above provide public market data only. They
+do not read private balances, create/cancel orders, or manage live positions.
+Those functions require exchange-specific credentials, signed private API
+requests, precision and lot-size rules, idempotency, reconciliation, and an
+explicitly approved strategy/risk configuration. Never grant withdrawal
+permission to a trading API key.
 
-Backtesting and the separate Paper Trading subsystem are simulations by
-definition. They are clearly labeled as such and must not be presented as live
-fills. The Mini App's exchange prices are real public exchange data. The live
-order path is not represented as working until it is actually implemented and
-verified against an exchange.
+Historical backtesting remains a separate research function. It must not be
+presented as live execution or as proof of profitability. No live order route
+is exposed until the real broker layer has been implemented and verified.
 
 ## Development
 
@@ -113,4 +104,5 @@ Python 3.12+:
     ruff check .
 
 Cloudflare build validation runs Python tests, Ruff, and a Python Worker dry
-run. The D1 schema is in migrations/0001_paper_and_telegram.sql.
+run. The deployment command also runs real HTTP smoke checks against the
+deployed Worker and the exchange public APIs.
