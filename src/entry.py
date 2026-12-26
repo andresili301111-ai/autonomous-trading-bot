@@ -209,7 +209,8 @@ class Default(WorkerEntrypoint):
             return Response.json({
                 "research": [
                     "deterministic_backtesting", "risk_checks", "return_risk_analytics",
-                    "walk_forward_splits", "live_public_ohlcv_from_10_exchanges", "black76_option_price_and_greeks",
+                    "walk_forward_splits", "live_public_ohlcv_from_10_exchanges", "black76_option_price_and_greeks", "black_scholes_merton",
+                    "option_portfolio_greek_stress",
                     "implied_volatility_bisection", "linear_futures_pnl_and_funding",
                     "portfolio_covariance", "historical_var_cvar", "expected_shortfall",
                     "realized_volatility", "ewma_volatility", "garch11_volatility",
@@ -250,6 +251,47 @@ class Default(WorkerEntrypoint):
                     right=payload["right"],
                 )
                 return Response.json({"ok": True, "model": "black76", "result": asdict(result)})
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/quant/option/black-scholes":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                result = derivatives.black_scholes_merton(
+                    spot=float(payload["spot"]),
+                    strike=float(payload["strike"]),
+                    time_to_expiry_years=float(payload["time_to_expiry_years"]),
+                    volatility=float(payload["volatility"]),
+                    risk_free_rate=float(payload["risk_free_rate"]),
+                    dividend_yield=float(payload["dividend_yield"]),
+                    right=payload["right"],
+                )
+                return Response.json({"ok": True, "model": "black_scholes_merton", "result": asdict(result)})
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/quant/option/portfolio-stress":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                exposure = derivatives.aggregate_option_greeks(payload["positions"])
+                stress = derivatives.second_order_option_stress_pnl(
+                    exposure,
+                    float(payload["underlying_change"]),
+                    float(payload["volatility_change"]),
+                    float(payload["elapsed_days"]),
+                    float(payload.get("rate_change", 0.0)),
+                )
+                return Response.json({
+                    "ok": True,
+                    "aggregated_greeks": asdict(exposure),
+                    "approximate_stress_pnl": stress,
+                    "method": "second_order_greek_approximation",
+                    "trading_enabled": False,
+                })
             except (ValueError, KeyError, TypeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
