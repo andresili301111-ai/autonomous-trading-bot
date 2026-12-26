@@ -5,8 +5,14 @@ compatibility_date = "2026-12-26"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-ACCESS_TEAM_DOMAIN = "tiny-field-26b5.cloudflareaccess.com"
-ACCESS_AUD = "bfb912a14403ee375ca7804a476942f18b778b88044a88d2461c21fe3b07b46d"
+# Add APP_ACCESS_PASSWORD as an encrypted Worker secret in Cloudflare.
+# OWNER_EMAIL is optional and is used only as the workspace label.
+
+[[d1_databases]]
+binding = "AUTH_DB"
+database_name = "autonomous-trading-bot-auth"
+database_id = "36b34780-ca0f-483d-a131-13c9d15243c4"
+migrations_dir = "migrations"
 
 [assets]
 directory = "./dist"
@@ -18,8 +24,3 @@ enabled = true
 
 [observability.traces]
 enabled = true
-
-# Configure Worker variables in Cloudflare; missing values intentionally deny all requests.
-# ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
-# ACCESS_AUD = "<Access application AUD tag>"
-# OWNER_EMAIL = "<single owner email>"
