@@ -12,5 +12,3 @@ database_name = "autonomous-trading-bot-state"
 database_id = "9f9f1778-6f94-431b-9b3a-2f14846d41b0"
 migrations_dir = "migrations"
 
-[triggers]
-crons = ["* * * * *"]
