@@ -25,11 +25,13 @@ async def fetch_binance_klines(
     limit: int = 100,
     *,
     fetcher: Any = None,
+    closed_only: bool = True,
 ) -> tuple[Bar, ...]:
     """Fetch and normalize public Binance spot candles.
 
     A fetcher can be injected in tests. In Workers, Pyodide's pyfetch uses the
-    Worker's outbound fetch implementation.
+    Worker's outbound fetch implementation. By default, the currently forming
+    candle is excluded so paper decisions use only completed candles.
     """
     if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]{5,20}", symbol):
         raise ValueError("symbol must be an uppercase alphanumeric spot symbol")
@@ -50,10 +52,13 @@ async def fetch_binance_klines(
     if not isinstance(payload, list):
         raise ValueError("market data provider returned an invalid payload")
 
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     bars: list[Bar] = []
     for index, row in enumerate(payload):
-        if not isinstance(row, (list, tuple)) or len(row) < 6:
+        if not isinstance(row, (list, tuple)) or len(row) < 7:
             raise ValueError(f"market data candle {index} has an invalid shape")
+        if closed_only and int(row[6]) >= now_ms:
+            continue
         timestamp = datetime.fromtimestamp(int(row[0]) / 1000, tz=timezone.utc)
         try:
             bar = Bar(
@@ -70,7 +75,7 @@ async def fetch_binance_klines(
         bars.append(bar)
 
     if not bars:
-        raise ValueError("market data provider returned no candles")
+        raise ValueError("market data provider returned no closed candles")
     if any(bars[i].timestamp >= bars[i + 1].timestamp for i in range(len(bars) - 1)):
         raise ValueError("market data candles are not strictly chronological")
     return tuple(bars)
