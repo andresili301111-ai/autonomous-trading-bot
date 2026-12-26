@@ -14,8 +14,8 @@ INTERVAL_SECONDS = {
     "1h": 3600, "4h": 14400, "1d": 86400,
 }
 SUPPORTED_EXCHANGES = (
-    "binance", "bybit", "okx", "kraken", "coinbase", "mexc", "kucoin",
-    "bitstamp", "gemini", "cryptocom",
+    "okx", "kraken", "coinbase", "mexc", "kucoin",
+    "bitstamp", "gemini", "cryptocom", "gateio", "bitfinex",
 )
 
 
@@ -58,8 +58,6 @@ def _bar(symbol: str, row, timestamp_index: int, values: tuple[int, int, int, in
 
 def _interval_for(exchange: str, interval: str) -> str:
     mapping = {
-        "binance": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1d"},
-        "bybit": {"1m":"1","5m":"5","15m":"15","30m":"30","1h":"60","4h":"240","1d":"D"},
         "okx": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1H","4h":"4H","1d":"1Dutc"},
         "kraken": {"1m":"1","5m":"5","15m":"15","30m":"30","1h":"60","4h":"240","1d":"1440"},
         "coinbase": {"1m":"60","5m":"300","15m":"900","1h":"3600","1d":"86400"},
@@ -68,6 +66,8 @@ def _interval_for(exchange: str, interval: str) -> str:
         "bitstamp": {"1m":"60","5m":"300","15m":"900","30m":"1800","1h":"3600","4h":"14400","1d":"86400"},
         "gemini": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","1d":"1d"},
         "cryptocom": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1D"},
+        "gateio": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1d"},
+        "bitfinex": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1D"},
     }
     try:
         return mapping[exchange][interval]
@@ -95,18 +95,7 @@ async def fetch_exchange_klines(
     dashed = _dash_symbol(symbol)
     encoded = quote(dashed, safe="-")
     iv = _interval_for(exchange, interval)
-    if exchange == "binance":
-        path = f"/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
-        urls = [f"https://{host}{path}" for host in (
-            "data-api.binance.vision", "api-gcp.binance.com", "api.binance.com",
-            "api1.binance.com", "api2.binance.com", "api3.binance.com", "api4.binance.com",
-        )]
-    elif exchange == "bybit":
-        path = f"/v5/market/kline?category=spot&symbol={compact}&interval={iv}&limit={limit}"
-        urls = [f"https://{host}{path}" for host in (
-            "api.bybit.eu", "api.bytick.eu", "api.bybit.com", "api.bytick.com",
-        )]
-    elif exchange == "okx":
+    if exchange == "okx":
         path = f"/api/v5/market/candles?instId={encoded}&bar={iv}&limit={min(limit,300)}"
         urls = [f"https://{host}{path}" for host in ("eea.okx.com", "openapi.okx.com", "www.okx.com", "aws.okx.com")]
     elif exchange == "kraken":
@@ -133,6 +122,13 @@ async def fetch_exchange_klines(
         pair = dashed.replace("-", "_")
         path = f"/exchange/v1/public/get-candlestick?instrument_name={quote(pair, safe='_')}&timeframe={iv}&count={limit}"
         urls = [f"https://api.crypto.com{path}"]
+    elif exchange == "gateio":
+        pair = dashed.replace("-", "_")
+        path = f"/api/v4/spot/candlesticks?currency_pair={quote(pair, safe='_')}&interval={iv}&limit={limit}"
+        urls = [f"https://api.gateio.ws{path}"]
+    else:
+        path = f"/v2/candles/trade:{iv}:t{compact}/hist?limit={limit}&sort=1"
+        urls = [f"https://api-pub.bitfinex.com{path}"]
 
     headers = {
         "Accept": "application/json",
@@ -163,16 +159,10 @@ async def fetch_exchange_klines(
     duration_ms = INTERVAL_SECONDS[interval] * 1000
     candles = []
 
-    if exchange in ("binance", "mexc"):
+    if exchange == "mexc":
         rows = _native(payload)
         for row in rows:
             if int(row[6]) < now_ms:
-                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
-    elif exchange == "bybit":
-        if int(payload.get("retCode", -1)) != 0:
-            raise RuntimeError(f"Bybit rejected market-data request: {payload.get('retMsg', 'unknown error')}")
-        for row in payload["result"]["list"]:
-            if int(row[0]) + duration_ms <= now_ms:
                 candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
     elif exchange == "okx":
         if payload.get("code") != "0":
@@ -212,13 +202,19 @@ async def fetch_exchange_klines(
         for row in payload:
             if int(row[0]) + duration_ms <= now_ms:
                 candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
-    else:
-        if int(payload.get("code", -1)) != 0:
-            raise RuntimeError(f"Crypto.com rejected market-data request: {payload.get('message', 'unknown error')}")
-        for row in payload.get("result", {}).get("data", []):
-            if int(row["t"]) + duration_ms <= now_ms:
-                normalized = [row["t"], row["o"], row["h"], row["l"], row["c"], row["v"]]
+    elif exchange == "gateio":
+        for row in payload:
+            if len(row) >= 7 and str(row[6]).lower() == "true" and int(row[0]) * 1000 + duration_ms <= now_ms:
+                # Gate.io: [timestamp, quote_volume, close, high, low, open, closed].
+                normalized = [row[0], row[5], row[3], row[4], row[2], row[1]]
+                candles.append(_bar(symbol, normalized, 0, (1, 2, 3, 4, 5), "s"))
+    elif exchange == "bitfinex":
+        for row in payload:
+            if int(row[0]) + duration_ms <= now_ms:
+                # Bitfinex: [MTS, OPEN, CLOSE, HIGH, LOW, VOLUME].
+                normalized = [row[0], row[1], row[3], row[4], row[2], row[5]]
                 candles.append(_bar(symbol, normalized, 0, (1, 2, 3, 4, 5)))
+
 
     candles.sort(key=lambda item: item["timestamp"])
     candles = candles[-limit:]
