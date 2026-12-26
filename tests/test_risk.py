@@ -116,8 +116,8 @@ def test_position_sizing_rounds_down_to_lot_step():
     assert quantity == D("18.1")
 
 
-def test_position_sizing_rejects_zero_stop_distance():
-    with pytest.raises(ValueError, match="positive"):
+def test_position_sizing_rejects_stop_not_below_long_entry():
+    with pytest.raises(ValueError, match="below entry"):
         size_position_by_stop(
             equity=D("10000"),
             risk_fraction=D("0.01"),
