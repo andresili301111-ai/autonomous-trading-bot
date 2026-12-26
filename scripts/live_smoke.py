@@ -199,7 +199,42 @@ def main() -> int:
                 raise RuntimeError("OKX response is not marked as live public exchange data")
             if any(not item.get("instrument", {}).get("instId") for item in markets):
                 raise RuntimeError("OKX returned an instrument without its exchange ID")
-            print(f"PASS okx-{kind}: {len(markets)} live public instruments")
+            active = [
+                item for item in markets
+                if item.get("instrument", {}).get("state") == "live"
+                and item.get("instrument", {}).get("instId")
+            ]
+            if not active:
+                raise RuntimeError(f"OKX {kind} returned no live instruments")
+            instrument_id = active[0]["instrument"]["instId"]
+            snapshot_query = urlencode({
+                "exchange": "okx", "kind": kind, "instId": instrument_id, "depth": 5,
+            })
+            snapshot_status, snapshot = json_get(
+                BASE + "/derivatives/snapshot?" + snapshot_query
+            )
+            if snapshot_status != 200 or snapshot.get("ok") is not True:
+                raise RuntimeError(f"OKX {kind} live market snapshot failed: {snapshot}")
+            if snapshot.get("data_mode") != "live_public_exchange_api":
+                raise RuntimeError("derivatives snapshot is not marked as live exchange data")
+            if snapshot.get("instrument_id") != instrument_id:
+                raise RuntimeError("derivatives snapshot instrument ID does not match request")
+            ticker = snapshot.get("ticker") or {}
+            book = snapshot.get("order_book") or {}
+            if not ticker.get("last") or not book.get("bids") or not book.get("asks"):
+                raise RuntimeError("live ticker or two-sided order book is missing")
+            if kind == "perpetual" and (
+                snapshot.get("funding") is None or snapshot.get("open_interest") is None
+            ):
+                raise RuntimeError("perpetual funding rate or open interest is missing")
+            if kind == "option" and snapshot.get("option_greeks") is not None:
+                greeks = snapshot["option_greeks"]
+                if not all(key in greeks for key in ("delta", "gamma", "vega", "theta")):
+                    raise RuntimeError("OKX option Greeks payload is incomplete")
+            print(
+                f"PASS okx-{kind}: {len(markets)} instruments; "
+                f"live ticker, order book and instrument snapshot for {instrument_id}"
+            )
         except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
             failures.append((f"okx-{kind}", str(error)))
             print(f"FAIL okx-{kind}: {error}")
