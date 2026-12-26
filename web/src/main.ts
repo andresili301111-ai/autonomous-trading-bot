@@ -1,75 +1,41 @@
 import "./styles.css";
 
 type Session = { authenticated: true; email: string };
-type Health = {
-  status?: string;
-  trading_engine?: string;
-  execution?: string;
-};
+type Health = { status?: string; trading_engine?: string; execution?: string };
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
 
-const safe = (value: string) =>
-  value.replace(/[&<>"']/g, c =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] ?? c)
-  );
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character] ?? character)
+);
 
 function renderWorkspace(email: string) {
   root!.innerHTML = `
-    <main class="workspace">
-      <header class="topline">
-        <a class="wordmark" href="/" aria-label="autonomous-trading-bot">ATB<span>/</span></a>
-        <div class="session">
-          <span class="session-state"><i></i> AUTHENTICATED</span>
-          <span class="session-owner">${safe(email)}</span>
-          <button id="logout" class="text-button" type="button">Sign out</button>
+    <main class="app">
+      <div class="topline">
+        <span class="name">autonomous-trading-bot</span>
+        <div class="account">
+          <span>${escapeHtml(email)}</span>
+          <button id="logout" type="button">Sign out</button>
         </div>
-      </header>
-
-      <section class="system" aria-labelledby="system-title">
-        <div class="system-heading">
-          <div class="eyebrow">PRIVATE INSTANCE <span>/</span> SYSTEM STATE</div>
-          <h1 id="system-title">System status</h1>
-        </div>
-
-        <div class="status-table" aria-live="polite">
-          <div class="status-row">
-            <span class="status-label">Gateway</span>
-            <strong id="gateway-status" class="state state-pending">Checking</strong>
-          </div>
-          <div class="status-row">
-            <span class="status-label">Trading engine</span>
-            <strong id="engine-status" class="state state-off">Not connected</strong>
-          </div>
-          <div class="status-row">
-            <span class="status-label">Order execution</span>
-            <strong id="execution-status" class="state state-off">Disabled</strong>
-          </div>
-        </div>
-
-        <div class="system-actions">
-          <span id="checked-at" class="timestamp">Status not checked</span>
-          <button id="refresh" class="text-button" type="button">Refresh status ↗</button>
-        </div>
-      </section>
-
-      <footer class="foot">
-        <span>autonomous-trading-bot</span>
-        <span>Research core · Python</span>
-      </footer>
+      </div>
+      <div class="status" aria-live="polite">
+        <div><span>Gateway</span><strong id="gateway">Checking</strong></div>
+        <div><span>Trading engine</span><strong id="engine">Checking</strong></div>
+        <div><span>Order execution</span><strong id="execution">Checking</strong></div>
+      </div>
+      <div class="actions">
+        <span id="updated">—</span>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
     </main>`;
 
-  const gateway = document.querySelector<HTMLElement>("#gateway-status")!;
-  const engine = document.querySelector<HTMLElement>("#engine-status")!;
-  const execution = document.querySelector<HTMLElement>("#execution-status")!;
-  const checkedAt = document.querySelector<HTMLElement>("#checked-at")!;
+  const gateway = document.querySelector<HTMLElement>("#gateway")!;
+  const engine = document.querySelector<HTMLElement>("#engine")!;
+  const execution = document.querySelector<HTMLElement>("#execution")!;
+  const updated = document.querySelector<HTMLElement>("#updated")!;
   const refresh = document.querySelector<HTMLButtonElement>("#refresh")!;
-
-  const setState = (element: HTMLElement, label: string, state: "ok" | "off" | "error" | "pending") => {
-    element.textContent = label;
-    element.className = "state state-" + state;
-  };
 
   async function checkStatus() {
     refresh.disabled = true;
@@ -79,22 +45,19 @@ function renderWorkspace(email: string) {
         cache: "no-store",
         headers: { Accept: "application/json" }
       });
-      if (!response.ok) throw new Error("Gateway health check failed");
+      if (!response.ok) throw new Error("Health check failed");
       const health = await response.json() as Health;
-      setState(gateway, health.status === "gateway_online" ? "Online" : "Unavailable",
-        health.status === "gateway_online" ? "ok" : "error");
-      setState(engine, health.trading_engine === "connected" ? "Connected" : "Not connected",
-        health.trading_engine === "connected" ? "ok" : "off");
-      setState(execution, health.execution === "enabled" ? "Enabled" : "Disabled",
-        health.execution === "enabled" ? "ok" : "off");
-      checkedAt.textContent = "Checked " + new Intl.DateTimeFormat(undefined, {
+      gateway.textContent = health.status === "gateway_online" ? "Online" : "Unavailable";
+      engine.textContent = health.trading_engine === "connected" ? "Connected" : "Not connected";
+      execution.textContent = health.execution === "enabled" ? "Enabled" : "Disabled";
+      updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
     } catch {
-      setState(gateway, "Unavailable", "error");
-      setState(engine, "Unknown", "pending");
-      setState(execution, "Unknown", "pending");
-      checkedAt.textContent = "Health check failed";
+      gateway.textContent = "Unavailable";
+      engine.textContent = "Unknown";
+      execution.textContent = "Unknown";
+      updated.textContent = "Status unavailable";
     } finally {
       refresh.disabled = false;
     }
@@ -113,23 +76,14 @@ function renderWorkspace(email: string) {
 
 function renderLogin(message = "") {
   root!.innerHTML = `
-    <main class="login">
-      <header class="topline">
-        <a class="wordmark" href="/" aria-label="autonomous-trading-bot">ATB<span>/</span></a>
-        <span class="eyebrow">PRIVATE INSTANCE</span>
-      </header>
-      <section class="login-panel">
-        <div class="eyebrow">OWNER AUTHENTICATION</div>
-        <h1>Sign in</h1>
-        <form id="login-form">
-          <label for="password">Workspace password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>
-          <p id="login-error" class="error" role="alert">${safe(message)}</p>
-          <button id="login-submit" type="submit">Continue <span>↗</span></button>
-        </form>
-        <p class="login-note">Access is protected by a signed, HttpOnly session.</p>
-      </section>
-      <footer class="foot"><span>autonomous-trading-bot</span><span>Private access</span></footer>
+    <main class="app login">
+      <div class="name">autonomous-trading-bot</div>
+      <form id="login-form">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>
+        <p id="login-error" role="alert">${escapeHtml(message)}</p>
+        <button id="login-submit" type="submit">Sign in</button>
+      </form>
     </main>`;
 
   const form = document.querySelector<HTMLFormElement>("#login-form")!;
@@ -140,7 +94,7 @@ function renderLogin(message = "") {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     button.disabled = true;
-    button.textContent = "Checking…";
+    button.textContent = "Checking";
     error.textContent = "";
     try {
       const response = await fetch("/api/auth/login", {
@@ -168,7 +122,7 @@ function renderLogin(message = "") {
       error.textContent = "Authentication service is unavailable.";
     } finally {
       button.disabled = false;
-      button.innerHTML = 'Continue <span>↗</span>';
+      button.textContent = "Sign in";
       input.focus();
     }
   });
@@ -182,25 +136,18 @@ async function boot() {
       cache: "no-store",
       headers: { Accept: "application/json" }
     });
-    if (response.status === 401) {
-      renderLogin();
-      return;
-    }
-    if (response.status === 503) {
-      renderLogin("Authentication is not configured.");
-      return;
-    }
+    if (response.status === 401) return renderLogin();
+    if (response.status === 503) return renderLogin("Authentication is not configured.");
     if (!response.ok) throw new Error("Gateway unavailable");
     const session = await response.json() as Session;
     if (!session.authenticated || !session.email) throw new Error("Invalid session");
     renderWorkspace(session.email);
   } catch {
     root!.innerHTML = `
-      <main class="failure">
-        <div class="eyebrow">PRIVATE INSTANCE</div>
-        <h1>Gateway unavailable</h1>
-        <p>The authenticated service cannot be reached. No demo mode is available.</p>
-        <button id="retry" class="text-button" type="button">Retry</button>
+      <main class="app failure">
+        <div class="name">autonomous-trading-bot</div>
+        <p>Gateway unavailable</p>
+        <button id="retry" type="button">Retry</button>
       </main>`;
     document.querySelector<HTMLButtonElement>("#retry")!.addEventListener("click", () => void boot());
   }
