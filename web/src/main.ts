@@ -1,7 +1,13 @@
 import "./styles.css";
 
 type Session = { authenticated: true; email: string };
-type Health = { status?: string; trading_engine?: string; execution?: string };
+type Health = {
+  status?: string;
+  trading_engine?: string;
+  execution?: string;
+  demo_exchange?: string;
+  demo_trading?: boolean;
+};
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -13,32 +19,61 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
 function renderWorkspace(email: string) {
   root!.innerHTML = `
     <main class="app">
-      <div class="topline">
-        <span class="name">autonomous-trading-bot</span>
-        <div class="account">
-          <span>${escapeHtml(email)}</span>
-          <button id="logout" type="button">Sign out</button>
+      <header class="header">
+        <span class="brand">AUTONOMOUS TRADING BOT</span>
+        <button class="quiet" id="logout" type="button">Sign out</button>
+      </header>
+
+      <section class="workspace" aria-label="Trading bot controls">
+        <div class="mode">DEMO ACCOUNT</div>
+        <div class="status-line">
+          <span class="dot" id="status-dot"></span>
+          <strong id="bot-status" aria-live="polite">Checking status</strong>
         </div>
-      </div>
-      <div class="status" aria-live="polite">
-        <div><span>Gateway</span><strong id="gateway">Checking</strong></div>
-        <div><span>Trading engine</span><strong id="engine">Checking</strong></div>
-        <div><span>Order execution</span><strong id="execution">Checking</strong></div>
-      </div>
-      <div class="actions">
-        <span id="updated">—</span>
-        <button id="refresh" type="button">Refresh</button>
-      </div>
+
+        <div class="field">
+          <label for="exchange">EXCHANGE</label>
+          <select id="exchange" disabled>
+            <option value="bybit-demo">Bybit Demo</option>
+            <option value="binance-testnet">Binance Testnet</option>
+            <option value="okx-demo">OKX Demo Trading</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="budget">BUDGET (USDT)</label>
+          <input id="budget" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Enter demo budget" disabled>
+        </div>
+
+        <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
+
+        <div class="controls">
+          <button class="primary" id="connect" type="button" disabled>Connect demo account</button>
+          <div class="secondary-controls">
+            <button id="start" type="button" disabled>Start</button>
+            <button id="stop" type="button" disabled>Stop</button>
+          </div>
+        </div>
+
+        <div class="details">
+          <div><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
+          <div><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div>
+          <div><span>Execution</span><strong id="execution-status">Disabled</strong></div>
+        </div>
+      </section>
+
+      <footer><span>${escapeHtml(email)}</span><span id="updated">—</span></footer>
     </main>`;
 
-  const gateway = document.querySelector<HTMLElement>("#gateway")!;
-  const engine = document.querySelector<HTMLElement>("#engine")!;
-  const execution = document.querySelector<HTMLElement>("#execution")!;
+  const botStatus = document.querySelector<HTMLElement>("#bot-status")!;
+  const dot = document.querySelector<HTMLElement>("#status-dot")!;
+  const notice = document.querySelector<HTMLElement>("#notice")!;
+  const exchangeStatus = document.querySelector<HTMLElement>("#exchange-status")!;
+  const engineStatus = document.querySelector<HTMLElement>("#engine-status")!;
+  const executionStatus = document.querySelector<HTMLElement>("#execution-status")!;
   const updated = document.querySelector<HTMLElement>("#updated")!;
-  const refresh = document.querySelector<HTMLButtonElement>("#refresh")!;
 
   async function checkStatus() {
-    refresh.disabled = true;
     try {
       const response = await fetch("/api/health", {
         credentials: "same-origin",
@@ -47,23 +82,35 @@ function renderWorkspace(email: string) {
       });
       if (!response.ok) throw new Error("Health check failed");
       const health = await response.json() as Health;
-      gateway.textContent = health.status === "gateway_online" ? "Online" : "Unavailable";
-      engine.textContent = health.trading_engine === "connected" ? "Connected" : "Not connected";
-      execution.textContent = health.execution === "enabled" ? "Enabled" : "Disabled";
+      const engineReady = health.trading_engine === "connected";
+      const demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
+      const running = health.execution === "running";
+
+      botStatus.textContent = running ? "Running" : "Stopped";
+      dot.classList.toggle("online", running);
+      exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
+      engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
+      executionStatus.textContent = running ? "Running" : "Stopped";
+
+      if (demoReady && engineReady) {
+        notice.textContent = "Demo connection ready. Live trading is not available in this interface.";
+      } else {
+        notice.textContent = "Demo exchange connection is not configured. No orders can be placed.";
+      }
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
     } catch {
-      gateway.textContent = "Unavailable";
-      engine.textContent = "Unknown";
-      execution.textContent = "Unknown";
-      updated.textContent = "Status unavailable";
-    } finally {
-      refresh.disabled = false;
+      botStatus.textContent = "Status unavailable";
+      dot.classList.remove("online");
+      exchangeStatus.textContent = "Unknown";
+      engineStatus.textContent = "Unknown";
+      executionStatus.textContent = "Unknown";
+      notice.textContent = "Cannot reach the service. Trading controls remain locked.";
+      updated.textContent = "—";
     }
   }
 
-  refresh.addEventListener("click", () => void checkStatus());
   document.querySelector<HTMLButtonElement>("#logout")!.addEventListener("click", async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
@@ -71,18 +118,19 @@ function renderWorkspace(email: string) {
       renderLogin();
     }
   });
+
   void checkStatus();
 }
 
 function renderLogin(message = "") {
   root!.innerHTML = `
     <main class="app login">
-      <div class="name">autonomous-trading-bot</div>
+      <div class="brand">AUTONOMOUS TRADING BOT</div>
       <form id="login-form">
-        <label for="password">Password</label>
+        <label for="password">PASSWORD</label>
         <input id="password" name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>
         <p id="login-error" role="alert">${escapeHtml(message)}</p>
-        <button id="login-submit" type="submit">Sign in</button>
+        <button class="primary" id="login-submit" type="submit">Sign in</button>
       </form>
     </main>`;
 
@@ -145,9 +193,9 @@ async function boot() {
   } catch {
     root!.innerHTML = `
       <main class="app failure">
-        <div class="name">autonomous-trading-bot</div>
+        <div class="brand">AUTONOMOUS TRADING BOT</div>
         <p>Gateway unavailable</p>
-        <button id="retry" type="button">Retry</button>
+        <button class="primary" id="retry" type="button">Retry</button>
       </main>`;
     document.querySelector<HTMLButtonElement>("#retry")!.addEventListener("click", () => void boot());
   }
