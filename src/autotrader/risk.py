@@ -95,12 +95,6 @@ class RiskManager:
         if snapshot.equity <= ZERO:
             return RiskDecision(False, TradingState.HALTED, "equity is not positive")
 
-        order_notional = (
-            intent.quantity * snapshot.mark_price * snapshot.contract_multiplier
-        )
-        if order_notional > self.limits.max_order_notional:
-            return RiskDecision(False, TradingState.ACTIVE, "maximum order notional exceeded")
-
         daily_loss = max(
             ZERO,
             (snapshot.day_start_equity - snapshot.equity) / snapshot.day_start_equity,
@@ -109,33 +103,39 @@ class RiskManager:
             ZERO,
             (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity,
         )
-        if daily_loss >= self.limits.max_daily_loss_fraction:
-            state = TradingState.REDUCING
+        reducing_only = (
+            daily_loss >= self.limits.max_daily_loss_fraction
+            or drawdown >= self.limits.max_drawdown_fraction
+        )
+        state = TradingState.REDUCING if reducing_only else TradingState.ACTIVE
+
+        order_notional = (
+            intent.quantity * snapshot.mark_price * snapshot.contract_multiplier
+        )
+        if order_notional > self.limits.max_order_notional:
+            return RiskDecision(False, state, "maximum order notional exceeded")
+
+        if reducing_only:
             if intent.side is Side.SELL and intent.quantity <= snapshot.current_position_quantity:
-                return RiskDecision(True, state, "daily loss limit reached; position reduction only")
-            return RiskDecision(False, state, "daily loss limit reached")
-        if drawdown >= self.limits.max_drawdown_fraction:
-            state = TradingState.REDUCING
-            if intent.side is Side.SELL and intent.quantity <= snapshot.current_position_quantity:
-                return RiskDecision(True, state, "drawdown limit reached; position reduction only")
-            return RiskDecision(False, state, "drawdown limit reached")
+                return RiskDecision(True, state, "risk threshold reached; position reduction only")
+            return RiskDecision(False, state, "risk threshold reached; new exposure blocked")
 
         if intent.side is Side.SELL:
             if intent.quantity > snapshot.current_position_quantity:
-                return RiskDecision(False, TradingState.ACTIVE, "short exposure is not permitted")
-            return RiskDecision(True, TradingState.ACTIVE, "position reduction approved")
+                return RiskDecision(False, state, "short exposure is not permitted")
+            return RiskDecision(True, state, "position reduction approved")
 
         if snapshot.current_position_quantity == ZERO and (
             snapshot.open_positions_count >= self.limits.max_open_positions
         ):
-            return RiskDecision(False, TradingState.ACTIVE, "maximum open positions reached")
+            return RiskDecision(False, state, "maximum open positions reached")
 
         resulting_notional = (
             snapshot.current_position_quantity + intent.quantity
         ) * snapshot.mark_price * snapshot.contract_multiplier
         if resulting_notional > self.limits.max_position_notional:
-            return RiskDecision(False, TradingState.ACTIVE, "maximum position notional exceeded")
-        return RiskDecision(True, TradingState.ACTIVE, "pre-trade checks passed")
+            return RiskDecision(False, state, "maximum position notional exceeded")
+        return RiskDecision(True, state, "pre-trade checks passed")
 
 
 def size_position_by_stop(
