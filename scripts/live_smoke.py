@@ -10,8 +10,6 @@ from urllib.request import Request, urlopen
 
 BASE = "https://autonomous-trading-bot.fernjs44.workers.dev"
 MARKETS = (
-    ("binance", "BTCUSDT"),
-    ("bybit", "BTCUSDT"),
     ("okx", "BTC-USDT"),
     ("kraken", "XBTUSD"),
     ("coinbase", "BTC-USD"),
@@ -20,6 +18,8 @@ MARKETS = (
     ("bitstamp", "BTCUSD"),
     ("gemini", "BTCUSD"),
     ("cryptocom", "BTC-USDT"),
+    ("gateio", "BTC_USDT"),
+    ("bitfinex", "BTCUSD"),
 )
 
 
@@ -68,7 +68,7 @@ def main() -> int:
             if (
                 set(current.get("providers", [])) == expected_providers
                 and "black_scholes_merton" in research
-                and {"deribit_options", "okx_options"}.issubset(derivative_feeds)
+                and {"okx_options", "okx_futures"}.issubset(derivative_feeds)
             ):
                 deployment_ready = True
                 break
@@ -76,7 +76,7 @@ def main() -> int:
             pass
         time.sleep(10)
     if not deployment_ready:
-        raise RuntimeError("deployed Worker did not expose the expected ten-provider build within five minutes")
+        raise RuntimeError("deployed Worker did not expose the expected ten-provider and OKX-derivatives build within five minutes")
 
     status, health = json_get(BASE + "/health")
     assert status == 200 and health.get("ok") is True
@@ -143,22 +143,6 @@ def main() -> int:
         except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
             failures.append((path, str(error)))
             print(f"FAIL {path}: {error}")
-
-    for kind in ("future", "option"):
-        try:
-            query = urlencode({"exchange": "deribit", "currency": "BTC", "kind": kind, "limit": 5})
-            status, payload = json_get(BASE + "/derivatives/markets?" + query)
-            markets = payload.get("markets", [])
-            if status != 200 or payload.get("ok") is not True or not markets:
-                raise RuntimeError(f"Deribit {kind} market discovery returned no live instruments: {payload}")
-            if payload.get("data_mode") != "live_public_exchange_api":
-                raise RuntimeError("Deribit response is not marked as live public exchange data")
-            if any(not item.get("instrument", {}).get("instrument_name") for item in markets):
-                raise RuntimeError("Deribit returned an instrument without its exchange name")
-            print(f"PASS deribit-{kind}: {len(markets)} live public instruments")
-        except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
-            failures.append((f"deribit-{kind}", str(error)))
-            print(f"FAIL deribit-{kind}: {error}")
 
     for kind, family in (("future", "BTC-USD"), ("option", "BTC-USD"), ("perpetual", "BTC-USDT")):
         try:
