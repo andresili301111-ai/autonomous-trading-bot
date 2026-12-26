@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from autotrader.telegram_auth import validate_init_data
+from autotrader.telegram_auth import is_owner_private_message, validate_init_data
 
 
 def signed_init_data(token="bot:secret", user_id=424242, auth_date=1_800_000_000):
@@ -72,3 +72,27 @@ def test_init_data_rejects_invalid_max_age_configuration():
             signed_init_data(), "bot:secret", "424242",
             now=1_800_000_030, max_age_seconds=0,
         )
+
+
+
+def test_telegram_command_accepts_only_owner_in_direct_private_chat():
+    assert is_owner_private_message(
+        {"from": {"id": 424242}, "chat": {"id": 424242, "type": "private"}},
+        "424242",
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"from": {"id": 7}, "chat": {"id": 7, "type": "private"}},
+        {"from": {"id": 424242}, "chat": {"id": -100, "type": "group"}},
+        {"from": {"id": 424242}, "chat": {"id": 7, "type": "private"}},
+        {"from": {"id": 7}, "chat": {"id": 424242, "type": "private"}},
+        {"from": {"id": 424242}, "chat": {"id": 424242, "type": "channel"}},
+        None,
+        {},
+    ],
+)
+def test_telegram_command_rejects_non_owner_or_non_private_messages(message):
+    assert not is_owner_private_message(message, "424242")
