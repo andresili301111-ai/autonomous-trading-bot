@@ -96,6 +96,22 @@ def main() -> int:
             failures.append((exchange, str(error)))
             print(f"FAIL {exchange}: {error}")
 
+    for kind in ("future", "option"):
+        try:
+            query = urlencode({"exchange": "deribit", "currency": "BTC", "kind": kind, "limit": 5})
+            status, payload = json_get(BASE + "/derivatives/markets?" + query)
+            markets = payload.get("markets", [])
+            if status != 200 or payload.get("ok") is not True or not markets:
+                raise RuntimeError(f"Deribit {kind} market discovery returned no live instruments: {payload}")
+            if payload.get("data_mode") != "live_public_exchange_api":
+                raise RuntimeError("Deribit response is not marked as live public exchange data")
+            if any(not item.get("instrument", {}).get("instrument_name") for item in markets):
+                raise RuntimeError("Deribit returned an instrument without its exchange name")
+            print(f"PASS deribit-{kind}: {len(markets)} live public instruments")
+        except (HTTPError, URLError, TimeoutError, ValueError, KeyError, RuntimeError) as error:
+            failures.append((f"deribit-{kind}", str(error)))
+            print(f"FAIL deribit-{kind}: {error}")
+
     try:
         request = Request(BASE + "/api/overview")
         try:
