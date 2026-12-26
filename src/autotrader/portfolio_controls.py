@@ -171,7 +171,6 @@ class PortfolioRiskEngine:
             or state.drawdown_fraction >= self.policy.max_drawdown_fraction
         ):
             mode = RiskMode.REDUCE_ONLY
-            reasons.append("daily loss or drawdown limit reached")
         else:
             mode = RiskMode.ACTIVE
 
@@ -217,17 +216,29 @@ class PortfolioRiskEngine:
         if proposal.product is ProductType.SPOT and proposal.current_instrument_quantity + signed_quantity < ZERO:
             reasons.append("spot sale exceeds available base-asset inventory")
 
+        signed_order = proposal.quantity if proposal.side is OrderSide.BUY else -proposal.quantity
+        reduces_existing = (
+            proposal.current_instrument_quantity != ZERO
+            and signed_order * proposal.current_instrument_quantity < ZERO
+            and abs(signed_order) <= abs(proposal.current_instrument_quantity)
+        )
+        if proposal.reduce_only and not reduces_existing:
+            reasons.append("reduce-only order does not reduce an existing position")
+        if proposal.reduce_only:
+            if projected_gross > state.gross_exposure:
+                reasons.append("reduce-only order increases gross exposure")
+            if projected_margin > state.initial_margin:
+                reasons.append("reduce-only order increases initial margin")
+            if abs(projected_delta) > abs(state.net_delta_notional):
+                reasons.append("reduce-only order increases absolute delta exposure")
+            if abs(projected_vega) > abs(state.option_vega):
+                reasons.append("reduce-only order increases absolute option vega")
+            if abs(projected_gamma) > abs(state.option_gamma):
+                reasons.append("reduce-only order increases absolute option gamma")
         if mode is RiskMode.HALTED:
             reasons.append("account risk state is halted")
-        elif mode is RiskMode.REDUCE_ONLY:
-            signed_order = proposal.quantity if proposal.side is OrderSide.BUY else -proposal.quantity
-            reduces_existing = (
-                proposal.current_instrument_quantity != ZERO
-                and signed_order * proposal.current_instrument_quantity < ZERO
-                and abs(signed_order) <= abs(proposal.current_instrument_quantity)
-            )
-            if not proposal.reduce_only or not reduces_existing:
-                reasons.append("risk mode permits only verified reduce-only orders")
+        elif mode is RiskMode.REDUCE_ONLY and (not proposal.reduce_only or not reduces_existing):
+            reasons.append("risk mode permits only verified reduce-only orders")
 
         return PreTradeDecision(
             allowed=not reasons,
