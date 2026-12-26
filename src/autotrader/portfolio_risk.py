@@ -20,9 +20,9 @@ def _series(name: str, values: Sequence[float], minimum: int = 2) -> tuple[float
 
 
 def sample_covariance(left: Sequence[float], right: Sequence[float]) -> float:
-    x, y = _series("left", left), _series("right", right)
-    if len(x) != len(y):
+    if len(left) != len(right):
         raise ValueError("return series must have equal lengths")
+    x, y = _series("left", left), _series("right", right)
     mean_x, mean_y = sum(x) / len(x), sum(y) / len(y)
     return sum((a - mean_x) * (b - mean_y) for a, b in zip(x, y)) / (len(x) - 1)
 
