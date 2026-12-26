@@ -42,3 +42,4 @@ def test_volume_participation_creates_deterministic_partial_fills():
     assert len(result.fills) == 2
     assert [fill.quantity for fill in result.fills] == [Decimal(1), Decimal(1)]
     assert result.equity_curve[-1].position_quantity == Decimal(2)
+    assert result.pending_orders == ()
