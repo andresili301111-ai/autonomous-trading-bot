@@ -400,14 +400,19 @@ class Default(WorkerEntrypoint):
                 else:
                     reply = "Unknown command. Use /help. Real trading is disabled."
                 from pyodide.http import pyfetch
-                telegram_response = await pyfetch(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    method="POST",
-                    headers={"Content-Type": "application/json"},
-                    body=json.dumps({"chat_id": chat_id, "text": reply}),
-                )
-                if not telegram_response.ok:
-                    await self.env.DB.prepare("DELETE FROM telegram_updates WHERE update_id = ?").bind(update_id).run()
+                try:
+                    telegram_response = await pyfetch(
+                        f"https://api.telegram.org/bot{token}/sendMessage",
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                        body=json.dumps({"chat_id": chat_id, "text": reply}),
+                    )
+                    if not telegram_response.ok:
+                        raise RuntimeError("Telegram API returned a non-success status")
+                except Exception:
+                    await self.env.DB.prepare(
+                        "DELETE FROM telegram_updates WHERE update_id = ?"
+                    ).bind(update_id).run()
                     return Response.json({"ok": False, "error": "telegram_api_unavailable"}, status=503)
             return Response.json({"ok": True})
 
