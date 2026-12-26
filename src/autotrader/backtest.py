@@ -24,12 +24,12 @@ class BacktestConfig:
     slippage_rate: Decimal = Decimal("0.0005")
 
     def __post_init__(self) -> None:
-        if self.initial_cash <= ZERO:
-            raise ValueError("initial_cash must be positive")
-        if not ZERO <= self.fee_rate < ONE:
-            raise ValueError("fee_rate must be in [0, 1)")
-        if not ZERO <= self.slippage_rate < ONE:
-            raise ValueError("slippage_rate must be in [0, 1)")
+        if not self.initial_cash.is_finite() or self.initial_cash <= ZERO:
+            raise ValueError("initial_cash must be finite and positive")
+        if not self.fee_rate.is_finite() or not ZERO <= self.fee_rate < ONE:
+            raise ValueError("fee_rate must be finite and in [0, 1)")
+        if not self.slippage_rate.is_finite() or not ZERO <= self.slippage_rate < ONE:
+            raise ValueError("slippage_rate must be finite and in [0, 1)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +73,7 @@ class BacktestMetrics:
     closed_trades: int
     winning_trades: int
     losing_trades: int
+    breakeven_trades: int
     win_rate: Decimal
     profit_factor: Decimal | None
 
@@ -119,10 +120,11 @@ class BacktestEngine:
         curve: list[EquityPoint] = []
 
         for bar in bars:
-            # Execute only intents produced by a previous bar's close.
             for intent in pending:
                 if intent.symbol != symbol:
-                    raise ValueError(f"strategy emitted intent for unexpected symbol: {intent.symbol}")
+                    raise ValueError(
+                        f"strategy emitted intent for unexpected symbol: {intent.symbol}"
+                    )
                 if intent.side is Side.BUY:
                     fill_price = bar.open * (ONE + self.config.slippage_rate)
                     fee = fill_price * intent.quantity * self.config.fee_rate
@@ -150,10 +152,11 @@ class BacktestEngine:
                         lot = lots[0]
                         closed_quantity = min(remaining, lot.quantity)
                         allocated_entry_fee = lot.entry_fee_per_unit * closed_quantity
+                        allocated_exit_fee = fee * closed_quantity / intent.quantity
                         net_pnl = (
                             (fill_price - lot.entry_price) * closed_quantity
                             - allocated_entry_fee
-                            - fee * closed_quantity / intent.quantity
+                            - allocated_exit_fee
                         )
                         closed.append(
                             ClosedTrade(
@@ -197,7 +200,6 @@ class BacktestEngine:
                     equity=equity,
                 )
             )
-            # Strategy observes this completed bar; its intents fill on the next bar.
             pending = list(strategy.on_bar(bar))
 
         metrics = self._metrics(self.config.initial_cash, curve, closed)
@@ -219,13 +221,15 @@ class BacktestEngine:
 
         winners = [trade.net_pnl for trade in trades if trade.net_pnl > ZERO]
         losers = [trade.net_pnl for trade in trades if trade.net_pnl < ZERO]
+        breakeven_count = sum(1 for trade in trades if trade.net_pnl == ZERO)
         gross_profit = sum(winners, ZERO)
         gross_loss = -sum(losers, ZERO)
-        win_rate = Decimal(len(winners)) / Decimal(len(trades)) if trades else ZERO
-        profit_factor = (
-            gross_profit / gross_loss if gross_loss > ZERO
-            else (None if gross_profit == ZERO else Decimal("Infinity"))
+        classified_trades = len(winners) + len(losers)
+        win_rate = (
+            Decimal(len(winners)) / Decimal(classified_trades)
+            if classified_trades else ZERO
         )
+        profit_factor = gross_profit / gross_loss if gross_loss > ZERO else None
         return BacktestMetrics(
             initial_cash=initial_cash,
             final_equity=final_equity,
@@ -235,6 +239,7 @@ class BacktestEngine:
             closed_trades=len(trades),
             winning_trades=len(winners),
             losing_trades=len(losers),
+            breakeven_trades=breakeven_count,
             win_rate=win_rate,
             profit_factor=profit_factor,
         )
