@@ -160,13 +160,23 @@ async def fetch_okx_derivatives_catalogue(
         families = sorted(set(families))
 
         instruments = []
-        # The EEA endpoint requires exactly one instFamily for all derivatives
-        # product types. Comma-separated families and an omitted family are rejected.
+        unavailable_families = []
+        # The EEA endpoint requires exactly one instFamily per request. The
+        # underlying catalogue can include families that EEA does not expose.
         for family in families:
-            instrument_payload = await get_json(
-                "/api/v5/public/instruments",
-                {"instType": inst_type, "instFamily": family},
-            )
+            try:
+                instrument_payload = await get_json(
+                    "/api/v5/public/instruments",
+                    {"instType": inst_type, "instFamily": family},
+                )
+            except RuntimeError as error:
+                if "Parameter instFamily error" not in str(error):
+                    raise
+                unavailable_families.append({
+                    "family": family,
+                    "reason": "not_available_in_okx_eea_instruments_catalogue",
+                })
+                continue
             rows = instrument_payload.get("data")
             if not isinstance(rows, list):
                 raise RuntimeError(f"OKX returned an invalid instruments collection for {inst_type}")
@@ -174,6 +184,10 @@ async def fetch_okx_derivatives_catalogue(
                 row for row in rows
                 if isinstance(row, dict) and row.get("instId")
             )
+        resolved_families = [
+            family for family in families
+            if family not in {item["family"] for item in unavailable_families}
+        ]
 
         ticker_by_id = {}
         if families:
@@ -200,8 +214,10 @@ async def fetch_okx_derivatives_catalogue(
         products.append({
             "kind": kind,
             "instrument_type": inst_type,
-            "families_count": len(families),
-            "families": families,
+            "families_count": len(resolved_families),
+            "discovered_families_count": len(families),
+            "families": resolved_families,
+            "unavailable_families": unavailable_families,
             "total_count": len(instruments),
             "live_count": len(live),
             "non_live_count": len(instruments) - len(live),
