@@ -62,7 +62,7 @@ def test_bar_rejects_inconsistent_high():
 
 def test_bar_rejects_inconsistent_low():
     with pytest.raises(DomainValidationError, match="low"):
-        make_bar(low=Decimal("99"))
+        make_bar(low=Decimal("101"))
 
 
 def test_bar_rejects_float_values():
