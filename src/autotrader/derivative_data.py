@@ -277,3 +277,103 @@ async def fetch_okx_market_snapshot(
         "data_mode": "live_public_exchange_api",
     }
 
+async def fetch_okx_option_surface(
+    underlying: str = "BTC-USD",
+    limit: int = 200,
+    *,
+    fetcher=None,
+) -> dict:
+    """Return the live OKX option chain joined to exchange-fitted IV and Greeks.
+
+    This is an observed market surface, not a model-generated or interpolated
+    surface. Missing exchange quotes are omitted rather than filled in.
+    """
+    _, underlying, limit = validate_okx_query("option", underlying, limit)
+    if fetcher is None:
+        from pyodide.http import pyfetch
+        fetcher = pyfetch
+
+    catalogue = await fetch_okx_markets(
+        "option", underlying, limit=limit, fetcher=fetcher
+    )
+    url = "https://eea.okx.com/api/v5/public/opt-summary?" + urlencode({
+        "instFamily": underlying,
+    })
+    response = await fetcher(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "AutonomousTradingBot/1.0",
+        },
+    )
+    if not response.ok:
+        detail = (await response.text())[:200]
+        raise RuntimeError(f"OKX EEA option summary HTTP {response.status}: {detail}")
+    payload = _native(await response.json())
+    if not isinstance(payload, dict) or payload.get("code") != "0":
+        message = payload.get("msg", "invalid response") if isinstance(payload, dict) else "invalid response"
+        raise RuntimeError(f"OKX EEA option summary error: {message}")
+    summary_rows = payload.get("data")
+    if not isinstance(summary_rows, list) or not summary_rows:
+        raise RuntimeError(
+            f"OKX returned no fitted option market data for {underlying}; no IV surface was fabricated"
+        )
+    summaries = {
+        row.get("instId"): row
+        for row in summary_rows
+        if isinstance(row, dict) and row.get("instId")
+    }
+    points = []
+    for market in catalogue["markets"]:
+        instrument = market["instrument"]
+        inst_id = instrument["instId"]
+        summary = summaries.get(inst_id)
+        if summary is None:
+            continue
+        points.append({
+            "instrument_id": inst_id,
+            "underlying": summary.get("uly") or underlying,
+            "expiry": instrument.get("expTime"),
+            "strike": instrument.get("stk"),
+            "option_type": instrument.get("optType"),
+            "instrument_state": instrument.get("state"),
+            "market": market.get("market"),
+            "implied_volatility": summary.get("markVol"),
+            "bid_implied_volatility": summary.get("bidVol"),
+            "ask_implied_volatility": summary.get("askVol"),
+            "realized_volatility": summary.get("realVol"),
+            "forward_price": summary.get("fwdPx"),
+            "underlying_index_price": summary.get("idxPx"),
+            "delta": summary.get("delta"),
+            "gamma": summary.get("gamma"),
+            "vega": summary.get("vega"),
+            "theta": summary.get("theta"),
+            "black_scholes_delta": summary.get("deltaBS"),
+            "black_scholes_gamma": summary.get("gammaBS"),
+            "black_scholes_vega": summary.get("vegaBS"),
+            "black_scholes_theta": summary.get("thetaBS"),
+            "exchange_timestamp": summary.get("ts"),
+        })
+
+    if not points:
+        raise RuntimeError(
+            f"OKX returned no option IV/Greek observations for listed {underlying} instruments"
+        )
+    points.sort(key=lambda point: (
+        str(point.get("expiry") or ""),
+        Decimal(str(point.get("strike") or "0")),
+        str(point.get("option_type") or ""),
+    ))
+    return {
+        "exchange": "okx",
+        "underlying": underlying,
+        "count": len(points),
+        "points": points,
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+        "source": "https://eea.okx.com/api/v5/public/opt-summary",
+        "data_mode": "live_exchange_option_surface",
+        "surface_method": "exchange_fitted_mark_implied_volatility",
+        "interpolation": False,
+        "extrapolation": False,
+    }
+
