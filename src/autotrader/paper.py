@@ -90,6 +90,33 @@ def initial_paper_state(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def warmup_paper_state(config: dict[str, Any], bars: list[Bar] | tuple[Bar, ...]) -> dict[str, Any]:
+    """Seed indicators from history without simulating trades before session start."""
+    config = validate_paper_config(config)
+    if not bars:
+        raise ValueError("at least one closed candle is required to start paper trading")
+    previous_timestamp = None
+    for bar in bars:
+        if bar.symbol != config["symbol"]:
+            raise ValueError("warmup candle symbol does not match paper session")
+        if previous_timestamp is not None and bar.timestamp <= previous_timestamp:
+            raise ValueError("warmup candles must be strictly chronological")
+        previous_timestamp = bar.timestamp
+
+    state = initial_paper_state(config)
+    closes = [bar.close for bar in bars[-config["slow_period"]:]]
+    state["closes"] = [str(value) for value in closes]
+    if len(closes) >= config["slow_period"]:
+        fast = sum(closes[-config["fast_period"]:], ZERO) / D(config["fast_period"])
+        slow = sum(closes, ZERO) / D(config["slow_period"])
+        state["previous_fast"] = str(fast)
+        state["previous_slow"] = str(slow)
+    state["last_bar_timestamp"] = bars[-1].timestamp.isoformat()
+    state["day"] = bars[-1].timestamp.date().isoformat()
+    state["day_start_equity"] = str(D(config["initial_cash"]))
+    return state
+
+
 def process_paper_bar(
     state: dict[str, Any],
     bar: Bar,
