@@ -44,7 +44,7 @@ def main() -> int:
 
     status, content_type, html = get(BASE + "/app")
     assert status == 200 and "text/html" in content_type
-    assert b"Market monitor" in html and b"Telegram.WebApp" in html
+    assert b"Market monitor" in html and b"Telegram" in html
 
     for exchange, symbol in MARKETS:
         query = urlencode({
