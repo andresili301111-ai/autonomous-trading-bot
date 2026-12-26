@@ -1,4 +1,4 @@
-from worker.entry import run_backtest_payload
+from entry import run_backtest_payload
 
 
 def test_worker_backtest_endpoint_runs_research_engine():

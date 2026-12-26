@@ -2,10 +2,14 @@
 
 ## Runtime boundary
 
-The Cloudflare Worker now runs the repository's Python research core using
-Cloudflare Python Workers (Pyodide). The Worker imports the contracts, CSV data
-adapter, example strategy, deterministic backtester, risk manager, analytics,
-walk-forward utilities, and integration catalog.
+The Cloudflare Worker runs the repository's Python research core using
+Cloudflare Python Workers (Pyodide). Its entry point is `src/entry.py`, beside
+the `src/autotrader` package, so the complete Python package is bundled as
+local Worker modules.
+
+The Worker imports contracts, the CSV data adapter, example strategy,
+deterministic backtester, risk manager, analytics, walk-forward utilities,
+and integration catalog.
 
 This is a research/backtesting service, not a live trading engine. It does not
 connect to an exchange, submit orders, persist account/risk state, or run an
@@ -29,15 +33,11 @@ and `slippage_rate`. Each bar must include an ISO-8601 timezone-aware
 
 ## Build and deploy
 
-The project uses the Cloudflare Python Worker toolchain:
-
 ```bash
 uv sync --group dev
 uv run pywrangler dev
 uv run pywrangler deploy
 ```
-
-Cloudflare Worker entry point: `src/worker/entry.py`.
 
 ## Deferred before paper/live trading
 

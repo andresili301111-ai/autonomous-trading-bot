@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from workers import Response, WorkerEntrypoint
 
-# Import the complete research core so it is included in the Python Worker bundle.
+# Import the complete research core from the src/ package tree.
 from autotrader import analytics, backtest, contracts, data, integrations, risk, strategies, walk_forward
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar
@@ -80,22 +80,17 @@ def run_backtest_payload(payload: dict) -> dict:
     except (TypeError, ValueError) as error:
         raise ValueError("fast_period and slow_period must be integers") from error
 
-    quantity = _decimal(payload["quantity"], "quantity")
-    initial_cash = _decimal(payload["initial_cash"], "initial_cash")
-    fee_rate = _decimal(payload["fee_rate"], "fee_rate")
-    slippage_rate = _decimal(payload["slippage_rate"], "slippage_rate")
-
     strategy = MovingAverageCross(
         symbol=symbol,
         fast_period=fast_period,
         slow_period=slow_period,
-        quantity=quantity,
+        quantity=_decimal(payload["quantity"], "quantity"),
     )
     result = BacktestEngine(
         BacktestConfig(
-            initial_cash=initial_cash,
-            fee_rate=fee_rate,
-            slippage_rate=slippage_rate,
+            initial_cash=_decimal(payload["initial_cash"], "initial_cash"),
+            fee_rate=_decimal(payload["fee_rate"], "fee_rate"),
+            slippage_rate=_decimal(payload["slippage_rate"], "slippage_rate"),
         )
     ).run(strategy, bars)
 
@@ -112,8 +107,7 @@ def run_backtest_payload(payload: dict) -> dict:
 
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
-        parsed = urlsplit(request.url)
-        path = parsed.path
+        path = urlsplit(request.url).path
         method = request.method.upper()
 
         if path == "/health" and method == "GET":
@@ -132,9 +126,11 @@ class Default(WorkerEntrypoint):
 
         if path == "/engine/capabilities" and method == "GET":
             return Response.json({
-                "research": ["csv_data_contract", "moving_average_example",
-                             "deterministic_backtesting", "risk_checks",
-                             "return_risk_analytics", "walk_forward_splits"],
+                "research": [
+                    "csv_data_contract", "moving_average_example",
+                    "deterministic_backtesting", "risk_checks",
+                    "return_risk_analytics", "walk_forward_splits",
+                ],
                 "integrations": "catalog_only_not_connected",
                 "broker_execution": "not_implemented",
                 "persistent_risk_state": "not_implemented",
@@ -148,14 +144,11 @@ class Default(WorkerEntrypoint):
                 payload = await request.json()
                 if not isinstance(payload, dict):
                     raise ValueError("request body must be a JSON object")
-                result = run_backtest_payload(payload)
-                return Response.json({"ok": True, "result": result})
+                return Response.json({"ok": True, "result": run_backtest_payload(payload)})
             except (ValueError, KeyError, TypeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
         if path == "/telegram/webhook":
-            # Keep Telegram fail-closed until a real update handler and durable
-            # idempotency store have been implemented and tested.
             return Response.json({
                 "ok": False,
                 "error": "telegram_handler_not_implemented",
