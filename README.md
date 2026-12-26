@@ -13,7 +13,7 @@ The public market-data layer has direct REST adapters for:
 - OKX Spot
 - Kraken Spot
 - Coinbase Exchange
-- Bitget Spot
+- MEXC Spot
 - KuCoin Spot
 
 All adapters normalize completed OHLCV candles to one schema, preserve the
