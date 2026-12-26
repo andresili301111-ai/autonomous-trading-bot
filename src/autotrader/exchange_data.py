@@ -13,7 +13,7 @@ INTERVAL_SECONDS = {
     "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
     "1h": 3600, "4h": 14400, "1d": 86400,
 }
-SUPPORTED_EXCHANGES = ("binance", "bybit", "okx", "kraken", "coinbase", "bitget", "kucoin")
+SUPPORTED_EXCHANGES = ("binance", "bybit", "okx", "kraken", "coinbase", "mexc", "kucoin")
 
 
 def _native(value):
@@ -60,7 +60,7 @@ def _interval_for(exchange: str, interval: str) -> str:
         "okx": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1H","4h":"4H","1d":"1Dutc"},
         "kraken": {"1m":"1","5m":"5","15m":"15","30m":"30","1h":"60","4h":"240","1d":"1440"},
         "coinbase": {"1m":"60","5m":"300","15m":"900","1h":"3600","1d":"86400"},
-        "bitget": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1H","4h":"4H","1d":"1D"},
+        "mexc": {"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1d"},
         "kucoin": {"1m":"1min","5m":"5min","15m":"15min","30m":"30min","1h":"1hour","4h":"4hour","1d":"1day"},
     }
     try:
@@ -111,14 +111,9 @@ async def fetch_exchange_klines(
     elif exchange == "coinbase":
         path = f"/products/{encoded}/candles?granularity={iv}"
         urls = [f"https://api.exchange.coinbase.com{path}"]
-    elif exchange == "bitget":
-        path_v3 = f"/api/v3/market/candles?category=SPOT&symbol={compact}&interval={iv}&limit={limit}"
-        v2_interval = {
-            "1m":"1min", "5m":"5min", "15m":"15min", "30m":"30min",
-            "1h":"1h", "4h":"4h", "1d":"1day",
-        }[interval]
-        path_v2 = f"/api/v2/spot/market/candles?symbol={compact}&granularity={v2_interval}&limit={limit}"
-        urls = [f"https://api.bitget.com{path_v3}", f"https://api.bitget.com{path_v2}"]
+    elif exchange == "mexc":
+        path = f"/api/v3/klines?symbol={compact}&interval={iv}&limit={limit}"
+        urls = [f"https://api.mexc.com{path}"]
     else:
         path = f"/api/v1/market/candles?symbol={encoded}&type={iv}"
         urls = [f"https://api.kucoin.com{path}"]
@@ -152,7 +147,7 @@ async def fetch_exchange_klines(
     duration_ms = INTERVAL_SECONDS[interval] * 1000
     candles = []
 
-    if exchange == "binance":
+    if exchange in ("binance", "mexc"):
         rows = _native(payload)
         for row in rows:
             if int(row[6]) < now_ms:
@@ -184,12 +179,6 @@ async def fetch_exchange_klines(
             if int(row[0]) * 1000 + duration_ms <= now_ms:
                 # Coinbase Exchange schema: [time, low, high, open, close, volume].
                 candles.append(_bar(symbol, row, 0, (3, 2, 1, 4, 5), "s"))
-    elif exchange == "bitget":
-        if payload.get("code") != "00000":
-            raise RuntimeError(f"Bitget rejected market-data request: {payload.get('msg', 'unknown error')}")
-        for row in payload.get("data", []):
-            if int(row[0]) + duration_ms <= now_ms:
-                candles.append(_bar(symbol, row, 0, (1, 2, 3, 4, 5)))
     else:
         if str(payload.get("code", "0")) != "200000":
             raise RuntimeError(f"KuCoin rejected market-data request: {payload.get('msg', 'unknown error')}")
