@@ -1,4 +1,4 @@
-from entry import run_backtest_payload
+from entry import _telegram_webhook_payload, run_backtest_payload
 
 
 def test_worker_backtest_endpoint_runs_research_engine():
@@ -33,3 +33,24 @@ def test_worker_backtest_requires_explicit_parameters():
         assert "missing required fields" in str(error)
     else:
         raise AssertionError("incomplete request must be rejected")
+
+
+
+def test_telegram_webhook_payload_uses_expected_secure_configuration():
+    payload = _telegram_webhook_payload("valid_secret-123")
+
+    assert payload == {
+        "url": "https://autonomous-trading-bot.fernjs44.workers.dev/telegram/webhook",
+        "secret_token": "valid_secret-123",
+        "allowed_updates": ["message", "edited_message"],
+        "drop_pending_updates": False,
+    }
+
+
+def test_telegram_webhook_payload_rejects_invalid_secret():
+    try:
+        _telegram_webhook_payload("contains spaces")
+    except ValueError as error:
+        assert "TELEGRAM_WEBHOOK_SECRET" in str(error)
+    else:
+        raise AssertionError("invalid Telegram webhook secret must be rejected")
