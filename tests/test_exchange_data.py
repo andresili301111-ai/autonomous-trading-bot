@@ -10,7 +10,8 @@ from autotrader.exchange_data import (
 
 def test_public_exchange_adapters_are_explicitly_listed():
     assert SUPPORTED_EXCHANGES == (
-        "kraken", "coinbase", "mexc", "kucoin", "bitstamp", "gemini", "cryptocom"
+        "binance", "bybit", "okx", "kraken", "coinbase", "mexc", "kucoin",
+        "bitstamp", "gemini", "cryptocom",
     )
 
 
