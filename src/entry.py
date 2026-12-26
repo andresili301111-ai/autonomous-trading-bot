@@ -409,10 +409,6 @@ class Default(WorkerEntrypoint):
                 if not telegram_response.ok:
                     await self.env.DB.prepare("DELETE FROM telegram_updates WHERE update_id = ?").bind(update_id).run()
                     return Response.json({"ok": False, "error": "telegram_api_unavailable"}, status=503)
-                telegram_result = await telegram_response.json()
-                if not telegram_result.get("ok"):
-                    await self.env.DB.prepare("DELETE FROM telegram_updates WHERE update_id = ?").bind(update_id).run()
-                    return Response.json({"ok": False, "error": "telegram_message_failed"}, status=503)
             return Response.json({"ok": True})
 
         return Response.json({"ok": False, "error": "not_found"}, status=404)
