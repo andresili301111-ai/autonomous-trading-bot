@@ -70,7 +70,7 @@ function renderLogin(message = "") {
     <main class="auth-shell">
       <div class="auth-layout">
         <section class="auth-context" aria-label="System information">
-          <div class="auth-wordmark"><span class="auth-wordmark-line"></span><span>AUTONOMOUS TRADING BOT</span><span class="auth-wordmark-version">PRIVATE DEPLOYMENT</span></div>
+          <div class="auth-wordmark"><span class="auth-wordmark-line"></span><span>autonomous-trading-bot</span><span class="auth-wordmark-version">PRIVATE DEPLOYMENT</span></div>
           <div class="auth-context-main">
             <div class="auth-index"><span>ACCESS CONTROL</span><span>01 — 01</span></div>
             <h1>Research infrastructure.<br><em>Under your control.</em></h1>
@@ -90,7 +90,7 @@ function renderLogin(message = "") {
           <div class="auth-context-footer"><span>RESEARCH FIRST</span><span>EXECUTION DISABLED</span><span>NO SYNTHETIC MARKET DATA</span></div>
         </section>
         <section class="auth-panel" aria-labelledby="auth-title">
-          <div class="auth-panel-top"><span class="auth-panel-label">SECURE WORKSPACE</span><span class="auth-status"><i></i> GATEWAY READY</span></div>
+          <div class="auth-panel-top"><span class="auth-panel-label">SECURE WORKSPACE</span><span class="auth-status"><i></i> PASSWORD REQUIRED</span></div>
           <div class="auth-form-wrap">
             <div class="auth-lock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 10V7a5 5 0 0 1 10 0v3" /><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M12 14v3"/></svg></div>
             <div class="auth-eyebrow">IDENTITY VERIFICATION</div>
