@@ -3,10 +3,11 @@
 ## Scope
 
 This increment adds deterministic, venue-neutral pre-trade checks, stop-distance
-position sizing, and return-series analytics. It does not enable shorting,
-leverage, broker routing, or live orders. All monetary values are assumed to be
-in one account currency and all multipliers/cost estimates must be supplied by
-the caller.
+position sizing, return-series analytics, volume-limited simulated partial
+fills, and chronological walk-forward window generation. It does not enable
+shorting, leverage, broker routing, or live orders. All monetary values are
+assumed to be in one account currency and all multipliers/cost estimates must
+be supplied by the caller.
 
 ## Components and data flow
 
@@ -15,10 +16,15 @@ the caller.
 3. `RiskManager.evaluate` checks loss/drawdown state, order notional,
    resulting position notional, open-position count, and long-only reductions.
 4. Only an approved intent may be passed to a simulator/execution adapter.
-5. The backtest equity curve is passed to `calculate_return_risk_metrics`
+5. The backtest engine fills intents no earlier than the next bar open. When
+   `max_participation_rate` is set, fills are capped by bar volume and
+   unfilled quantity carries forward deterministically.
+6. The backtest equity curve is passed to `calculate_return_risk_metrics`
    for volatility, Sharpe, Sortino, historical VaR/CVaR, and drawdown.
-6. `size_position_by_stop` computes a risk-budget quantity rounded down to
+7. `size_position_by_stop` computes a risk-budget quantity rounded down to
    the supplied lot step. It does not guarantee a maximum realized loss.
+8. `walk_forward_splits` yields rolling or anchored chronological train/test
+   windows. It does not train models or optimize strategy parameters.
 
 ## Trading state policy
 
@@ -36,17 +42,19 @@ risk service must persist and reconcile account state before enabling execution.
 - The first version supports a single account currency and long-only exposure.
 - Contract multiplier, mark price, fee/slippage estimates, lot step, and stop
   are explicit inputs. There is no assumed venue precision or margin model.
+- Bar-volume participation is a coarse deterministic cap, not an order-book
+  simulation. It does not model queue priority, hidden liquidity, or impact.
 - A stop can gap or fail to execute. The risk budget is an estimate.
 - VaR/CVaR are historical estimates and are not tail-loss guarantees.
 - Risk checks are deterministic and contain no LLM or strategy mutation.
 
 ## Deferred integrations
 
-Partial fills, market impact, funding/borrow, corporate actions, exchange
-calendars, intrabar order execution, multi-symbol portfolio netting, margin,
-multi-currency conversion, durable idempotency, broker-key revocation, and
-paper trading require additional domain contracts and/or venue specifications.
-They are not represented as implemented by this module.
+Market impact, funding/borrow, corporate actions, exchange calendars, intrabar
+order execution, multi-symbol portfolio netting, margin, multi-currency
+conversion, durable idempotency, broker-key revocation, complete walk-forward
+optimization/reporting, and paper trading require additional domain contracts
+and/or venue specifications. They are not represented as implemented here.
 
 ## Upstream design review
 
