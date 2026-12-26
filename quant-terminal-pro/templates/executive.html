@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Executive Snapshot - Quant Terminal</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="with-sidebar" data-sidebar-pinned="1" data-refresh="{{ refresh_seconds }}">
+{% include 'sidebar.html' %}
+<div class="app-shell">
+  <header class="topbar">
+    <div>
+      <div class="wordmark">QUANT <span>EXECUTIVE</span></div>
+      <div class="subtitle">Financial command layer for connected trading bots.</div>
+    </div>
+    <div class="top-actions">
+      <select id="executiveBotSelect" class="terminal-select">
+        {% for bot in bots %}
+        <option value="{{ bot.key }}">{{ bot.label }}</option>
+        {% endfor %}
+      </select>
+      <button class="terminal-btn" id="refreshExecutive">Refresh</button>
+      <div class="sync-status"><span class="pulse"></span><span id="execSyncTime">connecting…</span></div>
+    </div>
+  </header>
+
+  <main class="wrap executive-wrap">
+    <section class="section-head">
+      <span>Executive Snapshot</span>
+      <small>Portfolio KPIs, source freshness, exposure, and drill-down entry points.</small>
+    </section>
+
+    <section class="exec-grid" id="execKpis"></section>
+
+    <section class="exec-layout">
+      <article class="exec-panel">
+        <div class="panel-title">Exposure</div>
+        <div class="exposure-bars" id="execExposure"></div>
+      </article>
+      <article class="exec-panel">
+        <div class="panel-title">Data Sources</div>
+        <div class="source-list" id="execSources"></div>
+      </article>
+      <article class="exec-panel">
+        <div class="panel-title">Drill Down</div>
+        <div class="drill-list" id="execDrilldowns"></div>
+      </article>
+    </section>
+  </main>
+</div>
+<script src="{{ url_for('static', filename='sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='executive.js') }}"></script>
+</body>
+</html>
