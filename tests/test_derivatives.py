@@ -6,6 +6,8 @@ from autotrader.derivatives import (
     InverseFuture,
     LinearFuture,
     accrued_borrow_interest,
+    american_option_crr,
+    implied_volatility_black_scholes_merton,
     OptionRight,
     PositionSide,
     aggregate_option_greeks,
@@ -93,3 +95,41 @@ def test_option_greeks_aggregate_long_and_short_positions_and_stress():
 def test_option_greeks_reject_missing_or_invalid_inputs():
     with pytest.raises(ValueError, match="invalid option position"):
         aggregate_option_greeks([{"quantity": 1, "multiplier": 1}])
+
+
+
+def test_american_call_without_dividends_converges_to_european_bsm():
+    american = american_option_crr(100, 100, 1, 0.2, 0.05, 0.0, "call", steps=400)
+    european = black_scholes_merton(100, 100, 1, 0.2, 0.05, 0.0, "call")
+    assert isclose(american.price, european.price, abs_tol=0.03)
+    assert american.delta > 0
+    assert american.gamma > 0
+    assert american.vega > 0
+    assert american.steps == 400
+
+
+def test_american_put_captures_early_exercise_value():
+    american = american_option_crr(100, 100, 1, 0.2, 0.08, 0.0, "put", steps=300)
+    european = black_scholes_merton(100, 100, 1, 0.2, 0.08, 0.0, "put")
+    assert american.price >= european.price
+    assert american.price > 0
+
+
+@pytest.mark.parametrize("steps", [True, 0, 24, 401])
+def test_american_tree_rejects_invalid_step_counts(steps):
+    with pytest.raises(ValueError, match="steps"):
+        american_option_crr(100, 100, 1, 0.2, 0.05, 0, "call", steps=steps)
+
+
+@pytest.mark.parametrize("right", ["call", "put"])
+def test_bsm_implied_volatility_round_trip(right):
+    market_price = black_scholes_merton(120, 110, 0.8, 0.47, 0.03, 0.01, right).price
+    solved = implied_volatility_black_scholes_merton(
+        market_price, 120, 110, 0.8, 0.03, 0.01, right
+    )
+    assert isclose(solved, 0.47, rel_tol=1e-8)
+
+
+def test_bsm_implied_volatility_rejects_arbitrage_violating_quote():
+    with pytest.raises(ValueError, match="no-arbitrage"):
+        implied_volatility_black_scholes_merton(200, 100, 100, 1, 0.05, 0, "call")
