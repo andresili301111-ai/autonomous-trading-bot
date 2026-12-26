@@ -8,8 +8,6 @@ not generate synthetic prices, simulated fills, or pretend order confirmations.
 
 The current REST adapters target:
 
-- Binance Spot
-- Bybit Spot
 - OKX Spot
 - Kraken Spot
 - Coinbase Exchange
@@ -18,6 +16,8 @@ The current REST adapters target:
 - Bitstamp
 - Gemini
 - Crypto.com Exchange
+- Gate.io Spot
+- Bitfinex Spot
 
 A deployment smoke test calls the actual Worker endpoints and verifies that
 each provider returns real completed OHLCV candles, chronological timestamps,
@@ -25,6 +25,10 @@ and positive prices. If an upstream exchange blocks the Worker or fails, the
 adapter returns an error; it never replaces the missing response with fake
 data. Supported intervals are 1m, 5m, 15m, 30m, 1h, 4h and 1d where the venue
 supports them. Symbol formats differ by exchange.
+
+Binance, Bybit and Deribit were excluded from the active provider registry after
+the deployed Worker received geo/WAF denials from those services. They are not
+reported as connected or substituted with another venue's data.
 
 These are public market-data integrations over REST. Persistent WebSocket
 streams and authenticated exchange-account connections are not yet
@@ -80,8 +84,6 @@ account mode are loaded from the relevant venue.
 
 Additional endpoints:
 
-- GET /derivatives/markets?exchange=deribit&currency=BTC&kind=option&limit=100
-- GET /derivatives/markets?exchange=deribit&currency=BTC&kind=future&limit=100
 - GET /derivatives/markets?exchange=okx&kind=option&family=BTC-USD&limit=100
 - GET /derivatives/markets?exchange=okx&kind=future&family=BTC-USD&limit=100
 - GET /derivatives/markets?exchange=okx&kind=perpetual&family=BTC-USDT&limit=100
@@ -100,7 +102,7 @@ presented as live execution, and the live order router remains disabled.
 
 - GET /health — service and configuration status.
 - GET /engine/capabilities — implemented capabilities.
-- GET /market-data/providers — public market-data adapters.
+- GET /market-data/providers — public market-data adapters (ten configured venues; availability is checked by live smoke tests).
 - GET /market-data/klines?exchange=bybit&symbol=BTCUSDT&interval=1m&limit=100 — live public OHLCV.
 - GET /api/market-data?exchange=binance&symbol=BTCUSDT&interval=1m&limit=100 — same market data, owner-authenticated for Mini App use.
 - GET /api/overview — owner-authenticated service and connection status.
