@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import hmac
+import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
+from pyodide.http import pyfetch
 from workers import Response, WorkerEntrypoint
 
-# Import the complete research core from the src/ package tree.
-from autotrader import analytics, backtest, contracts, data, integrations, risk, strategies, walk_forward
+from autotrader import analytics, backtest, contracts, data, integrations, market_data, paper, risk, strategies, walk_forward
 from autotrader.backtest import BacktestConfig, BacktestEngine
-from autotrader.contracts import Bar
-from autotrader.strategies import MovingAverageCross
+from autotrader.contracts import Bar, OrderIntent, Side
+from autotrader.market_data import fetch_binance_klines
+from autotrader.paper import initial_paper_state, process_paper_bar, validate_paper_config
+from autotrader.risk import RiskLimits, RiskManager, RiskSnapshot
 
 
 def _decimal(value: object, field: str) -> Decimal:
@@ -34,6 +39,22 @@ def _json_safe(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_json_safe(item) for item in value]
     return value
+
+
+def _field(value: object, name: str):
+    try:
+        return value[name]
+    except (TypeError, KeyError, AttributeError):
+        return getattr(value, name)
+
+
+async def _first(db, sql: str, *params):
+    return await db.prepare(sql).bind(*params).first()
+
+
+async def _all(db, sql: str, *params):
+    result = await db.prepare(sql).bind(*params).all()
+    return list(_field(result, "results"))
 
 
 def run_backtest_payload(payload: dict) -> dict:
@@ -80,7 +101,7 @@ def run_backtest_payload(payload: dict) -> dict:
     except (TypeError, ValueError) as error:
         raise ValueError("fast_period and slow_period must be integers") from error
 
-    strategy = MovingAverageCross(
+    strategy = strategies.MovingAverageCross(
         symbol=symbol,
         fast_period=fast_period,
         slow_period=slow_period,
@@ -105,9 +126,64 @@ def run_backtest_payload(payload: dict) -> dict:
     }
 
 
+async def _tick_paper_session(db, session_id: str) -> dict:
+    row = await _first(
+        db,
+        "SELECT id, symbol, config_json, state_json, status FROM paper_sessions WHERE id = ?",
+        session_id,
+    )
+    if row is None:
+        raise KeyError("paper session not found")
+    if _field(row, "status") != "running":
+        return {"session_id": session_id, "status": _field(row, "status"), "processed_bars": 0}
+
+    config = json.loads(_field(row, "config_json"))
+    state = json.loads(_field(row, "state_json"))
+    limit = min(max(int(config["slow_period"]) + 4, 10), 1000)
+    bars = await fetch_binance_klines(
+        config["symbol"], config["interval"], limit=limit, closed_only=True
+    )
+
+    processed = 0
+    events: list[dict] = []
+    for bar in bars:
+        last_timestamp = state.get("last_bar_timestamp")
+        if last_timestamp and bar.timestamp.isoformat() <= last_timestamp:
+            continue
+        state, bar_events = process_paper_bar(state, bar, config)
+        processed += 1
+        for event in bar_events:
+            event = {**event, "timestamp": bar.timestamp.isoformat(), "symbol": bar.symbol}
+            events.append(event)
+            if event["type"] == "fill":
+                await db.prepare(
+                    "INSERT INTO paper_fills (session_id, timestamp, symbol, side, quantity, price, fee, reason) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                ).bind(
+                    session_id, event["timestamp"], event["symbol"], event["side"],
+                    event["quantity"], event["price"], event["fee"], event["reason"],
+                ).run()
+
+    if processed:
+        now = datetime.now(timezone.utc).isoformat()
+        await db.prepare(
+            "UPDATE paper_sessions SET state_json = ?, updated_at = ? WHERE id = ?"
+        ).bind(json.dumps(state), now, session_id).run()
+
+    return {
+        "session_id": session_id,
+        "status": "running",
+        "processed_bars": processed,
+        "events": events,
+        "state": state,
+        "trading_enabled": False,
+    }
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
-        path = urlsplit(request.url).path
+        parsed = urlsplit(request.url)
+        path = parsed.path
         method = request.method.upper()
 
         if path == "/health" and method == "GET":
@@ -116,10 +192,10 @@ class Default(WorkerEntrypoint):
                 "service": "autonomous-trading-bot",
                 "runtime": "cloudflare-python-workers",
                 "research_core_loaded": True,
-                "modules": [
-                    "contracts", "data", "strategies", "backtest",
-                    "risk", "analytics", "walk_forward", "integrations",
-                ],
+                "persistent_state": "d1",
+                "market_data": "public_binance_spot",
+                "paper_trading": "enabled_when_session_configured",
+                "telegram": "webhook_requires_secrets",
                 "trading_enabled": False,
                 "live_execution": "not_implemented",
             })
@@ -127,13 +203,12 @@ class Default(WorkerEntrypoint):
         if path == "/engine/capabilities" and method == "GET":
             return Response.json({
                 "research": [
-                    "csv_data_contract", "moving_average_example",
-                    "deterministic_backtesting", "risk_checks",
-                    "return_risk_analytics", "walk_forward_splits",
+                    "deterministic_backtesting", "risk_checks", "return_risk_analytics",
+                    "walk_forward_splits", "public_binance_ohlcv",
                 ],
-                "integrations": "catalog_only_not_connected",
+                "paper_trading": ["persistent_sessions", "scheduled_market_ticks", "risk_gated_simulated_fills"],
+                "telegram": ["webhook", "status_commands", "update_deduplication"],
                 "broker_execution": "not_implemented",
-                "persistent_risk_state": "not_implemented",
                 "trading_enabled": False,
             })
 
@@ -148,11 +223,191 @@ class Default(WorkerEntrypoint):
             except (ValueError, KeyError, TypeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
+        if path == "/market-data/klines" and method == "GET":
+            query = parse_qs(parsed.query)
+            symbol = query.get("symbol", [""])[0].upper()
+            interval = query.get("interval", ["1m"])[0]
+            try:
+                limit = int(query.get("limit", ["100"])[0])
+                bars = await fetch_binance_klines(symbol, interval, limit, closed_only=True)
+                return Response.json({
+                    "ok": True,
+                    "provider": "binance_spot_public",
+                    "symbol": symbol,
+                    "interval": interval,
+                    "count": len(bars),
+                    "bars": _json_safe([
+                        {
+                            "timestamp": bar.timestamp,
+                            "open": bar.open, "high": bar.high, "low": bar.low,
+                            "close": bar.close, "volume": bar.volume,
+                        } for bar in bars
+                    ]),
+                    "trading_enabled": False,
+                })
+            except (ValueError, RuntimeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=502)
+
+        if path == "/risk/evaluate" and method == "POST":
+            try:
+                payload = await request.json()
+                limits = RiskLimits(
+                    max_order_notional=_decimal(payload["limits"]["max_order_notional"], "max_order_notional"),
+                    max_position_notional=_decimal(payload["limits"]["max_position_notional"], "max_position_notional"),
+                    max_daily_loss_fraction=_decimal(payload["limits"]["max_daily_loss_fraction"], "max_daily_loss_fraction"),
+                    max_drawdown_fraction=_decimal(payload["limits"]["max_drawdown_fraction"], "max_drawdown_fraction"),
+                    max_open_positions=int(payload["limits"]["max_open_positions"]),
+                )
+                snapshot = RiskSnapshot(
+                    equity=_decimal(payload["snapshot"]["equity"], "equity"),
+                    day_start_equity=_decimal(payload["snapshot"]["day_start_equity"], "day_start_equity"),
+                    peak_equity=_decimal(payload["snapshot"]["peak_equity"], "peak_equity"),
+                    current_position_quantity=_decimal(payload["snapshot"]["current_position_quantity"], "current_position_quantity"),
+                    mark_price=_decimal(payload["snapshot"]["mark_price"], "mark_price"),
+                    open_positions_count=int(payload["snapshot"]["open_positions_count"]),
+                    contract_multiplier=_decimal(payload["snapshot"]["contract_multiplier"], "contract_multiplier"),
+                )
+                intent = OrderIntent(
+                    symbol=str(payload["intent"]["symbol"]),
+                    side=Side(payload["intent"]["side"]),
+                    quantity=_decimal(payload["intent"]["quantity"], "quantity"),
+                    reason=str(payload["intent"]["reason"]),
+                )
+                decision = RiskManager(limits).evaluate(intent, snapshot)
+                return Response.json({
+                    "ok": True, "allowed": decision.allowed,
+                    "state": decision.state.value, "reason": decision.reason,
+                    "trading_enabled": False,
+                })
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path == "/paper/sessions" and method == "POST":
+            try:
+                config = validate_paper_config(await request.json())
+                session_id = str(uuid4())
+                now = datetime.now(timezone.utc).isoformat()
+                state = initial_paper_state(config)
+                await self.env.DB.prepare(
+                    "INSERT INTO paper_sessions (id, symbol, config_json, state_json, status, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'running', ?, ?)"
+                ).bind(
+                    session_id, config["symbol"], json.dumps(config),
+                    json.dumps(state), now, now,
+                ).run()
+                return Response.json({
+                    "ok": True, "session_id": session_id, "status": "running",
+                    "symbol": config["symbol"], "interval": config["interval"],
+                    "next_step": "The session will process closed candles on the minute schedule.",
+                    "trading_enabled": False,
+                }, status=201)
+            except (ValueError, TypeError, KeyError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
+        if path.startswith("/paper/sessions/"):
+            parts = path.strip("/").split("/")
+            if len(parts) not in (3, 4):
+                return Response.json({"ok": False, "error": "not_found"}, status=404)
+            session_id = parts[2]
+            if len(parts) == 4 and parts[3] == "tick" and method == "POST":
+                try:
+                    return Response.json({"ok": True, **(await _tick_paper_session(self.env.DB, session_id))})
+                except KeyError as error:
+                    return Response.json({"ok": False, "error": str(error)}, status=404)
+                except (ValueError, RuntimeError) as error:
+                    return Response.json({"ok": False, "error": str(error)}, status=502)
+            if len(parts) == 4 and parts[3] in ("pause", "resume", "stop") and method == "POST":
+                status = {"pause": "paused", "resume": "running", "stop": "stopped"}[parts[3]]
+                result = await self.env.DB.prepare(
+                    "UPDATE paper_sessions SET status = ?, updated_at = ? WHERE id = ?"
+                ).bind(status, datetime.now(timezone.utc).isoformat(), session_id).run()
+                row = await _first(self.env.DB, "SELECT id FROM paper_sessions WHERE id = ?", session_id)
+                if row is None:
+                    return Response.json({"ok": False, "error": "paper session not found"}, status=404)
+                return Response.json({"ok": True, "session_id": session_id, "status": status, "trading_enabled": False})
+            if len(parts) == 3 and method == "GET":
+                row = await _first(
+                    self.env.DB,
+                    "SELECT id, symbol, state_json, status, created_at, updated_at FROM paper_sessions WHERE id = ?",
+                    session_id,
+                )
+                if row is None:
+                    return Response.json({"ok": False, "error": "paper session not found"}, status=404)
+                state = json.loads(_field(row, "state_json"))
+                return Response.json({
+                    "ok": True, "session_id": session_id, "symbol": _field(row, "symbol"),
+                    "status": _field(row, "status"), "state": state,
+                    "created_at": _field(row, "created_at"), "updated_at": _field(row, "updated_at"),
+                    "trading_enabled": False,
+                })
+
         if path == "/telegram/webhook":
-            return Response.json({
-                "ok": False,
-                "error": "telegram_handler_not_implemented",
-                "trading_enabled": False,
-            }, status=503)
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            secret = getattr(self.env, "TELEGRAM_WEBHOOK_SECRET", None)
+            token = getattr(self.env, "TELEGRAM_BOT_TOKEN", None)
+            if not secret or not token:
+                return Response.json({"ok": False, "error": "telegram_secrets_not_configured"}, status=503)
+            supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token") or ""
+            if not hmac.compare_digest(str(supplied), str(secret)):
+                return Response.json({"ok": False, "error": "unauthorized"}, status=401)
+            try:
+                update = await request.json()
+                update_id = str(int(update["update_id"]))
+            except (ValueError, TypeError, KeyError):
+                return Response.json({"ok": False, "error": "invalid_telegram_update"}, status=400)
+            existing = await _first(
+                self.env.DB, "SELECT update_id FROM telegram_updates WHERE update_id = ?", update_id
+            )
+            if existing is not None:
+                return Response.json({"ok": True, "duplicate": True})
+            message = update.get("message") or update.get("edited_message") or {}
+            chat = message.get("chat") or {}
+            chat_id = chat.get("id")
+            text = str(message.get("text") or "").strip().split(" ", 1)[0].lower()
+            reply = None
+            if chat_id is not None:
+                if text in ("/start", "/help"):
+                    reply = (
+                        "Autonomous Trading Bot\n"
+                        "Research and paper-trading monitor. No real orders are enabled.\n"
+                        "/status — service and paper sessions\n"
+                        "/help — this message"
+                    )
+                elif text == "/status":
+                    count_row = await _first(
+                        self.env.DB,
+                        "SELECT COUNT(*) AS count FROM paper_sessions WHERE status = 'running'",
+                    )
+                    reply = (
+                        "Service: online\n"
+                        f"Running paper sessions: {_field(count_row, 'count')}\n"
+                        "Live trading: disabled"
+                    )
+                else:
+                    reply = "Unknown command. Use /help. Real trading is disabled."
+                telegram_response = await pyfetch(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                    body=json.dumps({"chat_id": chat_id, "text": reply}),
+                )
+                if not telegram_response.ok:
+                    return Response.json({"ok": False, "error": "telegram_api_unavailable"}, status=503)
+                telegram_result = await telegram_response.json()
+                if not telegram_result.get("ok"):
+                    return Response.json({"ok": False, "error": "telegram_message_failed"}, status=503)
+            await self.env.DB.prepare(
+                "INSERT OR IGNORE INTO telegram_updates (update_id, processed_at) VALUES (?, ?)"
+            ).bind(update_id, datetime.now(timezone.utc).isoformat()).run()
+            return Response.json({"ok": True})
 
         return Response.json({"ok": False, "error": "not_found"}, status=404)
+
+    async def scheduled(self, controller, env, ctx):
+        rows = await _all(
+            env.DB,
+            "SELECT id FROM paper_sessions WHERE status = 'running' ORDER BY created_at LIMIT 25",
+        )
+        for row in rows:
+            await _tick_paper_session(env.DB, str(_field(row, "id")))
