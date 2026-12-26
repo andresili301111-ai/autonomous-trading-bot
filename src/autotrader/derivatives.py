@@ -93,6 +93,123 @@ def black76(
     return Black76Result(price, delta, gamma, vega, theta, rho, d1, d2)
 
 
+@dataclass(frozen=True, slots=True)
+class BlackScholesResult:
+    price: float
+    delta: float
+    gamma: float
+    vega: float
+    theta_per_year: float
+    rho: float
+    d1: float
+    d2: float
+
+
+def black_scholes_merton(
+    spot: float,
+    strike: float,
+    time_to_expiry_years: float,
+    volatility: float,
+    risk_free_rate: float,
+    dividend_yield: float,
+    right: OptionRight | str,
+) -> BlackScholesResult:
+    """European option on spot with continuous dividend/carry yield."""
+    _positive("spot", spot)
+    _positive("strike", strike)
+    _positive("time_to_expiry_years", time_to_expiry_years)
+    _positive("volatility", volatility)
+    if not isfinite(risk_free_rate) or not isfinite(dividend_yield):
+        raise ValueError("rates must be finite")
+    right = OptionRight(right)
+    root_t = sqrt(time_to_expiry_years)
+    sigma_root_t = volatility * root_t
+    d1 = (
+        log(spot / strike)
+        + (risk_free_rate - dividend_yield + 0.5 * volatility**2) * time_to_expiry_years
+    ) / sigma_root_t
+    d2 = d1 - sigma_root_t
+    discount_r = exp(-risk_free_rate * time_to_expiry_years)
+    discount_q = exp(-dividend_yield * time_to_expiry_years)
+    density = _pdf(d1)
+    common_theta = -spot * discount_q * density * volatility / (2.0 * root_t)
+    if right is OptionRight.CALL:
+        price = spot * discount_q * _cdf(d1) - strike * discount_r * _cdf(d2)
+        delta = discount_q * _cdf(d1)
+        theta = common_theta + dividend_yield * spot * discount_q * _cdf(d1) - risk_free_rate * strike * discount_r * _cdf(d2)
+        rho = strike * time_to_expiry_years * discount_r * _cdf(d2)
+    else:
+        price = strike * discount_r * _cdf(-d2) - spot * discount_q * _cdf(-d1)
+        delta = discount_q * (_cdf(d1) - 1.0)
+        theta = common_theta - dividend_yield * spot * discount_q * _cdf(-d1) + risk_free_rate * strike * discount_r * _cdf(-d2)
+        rho = -strike * time_to_expiry_years * discount_r * _cdf(-d2)
+    gamma = discount_q * density / (spot * sigma_root_t)
+    vega = spot * discount_q * density * root_t
+    return BlackScholesResult(price, delta, gamma, vega, theta, rho, d1, d2)
+
+
+@dataclass(frozen=True, slots=True)
+class OptionGreeksExposure:
+    delta: float
+    gamma: float
+    vega: float
+    theta_per_day: float
+    rho: float
+
+
+def aggregate_option_greeks(positions: list[dict]) -> OptionGreeksExposure:
+    """Aggregate provider/model Greeks using signed quantity and contract multiplier.
+
+    Each position must supply quantity (positive long, negative short), multiplier,
+    delta, gamma, vega, theta_per_year and rho. Greeks retain their model units.
+    """
+    totals = {"delta": 0.0, "gamma": 0.0, "vega": 0.0, "theta_per_year": 0.0, "rho": 0.0}
+    if not positions:
+        raise ValueError("at least one option position is required")
+    for index, position in enumerate(positions):
+        try:
+            quantity = float(position["quantity"])
+            multiplier = float(position["multiplier"])
+            if not isfinite(quantity) or quantity == 0:
+                raise ValueError("quantity must be finite and non-zero")
+            _positive("multiplier", multiplier)
+            for greek in ("delta", "gamma", "vega", "theta_per_year", "rho"):
+                value = float(position[greek])
+                if not isfinite(value):
+                    raise ValueError(f"{greek} must be finite")
+                totals[greek] += quantity * multiplier * value
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"invalid option position at index {index}: {error}") from error
+    return OptionGreeksExposure(
+        delta=totals["delta"],
+        gamma=totals["gamma"],
+        vega=totals["vega"],
+        theta_per_day=totals["theta_per_year"] / 365.0,
+        rho=totals["rho"],
+    )
+
+
+def second_order_option_stress_pnl(
+    exposure: OptionGreeksExposure,
+    underlying_change: float,
+    volatility_change: float,
+    elapsed_days: float,
+    rate_change: float = 0.0,
+) -> float:
+    """Local Greek approximation; not a full repricing or liquidation estimate."""
+    values = (underlying_change, volatility_change, rate_change)
+    if any(not isfinite(value) for value in values):
+        raise ValueError("stress shocks must be finite")
+    _positive("elapsed_days", elapsed_days, allow_zero=True)
+    return (
+        exposure.delta * underlying_change
+        + 0.5 * exposure.gamma * underlying_change**2
+        + exposure.vega * volatility_change
+        + exposure.theta_per_day * elapsed_days
+        + exposure.rho * rate_change
+    )
+
+
 def implied_volatility_black76(
     market_price: float,
     forward: float,
