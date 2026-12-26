@@ -39,3 +39,9 @@ def test_symbol_normalization_is_explicit(symbol, expected):
 def test_interval_seconds_match_real_candle_durations():
     assert INTERVAL_SECONDS["1m"] == 60
     assert INTERVAL_SECONDS["1d"] == 86400
+
+def test_coinbase_rejects_unsupported_thirty_minute_and_four_hour_candles():
+    with pytest.raises(ValueError, match="does not support"):
+        _interval_for("coinbase", "30m")
+    with pytest.raises(ValueError, match="does not support"):
+        _interval_for("coinbase", "4h")
