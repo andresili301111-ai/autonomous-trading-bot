@@ -158,11 +158,10 @@ async def fetch_okx_derivatives_catalogue(
         families = sorted(set(families))
 
         instruments = []
-        for offset in range(0, len(families), 5):
-            batch = families[offset:offset + 5]
+        if inst_type in ("FUTURES", "SWAP"):
+            # EEA accepts the unfiltered public catalogue for these product types.
             instrument_payload = await get_json(
-                "/api/v5/public/instruments",
-                {"instType": inst_type, "instFamily": ",".join(batch)},
+                "/api/v5/public/instruments", {"instType": inst_type}
             )
             rows = instrument_payload.get("data")
             if not isinstance(rows, list):
@@ -171,6 +170,20 @@ async def fetch_okx_derivatives_catalogue(
                 row for row in rows
                 if isinstance(row, dict) and row.get("instId")
             )
+        else:
+            # OPTION requires instFamily; the EEA endpoint rejects comma-separated families.
+            for family in families:
+                instrument_payload = await get_json(
+                    "/api/v5/public/instruments",
+                    {"instType": inst_type, "instFamily": family},
+                )
+                rows = instrument_payload.get("data")
+                if not isinstance(rows, list):
+                    raise RuntimeError(f"OKX returned an invalid instruments collection for {inst_type}")
+                instruments.extend(
+                    row for row in rows
+                    if isinstance(row, dict) and row.get("instId")
+                )
 
         ticker_by_id = {}
         if families:
