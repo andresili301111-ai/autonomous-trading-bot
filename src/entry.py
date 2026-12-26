@@ -241,6 +241,33 @@ class Default(WorkerEntrypoint):
             except PermissionError as error:
                 return Response.json({"ok": False, "error": str(error)}, status=401)
 
+        if path == "/api/sessions/control" and method == "POST":
+            try:
+                _authorize_mini_app(request, self.env)
+                payload = await request.json()
+                action = str(payload.get("action", ""))
+                statuses = {
+                    "pause": ("paused", ("running",)),
+                    "resume": ("running", ("paused",)),
+                    "stop": ("stopped", ("running", "paused")),
+                }
+                if action not in statuses:
+                    return Response.json({"ok": False, "error": "action must be pause, resume or stop"}, status=400)
+                next_status, previous_statuses = statuses[action]
+                placeholders = ",".join("?" for _ in previous_statuses)
+                result = await self.env.DB.prepare(
+                    f"UPDATE paper_sessions SET status = ?, updated_at = ? WHERE status IN ({placeholders})"
+                ).bind(next_status, datetime.now(timezone.utc).isoformat(), *previous_statuses).run()
+                changed = int(_field(_field(result, "meta"), "changes"))
+                return Response.json({
+                    "ok": True, "action": action, "changed_sessions": changed,
+                    "status": next_status, "execution": "paper_only",
+                })
+            except PermissionError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=401)
+            except (ValueError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+
         if path == "/api/market-data" and method == "GET":
             try:
                 _authorize_mini_app(request, self.env)
@@ -531,6 +558,21 @@ class Default(WorkerEntrypoint):
                 if not telegram_response.ok:
                     raise RuntimeError("Telegram API returned a non-success status")
                 if command == "/start":
+                    await pyfetch(
+                        f"https://api.telegram.org/bot{token}/setMyCommands",
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                        body=json.dumps({"commands": [
+                            {"command": "start", "description": "Open private market monitor"},
+                            {"command": "app", "description": "Open mini app"},
+                            {"command": "status", "description": "Service status"},
+                            {"command": "markets", "description": "Connected exchanges"},
+                            {"command": "pause", "description": "Pause paper sessions"},
+                            {"command": "resume", "description": "Resume paper sessions"},
+                            {"command": "stop", "description": "Stop paper sessions"},
+                            {"command": "help", "description": "Show commands"},
+                        ]}),
+                    )
                     await pyfetch(
                         f"https://api.telegram.org/bot{token}/setChatMenuButton",
                         method="POST",
