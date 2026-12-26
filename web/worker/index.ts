@@ -29,7 +29,7 @@ async function verifyOwner(request: Request, env: Env): Promise<string | null> {
   const owner = env.OWNER_EMAIL?.trim().toLowerCase();
   const assertion = request.headers.get("cf-access-jwt-assertion");
   if (!team || !audience || !owner || !assertion) return null;
-  if (!/^[a-z0-9-]+\\.cloudflareaccess\\.com$/i.test(team)) return null;
+  if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/i.test(team)) return null;
   const issuer = "https://" + team;
   try {
     const jwks = createRemoteJWKSet(new URL(issuer + "/cdn-cgi/access/certs"));
