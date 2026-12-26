@@ -3,14 +3,18 @@ from math import isclose
 import pytest
 
 from autotrader.derivatives import (
+    BlackScholesResult,
     InverseFuture,
     LinearFuture,
     accrued_borrow_interest,
     OptionRight,
     PositionSide,
+    aggregate_option_greeks,
     annualized_basis,
+    black_scholes_merton,
     black76,
     implied_volatility_black76,
+    second_order_option_stress_pnl,
     isolated_liquidation_buffer,
 )
 
@@ -66,3 +70,27 @@ def test_inverse_future_pnl_is_settled_in_base_currency():
 
 def test_margin_borrow_interest_uses_explicit_rate_and_elapsed_time():
     assert isclose(accrued_borrow_interest(1000, 0.12, 30), 1000 * 0.12 * 30 / 365)
+
+def test_black_scholes_merton_matches_standard_atm_call_reference():
+    result = black_scholes_merton(100, 100, 1, 0.2, 0.05, 0.0, "call")
+    assert isclose(result.price, 10.4505835722, rel_tol=1e-8)
+    assert 0 < result.delta < 1
+    assert result.gamma > 0 and result.vega > 0
+    assert result.rho > 0
+
+
+def test_option_greeks_aggregate_long_and_short_positions_and_stress():
+    exposure = aggregate_option_greeks([
+        {"quantity": 2, "multiplier": 1, "delta": 0.5, "gamma": 0.02, "vega": 10, "theta_per_year": -5, "rho": 2},
+        {"quantity": -1, "multiplier": 1, "delta": 0.2, "gamma": 0.01, "vega": 4, "theta_per_year": -2, "rho": 1},
+    ])
+    assert isclose(exposure.delta, 0.8)
+    assert isclose(exposure.gamma, 0.03)
+    assert exposure.vega == 16
+    pnl = second_order_option_stress_pnl(exposure, -5, 0.1, 1, 0.01)
+    assert pnl < 0
+
+
+def test_option_greeks_reject_missing_or_invalid_inputs():
+    with pytest.raises(ValueError, match="invalid option position"):
+        aggregate_option_greeks([{"quantity": 1, "multiplier": 1}])
