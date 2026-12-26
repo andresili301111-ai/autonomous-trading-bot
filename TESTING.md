@@ -19,7 +19,8 @@ Tests cover:
 - Analytics handle constant returns, insufficient observations, loss tails,
   and invalid equity series.
 - Backtest determinism, next-bar fills, fee/slippage accounting, FIFO partial
-  closes, breakeven classification, and volume-limited partial fills.
+  closes, breakeven classification, volume-limited partial fills, and explicit
+  reporting/cancellation of pending orders.
 - Walk-forward splits remain chronological for rolling and anchored windows.
 
 ## Manual acceptance gates before paper trading
