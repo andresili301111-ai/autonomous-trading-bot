@@ -58,7 +58,7 @@ button:disabled{opacity:.55}
 <div class="rows">
 <div class="row"><span>Service</span><span id="service">Checking</span></div>
 <div class="row"><span>Public feeds</span><span id="feeds">—</span></div>
-<div class="row"><span>Exchange accounts</span><span>Not connected</span></div>
+<div class="row"><span>OKX account</span><span id="account">Checking</span></div>
 <div class="row"><span>Live orders</span><span>Not implemented</span></div>
 </div>
 <div id="error" role="status"></div>
@@ -97,6 +97,13 @@ button:disabled{opacity:.55}
      $("service").textContent="Online";
      $("feeds").textContent=String(overview.market_data_exchanges.length);
      $("server-time").textContent=new Date(overview.server_time).toLocaleTimeString();
+     $("account").textContent=overview.exchange_accounts==="not_configured"?"Not configured":"Checking";
+     try{
+       const account=await get("/api/account/okx");
+       $("account").textContent="Connected · "+account.balances.length+" assets · "+account.positions.length+" positions";
+     }catch(accountError){
+       $("account").textContent=overview.exchange_accounts==="not_configured"?"Not configured":"Unavailable";
+     }
    }catch(error){
      $("connection").textContent="UNAVAILABLE";
      $("error").textContent=error.message;
