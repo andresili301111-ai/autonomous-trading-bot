@@ -82,7 +82,12 @@ Additional endpoints:
 
 - GET /derivatives/markets?exchange=deribit&currency=BTC&kind=option&limit=100
 - GET /derivatives/markets?exchange=deribit&currency=BTC&kind=future&limit=100
+- GET /derivatives/markets?exchange=okx&kind=option&family=BTC-USD&limit=100
+- GET /derivatives/markets?exchange=okx&kind=future&family=BTC-USD&limit=100
+- GET /derivatives/markets?exchange=okx&kind=perpetual&family=BTC-USDT&limit=100
 - POST /quant/option/black76
+- POST /quant/option/black-scholes
+- POST /quant/option/portfolio-stress
 - POST /quant/option/implied-volatility
 - POST /quant/futures/pnl
 - POST /quant/volatility
