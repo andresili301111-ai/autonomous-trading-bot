@@ -44,8 +44,9 @@ def test_live_perpetual_snapshot_keeps_missing_exchange_fields_null():
         "instId": "BTC-USDT-SWAP", "last": "65000",
         "bidPx": "64999", "askPx": "65001", "ts": "1800000000000",
     }
+    # OKX /market/books rows contain bids/asks/ts but omit instId by design.
     book = {
-        "instId": "BTC-USDT-SWAP", "ts": "1800000000000",
+        "ts": "1800000000000",
         "bids": [["64999", "2"]], "asks": [["65001", "3"]],
     }
 
