@@ -67,7 +67,9 @@ The research API includes deterministic, caller-input-driven calculations:
 
 - European options: Black-76 for forward/futures underlyings and
   Black-Scholes-Merton for spot underlyings, with Greeks and bounded
-  bisection implied-volatility inversion for Black-76.
+  bisection implied-volatility inversion for both models.
+- American vanilla options: Cox-Ross-Rubinstein binomial lattice with
+  early-exercise checks at every node and finite-difference Greeks.
 - Linear and inverse futures: contract-multiplier-aware PnL and funding
   cashflows with settlement currency made explicit.
 - Spot-margin financing: simple accrued borrow interest from an explicit
@@ -97,6 +99,8 @@ Additional endpoints:
 - GET /derivatives/snapshot?exchange=okx&kind=perpetual&instId=BTC-USDT-SWAP&depth=5
 - POST /quant/option/black76
 - POST /quant/option/black-scholes
+- POST /quant/option/american-binomial
+- POST /quant/option/implied-volatility — Black-76 IV inversion-bsm
 - POST /quant/option/portfolio-stress
 - POST /quant/option/implied-volatility
 - POST /quant/futures/pnl
