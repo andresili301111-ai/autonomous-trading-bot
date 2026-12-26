@@ -195,6 +195,7 @@ class Default(WorkerEntrypoint):
                 "market_data": "public_binance_spot",
                 "paper_trading": "enabled_when_session_configured",
                 "telegram": "webhook_requires_secrets",
+                "paper_api_configured": bool(getattr(self.env, "BOT_API_TOKEN", None)),
                 "trading_enabled": False,
                 "live_execution": "not_implemented",
             })
@@ -281,6 +282,14 @@ class Default(WorkerEntrypoint):
             except (ValueError, KeyError, TypeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=400)
 
+        if path == "/paper/sessions" or path.startswith("/paper/sessions/"):
+            api_token = getattr(self.env, "BOT_API_TOKEN", None)
+            if not api_token:
+                return Response.json({"ok": False, "error": "paper_api_token_not_configured"}, status=503)
+            authorization = request.headers.get("Authorization") or ""
+            if not hmac.compare_digest(str(authorization), f"Bearer {api_token}"):
+                return Response.json({"ok": False, "error": "unauthorized"}, status=401)
+
         if path == "/paper/sessions" and method == "POST":
             try:
                 config = validate_paper_config(await request.json())
@@ -360,10 +369,10 @@ class Default(WorkerEntrypoint):
                 update_id = str(int(update["update_id"]))
             except (ValueError, TypeError, KeyError):
                 return Response.json({"ok": False, "error": "invalid_telegram_update"}, status=400)
-            existing = await _first(
-                self.env.DB, "SELECT update_id FROM telegram_updates WHERE update_id = ?", update_id
-            )
-            if existing is not None:
+            claim = await self.env.DB.prepare(
+                "INSERT OR IGNORE INTO telegram_updates (update_id, processed_at) VALUES (?, ?)"
+            ).bind(update_id, datetime.now(timezone.utc).isoformat()).run()
+            if int(_field(_field(claim, "meta"), "changes")) == 0:
                 return Response.json({"ok": True, "duplicate": True})
             message = update.get("message") or update.get("edited_message") or {}
             chat = message.get("chat") or {}
@@ -398,13 +407,12 @@ class Default(WorkerEntrypoint):
                     body=json.dumps({"chat_id": chat_id, "text": reply}),
                 )
                 if not telegram_response.ok:
+                    await self.env.DB.prepare("DELETE FROM telegram_updates WHERE update_id = ?").bind(update_id).run()
                     return Response.json({"ok": False, "error": "telegram_api_unavailable"}, status=503)
                 telegram_result = await telegram_response.json()
                 if not telegram_result.get("ok"):
+                    await self.env.DB.prepare("DELETE FROM telegram_updates WHERE update_id = ?").bind(update_id).run()
                     return Response.json({"ok": False, "error": "telegram_message_failed"}, status=503)
-            await self.env.DB.prepare(
-                "INSERT OR IGNORE INTO telegram_updates (update_id, processed_at) VALUES (?, ?)"
-            ).bind(update_id, datetime.now(timezone.utc).isoformat()).run()
             return Response.json({"ok": True})
 
         return Response.json({"ok": False, "error": "not_found"}, status=404)
