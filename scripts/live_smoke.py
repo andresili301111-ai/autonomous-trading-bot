@@ -1,0 +1,99 @@
+"""Read-only live smoke checks against the deployed Worker and real exchange APIs."""
+from __future__ import annotations
+
+import json
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+BASE = "https://autonomous-trading-bot.fernjs44.workers.dev"
+MARKETS = (
+    ("binance", "BTCUSDT"),
+    ("bybit", "BTCUSDT"),
+    ("okx", "BTC-USDT"),
+    ("kraken", "XBTUSD"),
+    ("coinbase", "BTC-USD"),
+    ("bitget", "BTCUSDT"),
+    ("kucoin", "BTC-USDT"),
+)
+
+
+def get(url: str):
+    request = Request(url, headers={"User-Agent": "autonomous-trading-bot-live-smoke/1.0"})
+    with urlopen(request, timeout=25) as response:
+        return response.status, response.headers.get("content-type", ""), response.read()
+
+
+def json_get(url: str):
+    status, content_type, body = get(url)
+    if "json" not in content_type:
+        raise RuntimeError(f"expected JSON from {url}, got {content_type}")
+    return status, json.loads(body)
+
+
+def main() -> int:
+    failures = []
+    status, health = json_get(BASE + "/health")
+    assert status == 200 and health.get("ok") is True
+    assert health.get("live_execution") == "not_implemented"
+
+    status, providers = json_get(BASE + "/market-data/providers")
+    assert status == 200
+    assert set(providers.get("providers", [])) == {name for name, _ in MARKETS}
+
+    status, content_type, html = get(BASE + "/app")
+    assert status == 200 and "text/html" in content_type
+    assert b"Market monitor" in html and b"Telegram.WebApp" in html
+
+    for exchange, symbol in MARKETS:
+        query = urlencode({
+            "exchange": exchange,
+            "symbol": symbol,
+            "interval": "1m",
+            "limit": 2,
+        })
+        try:
+            status, payload = json_get(BASE + "/market-data/klines?" + query)
+            if status != 200 or payload.get("ok") is not True:
+                raise RuntimeError(f"HTTP {status}: {payload}")
+            candles = payload.get("candles", [])
+            if not candles:
+                raise RuntimeError("exchange returned no completed candles")
+            timestamps = [item["timestamp"] for item in candles]
+            if timestamps != sorted(timestamps):
+                raise RuntimeError("candles are not chronological")
+            if any(float(item["close"]) <= 0 for item in candles):
+                raise RuntimeError("exchange returned a non-positive close")
+            if payload.get("data_mode") != "live_public_exchange_api":
+                raise RuntimeError("response is not marked as live public exchange data")
+            print(f"PASS {exchange}: {len(candles)} real completed candles; latest={timestamps[-1]}")
+        except (HTTPError, URLError, TimeoutError, ValueError, KeyError, AssertionError, RuntimeError) as error:
+            failures.append((exchange, str(error)))
+            print(f"FAIL {exchange}: {error}")
+
+    try:
+        request = Request(BASE + "/api/overview")
+        try:
+            with urlopen(request, timeout=15) as response:
+                private_status = response.status
+        except HTTPError as error:
+            private_status = error.code
+        if private_status not in (401, 403):
+            failures.append(("mini-app-auth", f"unauthenticated API returned HTTP {private_status}, expected 401/403"))
+        else:
+            print(f"PASS mini-app-auth: unauthenticated access denied ({private_status})")
+    except (URLError, TimeoutError) as error:
+        failures.append(("mini-app-auth", str(error)))
+
+    if failures:
+        print("\nLive smoke failures:")
+        for name, reason in failures:
+            print(f"- {name}: {reason}")
+        return 1
+    print("\nAll live smoke checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
