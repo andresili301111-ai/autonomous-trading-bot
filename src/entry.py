@@ -691,7 +691,7 @@ class Default(WorkerEntrypoint):
                         derivative_counts.append(
                             f"{kind}: {markets['count']} live instruments"
                         )
-                    reply = "OKX EEA public derivatives catalogue\\n" + "\\n".join(derivative_counts)
+                    reply = "OKX EEA public derivatives catalogue\n" + "\n".join(derivative_counts)
                 except (RuntimeError, ValueError):
                     reply = "OKX derivatives data is temporarily unavailable. No substitute data was used."
             elif command == "/account":
@@ -705,10 +705,10 @@ class Default(WorkerEntrypoint):
                     )
                     equity_text = str(equity) if equity not in (None, "") else "not supplied by exchange"
                     reply = (
-                        "OKX account (live, read-only)\\n"
-                        f"Total equity: {equity_text}\\n"
-                        f"Open positions: {len(account.get('positions', []))}\\n"
-                        f"Pending orders: {len(account.get('pending_orders', []))}\\n"
+                        "OKX account (live, read-only)\n"
+                        f"Total equity: {equity_text}\n"
+                        f"Open positions: {len(account.get('positions', []))}\n"
+                        f"Pending orders: {len(account.get('pending_orders', []))}\n"
                         "Order execution: disabled"
                     )
                 except RuntimeError as error:
