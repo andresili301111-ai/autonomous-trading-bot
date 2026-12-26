@@ -12,9 +12,9 @@ from autotrader.contracts import Bar
 class CSVDataProvider:
     """Load a CSV with columns: timestamp,symbol,open,high,low,close,volume."""
 
-    REQUIRED_COLUMNS = {
+    REQUIRED_COLUMNS = frozenset({
         "timestamp", "symbol", "open", "high", "low", "close", "volume"
-    }
+    })
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
