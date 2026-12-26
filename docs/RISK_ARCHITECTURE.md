@@ -18,7 +18,8 @@ be supplied by the caller.
 4. Only an approved intent may be passed to a simulator/execution adapter.
 5. The backtest engine fills intents no earlier than the next bar open. When
    `max_participation_rate` is set, fills are capped by bar volume and
-   unfilled quantity carries forward deterministically.
+   volume-limited remainder carries forward deterministically; cash-limited
+   remainder is not left as a live order. End-of-run pending intents are returned.
 6. The backtest equity curve is passed to `calculate_return_risk_metrics`
    for volatility, Sharpe, Sortino, historical VaR/CVaR, and drawdown.
 7. `size_position_by_stop` computes a risk-budget quantity rounded down to
