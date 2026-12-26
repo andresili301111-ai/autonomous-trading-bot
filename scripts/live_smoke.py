@@ -264,6 +264,20 @@ def main() -> int:
         failures.append(("mini-app-auth", str(error)))
 
     try:
+        request = Request(BASE + "/api/account/okx")
+        try:
+            with urlopen(request, timeout=15) as response:
+                account_status = response.status
+        except HTTPError as error:
+            account_status = error.code
+        if account_status not in (401, 403):
+            failures.append(("okx-account-auth", f"unauthenticated account API returned HTTP {account_status}, expected 401/403"))
+        else:
+            print(f"PASS okx-account-auth: private account endpoint denied unauthenticated access ({account_status})")
+    except (URLError, TimeoutError) as error:
+        failures.append(("okx-account-auth", str(error)))
+
+    try:
         request = Request(BASE + "/paper/sessions")
         try:
             with urlopen(request, timeout=15) as response:
