@@ -1,10 +1,9 @@
 """Dependency-free Decimal performance analytics for research backtests."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING
-from math import sqrt
-from collections.abc import Sequence
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -80,9 +79,7 @@ def calculate_return_risk_metrics(
             / excess_std * Decimal(periods_per_year).sqrt()
         )
 
-    downside = [
-        min(value - minimum_acceptable_return, ZERO) for value in returns
-    ]
+    downside = [min(value - minimum_acceptable_return, ZERO) for value in returns]
     downside_deviation = (
         sum((value * value for value in downside), ZERO) / Decimal(len(downside))
     ).sqrt()
@@ -96,9 +93,14 @@ def calculate_return_risk_metrics(
 
     ordered = sorted(returns)
     tail_probability = ONE - var_confidence
-    rank = max(1, int((tail_probability * Decimal(len(ordered))).to_integral_value(
-        rounding=ROUND_CEILING
-    )))
+    rank = max(
+        1,
+        int(
+            (tail_probability * Decimal(len(ordered))).to_integral_value(
+                rounding=ROUND_CEILING
+            )
+        ),
+    )
     quantile_return = ordered[rank - 1]
     tail = [value for value in ordered if value <= quantile_return]
     var = max(ZERO, -quantile_return)
