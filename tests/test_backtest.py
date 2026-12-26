@@ -15,10 +15,10 @@ def bar(day, open_price, close_price):
         symbol="TEST",
         timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=day),
         open=open_value,
-        high=max(open_value, close_value) + Decimal("1"),
-        low=min(open_value, close_value) - Decimal("1"),
+        high=max(open_value, close_value) + Decimal(1),
+        low=min(open_value, close_value) - Decimal(1),
         close=close_value,
-        volume=Decimal("1000"),
+        volume=Decimal(1000),
     )
 
 
@@ -29,16 +29,16 @@ class BuyThenSell:
     def on_bar(self, candle):
         self.count += 1
         if self.count == 1:
-            return (OrderIntent("TEST", Side.BUY, Decimal("2"), "test entry"),)
+            return (OrderIntent("TEST", Side.BUY, Decimal(2), "test entry"),)
         if self.count == 3:
-            return (OrderIntent("TEST", Side.SELL, Decimal("2"), "test exit"),)
+            return (OrderIntent("TEST", Side.SELL, Decimal(2), "test exit"),)
         return ()
 
 
 def test_orders_fill_on_next_bar_open_and_charge_costs():
     candles = [bar(0, 10, 10), bar(1, 11, 12), bar(2, 13, 13), bar(3, 14, 15)]
     result = BacktestEngine(
-        BacktestConfig(initial_cash=Decimal("1000"), fee_rate=Decimal("0.01"), slippage_rate=Decimal("0"))
+        BacktestConfig(initial_cash=Decimal(1000), fee_rate=Decimal("0.01"), slippage_rate=Decimal(0))
     ).run(BuyThenSell(), candles)
 
     assert len(result.fills) == 2
@@ -46,8 +46,8 @@ def test_orders_fill_on_next_bar_open_and_charge_costs():
     assert result.fills[0].price == Decimal("11")
     assert result.fills[1].timestamp == candles[3].timestamp
     assert result.metrics.closed_trades == 1
-    assert result.metrics.final_equity == Decimal("1000") + result.metrics.net_profit
-    assert result.metrics.net_profit == Decimal("5.38")
+    assert result.metrics.final_equity == Decimal(1000) + result.metrics.net_profit
+    assert result.metrics.net_profit == Decimal("5.50")
 
 
 def test_engine_rejects_unsorted_bars():
@@ -61,7 +61,7 @@ def test_engine_rejects_multiple_symbols():
     second = Bar(
         symbol="OTHER", timestamp=first.timestamp + timedelta(days=1),
         open=Decimal("10"), high=Decimal("11"), low=Decimal("9"),
-        close=Decimal("10"), volume=Decimal("1"),
+        close=Decimal("10"), volume=Decimal(1),
     )
     with pytest.raises(ValueError, match="one symbol"):
         BacktestEngine().run(BuyThenSell(), [first, second])
