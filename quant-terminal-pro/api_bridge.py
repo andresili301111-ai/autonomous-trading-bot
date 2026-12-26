@@ -9,6 +9,7 @@ and heartbeats through HTTP; the dashboard still reads the same JSON/JSONL
 files it already understands.
 """
 
+import hmac
 import json
 import os
 import time
@@ -135,18 +136,28 @@ def create_api_bridge(config: Dict[str, Any], registry) -> Blueprint:
         env_name = api_cfg.get("token_env", "QTP_API_TOKEN")
         return os.environ.get(env_name) or api_cfg.get("token", "")
 
+    max_request_bytes = max(1024, int(api_cfg.get("max_request_bytes", 1_048_576)))
+
+    @bp.before_request
+    def enforce_request_limits():
+        if request.content_length is not None and request.content_length > max_request_bytes:
+            return jsonify({"status": "error", "message": "Request body too large"}), 413
+        if request.method in {"POST", "PUT", "PATCH"} and not request.is_json:
+            return jsonify({"status": "error", "message": "Content-Type must be application/json"}), 415
+        return None
+
     def _auth_required(fn: Callable):
         @wraps(fn)
         def wrapper(*args, **kwargs):
             token = _expected_token()
             if not token:
-                return fn(*args, **kwargs)
+                return jsonify({"status": "error", "message": "API authentication is not configured"}), 503
             auth = request.headers.get("Authorization", "")
             supplied = ""
             if auth.lower().startswith("bearer "):
                 supplied = auth.split(None, 1)[1].strip()
             supplied = supplied or request.headers.get("X-QTP-Token", "").strip()
-            if supplied != token:
+            if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
                 return jsonify({"status": "error", "message": "Unauthorized"}), 401
             return fn(*args, **kwargs)
 
@@ -163,7 +174,7 @@ def create_api_bridge(config: Dict[str, Any], registry) -> Blueprint:
             "service": "quantum-terminal-api-bridge",
             "version": "0.2",
             "markets": list(registry.markets.keys()),
-            "auth": "enabled" if bool(_expected_token()) else "disabled",
+            "auth": "enabled",
             "generated_at": _utc_now(),
         })
 
