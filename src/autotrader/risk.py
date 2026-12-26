@@ -67,6 +67,8 @@ class RiskSnapshot:
         _finite_positive("peak_equity", self.peak_equity)
         _finite_positive("mark_price", self.mark_price)
         _finite_positive("contract_multiplier", self.contract_multiplier)
+        if self.peak_equity < self.equity:
+            raise ValueError("peak_equity cannot be below current equity")
         if (
             not self.current_position_quantity.is_finite()
             or self.current_position_quantity < ZERO
@@ -93,6 +95,12 @@ class RiskManager:
         if snapshot.equity <= ZERO:
             return RiskDecision(False, TradingState.HALTED, "equity is not positive")
 
+        order_notional = (
+            intent.quantity * snapshot.mark_price * snapshot.contract_multiplier
+        )
+        if order_notional > self.limits.max_order_notional:
+            return RiskDecision(False, TradingState.ACTIVE, "maximum order notional exceeded")
+
         daily_loss = max(
             ZERO,
             (snapshot.day_start_equity - snapshot.equity) / snapshot.day_start_equity,
@@ -111,12 +119,6 @@ class RiskManager:
             if intent.side is Side.SELL and intent.quantity <= snapshot.current_position_quantity:
                 return RiskDecision(True, state, "drawdown limit reached; position reduction only")
             return RiskDecision(False, state, "drawdown limit reached")
-
-        order_notional = (
-            intent.quantity * snapshot.mark_price * snapshot.contract_multiplier
-        )
-        if order_notional > self.limits.max_order_notional:
-            return RiskDecision(False, TradingState.ACTIVE, "maximum order notional exceeded")
 
         if intent.side is Side.SELL:
             if intent.quantity > snapshot.current_position_quantity:
@@ -148,7 +150,7 @@ def size_position_by_stop(
 ) -> Decimal:
     """Return a quantity rounded down to lot_step using an explicit risk budget.
 
-    This is an estimate, not a guaranteed maximum loss: gaps and execution
+    This long-only estimate is not a guaranteed maximum loss: gaps and execution
     slippage can make realized losses larger than the planned stop risk.
     """
     _finite_positive("equity", equity)
@@ -157,17 +159,16 @@ def size_position_by_stop(
     _finite_positive("stop_price", stop_price)
     _finite_positive("contract_multiplier", contract_multiplier)
     _finite_positive("lot_step", lot_step)
+    if stop_price >= entry_price:
+        raise ValueError("long stop price must be below entry price")
     if (
         not estimated_round_trip_cost_per_unit.is_finite()
         or estimated_round_trip_cost_per_unit < ZERO
     ):
         raise ValueError("estimated_round_trip_cost_per_unit must be finite and non-negative")
 
-    stop_distance = abs(entry_price - stop_price) * contract_multiplier
+    stop_distance = (entry_price - stop_price) * contract_multiplier
     risk_per_unit = stop_distance + estimated_round_trip_cost_per_unit
-    if risk_per_unit <= ZERO:
-        raise ValueError("stop distance plus estimated costs must be positive")
-
     risk_budget = equity * risk_fraction
     raw_quantity = risk_budget / risk_per_unit
     steps = (raw_quantity / lot_step).to_integral_value(rounding=ROUND_FLOOR)
