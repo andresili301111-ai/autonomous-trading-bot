@@ -24,7 +24,7 @@ except ModuleNotFoundError as error:
             return {"body": body, "status": status}
 
 
-from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, portfolio_risk, risk, strategies, volatility, walk_forward  # noqa: F401
+from autotrader import analytics, backtest, contracts, data, derivative_data, derivatives, exchange_data, integrations, mini_app, portfolio_controls, portfolio_risk, risk, strategies, volatility, walk_forward  # noqa: F401
 from autotrader.telegram_auth import validate_init_data
 from autotrader.backtest import BacktestConfig, BacktestEngine
 from autotrader.contracts import Bar, OrderIntent, Side
@@ -213,6 +213,7 @@ class Default(WorkerEntrypoint):
                     "option_portfolio_greek_stress",
                     "implied_volatility_bisection", "linear_futures_pnl_and_funding",
                     "portfolio_covariance", "historical_var_cvar", "expected_shortfall",
+                    "multi_asset_pretrade_risk", "reduce_only_and_halt_modes",
                     "realized_volatility", "ewma_volatility", "garch11_volatility",
                 ],
                 "telegram": ["owner_allowlist", "private_chat_only", "status_commands", "market_commands", "mini_app", "update_deduplication"],
@@ -428,6 +429,61 @@ class Default(WorkerEntrypoint):
                 return Response.json({"ok": True, **market})
             except (ValueError, RuntimeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
+
+        if path == "/risk/pretrade":
+            if method != "POST":
+                return Response.json({"ok": False, "error": "method_not_allowed"}, status=405)
+            try:
+                payload = await request.json()
+                policy_data = payload["policy"]
+                state_data = payload["state"]
+                proposal_data = payload["proposal"]
+                policy = portfolio_controls.PortfolioRiskPolicy(
+                    max_order_notional=Decimal(str(policy_data["max_order_notional"])),
+                    max_gross_exposure=Decimal(str(policy_data["max_gross_exposure"])),
+                    max_leverage=Decimal(str(policy_data["max_leverage"])),
+                    max_margin_utilization=Decimal(str(policy_data["max_margin_utilization"])),
+                    max_daily_loss_fraction=Decimal(str(policy_data["max_daily_loss_fraction"])),
+                    max_drawdown_fraction=Decimal(str(policy_data["max_drawdown_fraction"])),
+                    max_abs_delta_notional=Decimal(str(policy_data["max_abs_delta_notional"])),
+                    max_abs_option_vega=Decimal(str(policy_data["max_abs_option_vega"])),
+                    max_abs_option_gamma=Decimal(str(policy_data["max_abs_option_gamma"])),
+                    max_open_positions=int(policy_data["max_open_positions"]),
+                    allow_margin=policy_data["allow_margin"],
+                    allow_futures=policy_data["allow_futures"],
+                    allow_perpetuals=policy_data["allow_perpetuals"],
+                    allow_options=policy_data["allow_options"],
+                )
+                state = portfolio_controls.PortfolioState(**{
+                    key: Decimal(str(value)) if key != "open_positions_count" else int(value)
+                    for key, value in state_data.items()
+                })
+                proposal = portfolio_controls.OrderProposal(**{
+                    key: Decimal(str(value)) if key in {
+                        "quantity", "order_notional", "initial_margin_change",
+                        "gross_exposure_change", "delta_notional_change",
+                        "option_vega_change", "option_gamma_change",
+                        "current_instrument_quantity",
+                    } else value
+                    for key, value in proposal_data.items()
+                })
+                decision = portfolio_controls.PortfolioRiskEngine(policy).evaluate(proposal, state)
+                return Response.json({
+                    "ok": True,
+                    "allowed": decision.allowed,
+                    "mode": decision.mode.value,
+                    "reasons": list(decision.reasons),
+                    "projected": {
+                        "gross_exposure": str(decision.projected_gross_exposure),
+                        "margin_utilization": str(decision.projected_margin_utilization),
+                        "delta_notional": str(decision.projected_delta_notional),
+                        "option_vega": str(decision.projected_option_vega),
+                        "option_gamma": str(decision.projected_option_gamma),
+                    },
+                    "trading_enabled": False,
+                })
+            except (ValueError, KeyError, TypeError) as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
 
         if path == "/risk/evaluate" and method == "POST":
             try:
