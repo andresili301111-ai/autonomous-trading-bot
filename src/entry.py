@@ -238,6 +238,7 @@ class Default(WorkerEntrypoint):
                 "market_data_exchanges": list(exchange_data.SUPPORTED_EXCHANGES),
                 "mini_app": "telegram_init_data_authenticated",
                 "derivative_market_data": ["okx_futures", "okx_perpetuals", "okx_options"],
+                "account_access": ["okx_authenticated_read_only_account_snapshot"],
                 "broker_execution": "not_implemented",
                 "trading_enabled": False,
             })
