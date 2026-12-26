@@ -62,14 +62,18 @@ only in a private chat. Other users are ignored. Commands:
 
 The research API includes deterministic, caller-input-driven calculations:
 
-- European futures options: Black-76 price, forward delta, gamma, vega,
-  calendar theta, rho, and bounded bisection implied-volatility inversion.
+- European options: Black-76 for forward/futures underlyings and
+  Black-Scholes-Merton for spot underlyings, with Greeks and bounded
+  bisection implied-volatility inversion for Black-76.
 - Linear and inverse futures: contract-multiplier-aware PnL and funding
   cashflows with settlement currency made explicit.
 - Spot-margin financing: simple accrued borrow interest from an explicit
   principal, rate, and elapsed time.
 - Portfolio risk: sample covariance/correlation matrices, weighted portfolio
   variance, annualized volatility, historical VaR and expected shortfall.
+- Pre-trade risk: explicit product permissions, account equity/collateral,
+  venue-supplied initial margin, gross exposure, leverage, delta/vega/gamma
+  limits, reduce-only mode and account halt conditions.
 - Volatility: realized volatility, EWMA conditional variance and
   GARCH(1,1) conditional variance using caller-supplied calibrated parameters.
 
