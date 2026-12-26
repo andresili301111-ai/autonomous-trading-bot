@@ -257,6 +257,20 @@ class Default(WorkerEntrypoint):
             except (ValueError, RuntimeError) as error:
                 return Response.json({"ok": False, "error": str(error)}, status=502)
 
+        if path == "/derivatives/options/surface" and method == "GET":
+            query = parse_qs(parsed.query)
+            try:
+                underlying = query.get("uly", ["BTC-USD"])[0]
+                limit = int(query.get("limit", ["200"])[0])
+                surface = await derivative_data.fetch_okx_option_surface(
+                    underlying, limit=limit
+                )
+                return Response.json({"ok": True, **surface})
+            except ValueError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=400)
+            except RuntimeError as error:
+                return Response.json({"ok": False, "error": str(error)}, status=502)
+
         if path == "/derivatives/snapshot" and method == "GET":
             query = parse_qs(parsed.query)
             try:
