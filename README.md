@@ -1,72 +1,79 @@
-# Autonomous Algorithmic Trading System
+# Autonomous Trading Bot
 
-A Python-first research and backtesting framework. The architecture separates
-strategy logic, normalized market data, simulation, risk checks, and analytics
-from optional external engines and broker gateways.
+A Python-first research and paper-trading service deployed on Cloudflare Workers.
+The system separates market data, deterministic strategy logic, simulation,
+risk controls, analytics, persistent state, and optional notification adapters.
 
 ## Implemented
 
-- Engine-neutral, timezone-aware OHLCV and strategy-intent contracts with
-  finite numeric validation.
-- CSV historical OHLCV loader with schema, timestamp, and numeric validation.
-- Deterministic single-symbol, long-only event-driven backtester.
-- Next-bar-open fills to avoid same-bar look-ahead execution.
-- Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
-- Optional deterministic volume-participation cap with remainder carried forward
-  as partial simulated fills; unfilled end-of-run intents are returned explicitly.
-- Breakeven classification, average win/loss, expectancy, break-even win rate,
-  payoff ratio, and profit factor.
-- Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
-  checks (long-only).
-- Stop-distance position sizing with explicit costs, multiplier, and lot step.
-- Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
-  and maximum drawdown calculations.
-- Rolling/anchored chronological walk-forward window generation.
-- Tests and GitHub Actions CI for pytest and Ruff.
+- Deterministic single-symbol, long-only historical backtesting.
+- Public Binance Spot OHLCV ingestion (read-only; no exchange API keys).
+- Closed-candle-only paper strategy evaluation with next-candle-open simulated fills.
+- Persistent paper sessions and simulated fills in a dedicated Cloudflare D1 database.
+- Per-minute Cron Trigger for paper-session updates.
+- Explicit pre-trade order/position notional, daily-loss, drawdown, and position-count checks.
+- Telegram webhook commands for service and paper-session status, with update deduplication.
+- Return-risk analytics and chronological walk-forward window generation.
+- GitHub CI and Cloudflare build validation.
 
-## Quick start
+## Service endpoints
 
-Install:
+- `GET /health` — service capabilities and configuration status.
+- `GET /engine/capabilities` — implemented engine features.
+- `GET /market-data/klines?symbol=BTCUSDT&interval=1m&limit=100` — public closed Binance candles.
+- `POST /engine/backtest` — deterministic historical backtest.
+- `POST /risk/evaluate` — stateless risk decision using fully explicit inputs.
+- `POST /paper/sessions` — create a persistent paper session.
+- `GET /paper/sessions/{id}` — read a paper session.
+- `POST /paper/sessions/{id}/tick` — process any newly closed candles immediately.
+- `POST /paper/sessions/{id}/pause`, `resume`, or `stop` — control a paper session.
+- `POST /telegram/webhook` — Telegram status/help webhook.
 
-```bash
-python -m pip install -e ".[dev]"
-```
+Paper-session endpoints require `Authorization: Bearer <BOT_API_TOKEN>`.
+The Telegram webhook requires the `TELEGRAM_WEBHOOK_SECRET` header and
+`TELEGRAM_BOT_TOKEN` secret. The three secrets are intentionally not committed
+to the repository.
 
-CSV format:
+## Paper session configuration
 
-```csv
-timestamp,symbol,open,high,low,close,volume
-2026-01-01T00:00:00+00:00,ABC,100,105,98,103,12000
-2026-01-02T00:00:00+00:00,ABC,103,107,101,106,15000
-```
+No trading strategy or risk values are silently assumed. A session must supply:
+
+- Market: `symbol`, `interval`.
+- Example strategy parameters: `fast_period`, `slow_period`, `quantity`.
+- Simulation: `initial_cash`, `fee_rate`, `slippage_rate`.
+- Risk: `max_order_notional`, `max_position_notional`,
+  `max_daily_loss_fraction`, `max_drawdown_fraction`, `max_open_positions`.
+
+The session warms its indicators from completed historical candles but does not
+simulate trades before the session is created. Signals are generated at candle
+close and can only be filled at the next candle open. All fills are simulated.
 
 ## Safety and limitations
 
-This is a research simulator, not a production trading system. It currently
-supports one symbol and long-only positions. Volume participation is only a
-bar-volume cap; it is not a real order-book queue or market-impact model.
-Open positions are marked to market at the final close and are not force-liquidated.
+**Live trading is not implemented and is disabled.** There are no exchange
+credentials, broker adapters, authenticated order endpoints, leverage, or
+withdrawal permissions in this Worker. Telegram only reports status and does
+not accept trade commands.
 
-Risk checks are a separately callable module and must be applied by the caller;
-they are not yet wired into the backtest execution loop. Risk limits and sizing
-inputs must be supplied explicitly. Walk-forward utilities create chronological
-windows but do not train or optimize strategies automatically. Historical risk
-metrics are estimates, not guarantees. No broker connection or real order
-submission is implemented.
+Paper trading is a simulation, not proof of profitability. The current example
+strategy is a long-only moving-average crossover. It does not model order-book
+depth, market impact, funding, borrow, margin, exchange precision, outages, or
+partial fills. Only Binance Spot public market data is connected. A paper
+session is not automatically started until an operator supplies and confirms
+its strategy and risk parameters and configures the API secret.
 
-Still missing are venue-aware market impact, funding/borrow, corporate actions,
-exchange calendars, margin, multi-currency conversion, external cash-flow
-adjusted returns, full walk-forward orchestration, paper trading, broker
-integration, and durable key revocation.
-
-See `ARCHITECTURE.md`, `docs/RISK_ARCHITECTURE.md`, `TESTING.md`,
-`RUNBOOK.md`, and `docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions
-and acceptance gates.
+The risk manager is applied to simulated paper fills. Risk limits are explicit
+inputs; they are never inferred from account balances or invented defaults.
 
 ## Development
+
+Python 3.12+ is required.
 
 ```bash
 python -m pip install -e ".[dev]"
 pytest
 ruff check .
 ```
+
+Cloudflare build validation runs Python tests, Ruff, and a Python Worker dry run
+before deployment. The D1 schema is in `migrations/0001_paper_and_telegram.sql`.
