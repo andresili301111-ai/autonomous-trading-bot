@@ -3,6 +3,7 @@
 set -eu
 
 : "${DATABASE_URL:?DATABASE_URL is required (Neon pooled PostgreSQL URL)}"
+: "${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL is required (Neon direct connection URL)}"
 : "${ENGINE_API_TOKEN:?ENGINE_API_TOKEN is required}"
 
 if [ "${#ENGINE_API_TOKEN}" -lt 32 ]; then
