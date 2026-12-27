@@ -1,7 +1,8 @@
 """Deterministic UTC OHLCV aggregation for fixed-length intraday/day timeframes.
 
-Only complete buckets are emitted by default. This prevents a strategy from
-mistaking a partial higher-timeframe candle for a closed candle.
+Only complete, closed buckets are emitted by default. This prevents a strategy
+from mistaking a partial or still-forming higher-timeframe candle for a closed
+candle. Source timestamps follow the CCXT convention: candle opening time.
 """
 from __future__ import annotations
 
@@ -32,15 +33,24 @@ def aggregate_ohlcv(
     source_timeframe: str,
     target_timeframe: str,
     include_partial: bool = False,
+    as_of: datetime | None = None,
 ) -> tuple[Bar, ...]:
     """Aggregate ordered source bars into aligned target bars.
 
-    Input timestamps must be UTC-epoch aligned to the source interval, strictly
-    increasing, unique, and for a single instrument. Missing source bars cause
-    the containing target bucket to be omitted unless include_partial is enabled.
+    Input timestamps are source-candle opening times and must be UTC-epoch
+    aligned to the source interval, strictly increasing, unique, and for a
+    single instrument. Missing source bars cause the containing target bucket
+    to be omitted unless include_partial is enabled. By default, the target
+    bucket must also have ended by as_of (UTC now when omitted), so a full
+    count of source bars cannot accidentally expose a still-forming candle.
+    include_partial=True explicitly opts into incomplete/current buckets.
     """
     if not isinstance(include_partial, bool):
         raise TypeError("include_partial must be a boolean")
+    current = as_of or datetime.now(timezone.utc)
+    if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError("as_of must be a timezone-aware datetime")
+    as_of_epoch = current.astimezone(timezone.utc).timestamp()
     source_seconds = timeframe_seconds(source_timeframe)
     target_seconds = timeframe_seconds(target_timeframe)
     if target_seconds < source_seconds or target_seconds % source_seconds:
@@ -79,7 +89,8 @@ def aggregate_ohlcv(
             int(member.timestamp.timestamp()) == bucket_start + index * source_seconds
             for index, member in enumerate(members)
         )
-        if not complete and not include_partial:
+        bucket_closed = bucket_start + target_seconds <= as_of_epoch
+        if not include_partial and (not complete or not bucket_closed):
             continue
         aggregated.append(Bar(
             symbol=symbol or "",

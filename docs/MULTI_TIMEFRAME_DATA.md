@@ -9,12 +9,17 @@ candles from a strictly ordered sequence of normalized Bar values.
   (for example 30s, 5m, 1h, 1d). Calendar months and weeks are intentionally
   not guessed.
 - Requires one instrument, unique increasing timestamps and timestamps aligned
-  to the source interval.
+  to the source interval. Timestamps represent source-candle opening times, as
+  returned by CCXT OHLCV.
 - Target intervals must be integer multiples of the source interval.
-- Emits only complete target buckets by default. A missing source candle drops
-  that target bucket rather than silently fabricating data.
+- Emits only complete target buckets that have also closed by the supplied
+  as_of timestamp (UTC now by default). A full count of source bars is not
+  enough to treat the latest bucket as closed.
+- A missing source candle drops that target bucket rather than silently
+  fabricating data.
 - include_partial=True is an explicit opt-in for diagnostics or provisional
-  display; strategies should normally consume only closed, complete candles.
+  display; it may include incomplete or still-forming buckets. Strategies
+  should normally consume only closed, complete candles.
 - Aggregation uses first open, maximum high, minimum low, last close and summed
   volume. It does not adjust for venue-specific contract multipliers or quote
   currency conversion.
