@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -19,20 +21,45 @@ from autotrader.contracts import Bar
 from autotrader.intraday import IntradayRiskPolicy
 from autotrader.intraday_backtest import IntradayBacktestConfig, IntradayBacktestEngine
 
-API_BASE = "https://api.bybit.com"
+API_BASES = (
+    "https://api.bybit.eu",
+    "https://api.bytick.eu",
+    "https://api.bybit.com",
+    "https://api.bytick.com",
+)
+API_BASE_USED: str | None = None
 INTERVAL_MS = {"15": 15 * 60 * 1000, "60": 60 * 60 * 1000}
 
 
 def request_json(path: str, params: dict[str, str]) -> dict:
-    url = f"{API_BASE}{path}?{urlencode(params)}"
-    request = Request(url, headers={"User-Agent": "autonomous-trading-bot-research/1.0"})
-    with urlopen(request, timeout=30) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    if payload.get("retCode") != 0:
-        raise RuntimeError(
-            f"Bybit API error {payload.get('retCode')}: {payload.get('retMsg', 'unknown')}"
-        )
-    return payload
+    global API_BASE_USED
+    override = os.getenv("BYBIT_API_BASE", "").strip().rstrip("/")
+    bases = tuple(dict.fromkeys(([override] if override else []) + list(API_BASES)))
+    failures: list[str] = []
+    query = urlencode(params)
+    for base in bases:
+        url = f"{base}{path}?{query}"
+        request = Request(url, headers={"User-Agent": "autonomous-trading-bot-research/1.0"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            failures.append(f"{base}: HTTP {error.code}")
+            if error.code not in {403, 429, 451, 500, 502, 503, 504}:
+                raise
+            continue
+        except URLError as error:
+            failures.append(f"{base}: {error.reason}")
+            continue
+        if payload.get("retCode") != 0:
+            raise RuntimeError(
+                f"Bybit API error {payload.get('retCode')}: {payload.get('retMsg', 'unknown')}"
+            )
+        API_BASE_USED = base
+        return payload
+    raise RuntimeError(
+        "All configured Bybit public API endpoints failed: " + "; ".join(failures)
+    )
 
 
 def fetch_server_time_ms() -> int:
@@ -223,6 +250,7 @@ def run(args: argparse.Namespace) -> dict:
     return {
         "symbol": symbol,
         "market": "Bybit Spot",
+        "api_base": API_BASE_USED,
         "period_days_requested": args.days,
         "first_15m_close_utc": bars_15m[0].timestamp.isoformat(),
         "last_15m_close_utc": bars_15m[-1].timestamp.isoformat(),
