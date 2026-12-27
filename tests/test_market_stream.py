@@ -26,10 +26,11 @@ async def test_reconnects_after_transient_connection_error_and_yields_data():
     stream = ReconnectingStream(source_factory, initial_backoff=0, max_retries=1)
     iterator = stream.__aiter__()
     assert await anext(iterator) == "BTC/USDT"
-    with pytest.raises(StreamRetriesExhausted) as error:
-        await anext(iterator)
-    assert error.value.attempts == 2
-    assert calls == 2
+    # A healthy item resets the failure streak, so a later disconnect gets
+    # a fresh retry allowance instead of exhausting the lifetime budget.
+    assert await anext(iterator) == "BTC/USDT"
+    assert calls == 3
+    await iterator.aclose()
 
 
 @pytest.mark.asyncio
