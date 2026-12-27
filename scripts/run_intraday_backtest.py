@@ -276,7 +276,7 @@ def fetch_binance_klines(
     return [
         Bar(
             symbol=symbol,
-            timestamp=datetime.fromtimestamp(int(row[6]) // 1000, tz=timezone.utc),
+            timestamp=datetime.fromtimestamp(int(row[6]) / 1000, tz=timezone.utc),
             open=Decimal(str(row[1])),
             high=Decimal(str(row[2])),
             low=Decimal(str(row[3])),
