@@ -109,7 +109,7 @@ class IntradayRiskPolicy:
     risk_fraction: Decimal
     max_daily_loss_fraction: Decimal
     max_drawdown_fraction: Decimal
-    max_position_notional_fraction: Decimal
+    max_margin_allocation_fraction: Decimal
     max_leverage: Decimal
     max_trades_per_day: int
     max_open_positions: int
@@ -120,7 +120,7 @@ class IntradayRiskPolicy:
             "risk_fraction",
             "max_daily_loss_fraction",
             "max_drawdown_fraction",
-            "max_position_notional_fraction",
+            "max_margin_allocation_fraction",
         ):
             value = getattr(self, name)
             if (
@@ -583,9 +583,8 @@ def build_trade_plan(
     risk_per_unit = stop_distance * contract_multiplier + estimated_cost_per_unit
     risk_budget = equity * policy.risk_fraction
     raw_quantity = risk_budget / risk_per_unit
-    notional_cap = equity * policy.max_position_notional_fraction
-    leverage_cap_notional = equity * policy.max_leverage
-    allowed_notional = min(notional_cap, leverage_cap_notional)
+    effective_leverage = ONE if market_type is MarketType.SPOT else policy.max_leverage
+    allowed_notional = equity * policy.max_margin_allocation_fraction * effective_leverage
     quantity_by_notional = allowed_notional / (entry_price * contract_multiplier)
     raw_quantity = min(raw_quantity, quantity_by_notional)
     quantity = (raw_quantity / lot_step).to_integral_value(rounding=ROUND_FLOOR) * lot_step
