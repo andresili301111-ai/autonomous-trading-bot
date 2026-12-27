@@ -49,6 +49,7 @@ function renderWorkspace(email: string) {
           <label for="budget">MAX ORDER (USDT)</label>
           <input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled>
         </div>
+        <p class="form-note">Strategy: SMA(5/20) baseline. A trained ML model is not connected yet.</p>
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
         <div class="controls">
           <button class="primary" id="connect" type="button">Connect demo account</button>
