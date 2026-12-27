@@ -16,7 +16,7 @@ Configure these resources before using the connection form:
 4. Keep the encryption key stable. Replacing it without re-encrypting the saved credentials makes previously stored API credentials undecryptable.
 5. Optional `OWNER_EMAIL` is only a workspace label, not identity verification.
 
-The GitHub Actions deployment workflow always sets `OWNER_EMAIL`. If repository Actions secrets named `APP_ACCESS_PASSWORD` and `DEMO_CREDENTIALS_ENCRYPTION_KEY` are present, it syncs them to the Worker; otherwise, the corresponding secrets must already exist in Cloudflare. The workflow emits warnings when either is not supplied. Do not generate a new encryption key on every deployment.
+The GitHub Actions deployment workflow always sets `OWNER_EMAIL`. If repository Actions secrets named `APP_ACCESS_PASSWORD` and `DEMO_CREDENTIALS_ENCRYPTION_KEY` are present, it syncs them to the Worker; otherwise, the corresponding secrets must already exist in Cloudflare. The workflow emits warnings when either is not supplied. Keep both secrets stable: changing `APP_ACCESS_PASSWORD` changes the derived credential-owner key, and changing the encryption key prevents decryption of stored credentials. Rotate either only with a deliberate credential migration. Do not generate a new encryption key on every deployment.
 
 ## Bybit Demo API key setup
 
