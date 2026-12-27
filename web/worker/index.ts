@@ -807,7 +807,7 @@ export class BotController extends DurableObject<Env> {
       return item.side === "Sell" && qty > 0 &&
         (!created || created >= parent.created_at - 10_000) &&
         qty <= Number(venueOrder.cumExecQty ?? parent.quantity) + 1e-8;
-    }) : [];
+    });
     const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
     const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
     const closeEnough = (value:number, expected:number) => Number.isFinite(value) && Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
