@@ -19,3 +19,18 @@ export function protectionCoversQuantity(childQuantity, filledQuantity, quantity
   const tolerance = step > 0 ? step / 2 : Math.max(filled * 1e-8, 1e-12);
   return child + tolerance >= filled;
 }
+
+export function canBeginStart(state, observedGeneration) {
+  return state?.enabled === 0 &&
+    state?.status !== "stopping" &&
+    state?.reconciliation_hold === 0 &&
+    state?.run_generation === observedGeneration;
+}
+
+export function canChangeSymbol(currentSymbol, nextSymbol, botQuantity, openProtectionCount) {
+  if (currentSymbol === nextSymbol) return true;
+  const quantity = Number(botQuantity);
+  const protectionCount = Number(openProtectionCount);
+  return Number.isFinite(quantity) && Number.isFinite(protectionCount) &&
+    Math.abs(quantity) <= 1e-10 && protectionCount === 0;
+}
