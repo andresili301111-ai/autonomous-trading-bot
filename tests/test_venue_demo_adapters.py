@@ -94,4 +94,5 @@ def test_order_matrix_is_metadata_not_execution_authority():
     matrix = adapter.order_capabilities()
     assert matrix["create_order"] is True
     assert matrix["features"]["createOrder"]["market"] is True
+    assert matrix["order_types"] == ("limit", "market")
     assert matrix["verified_on_demo"] is False
