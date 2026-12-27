@@ -60,7 +60,7 @@ def request_json(path: str, params: dict[str, str]) -> dict:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             failures.append(f"{base}: HTTP {error.code}")
-            if error.code not in {403, 429, 451, 500, 502, 503, 504}:
+            if error.code not in {403, 404, 429, 451, 500, 502, 503, 504}:
                 raise
             continue
         except URLError as error:
@@ -204,8 +204,9 @@ def binance_request_json(path: str, params: dict[str, str]) -> Any:
 
 
 def fetch_binance_server_time_ms() -> int:
-    payload = binance_request_json("/api/v3/time", {})
-    return int(payload["serverTime"])
+    # GitHub-hosted runners use synchronized UTC clocks; the market-data-only
+    # Binance host does not need to expose the general server-time endpoint.
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
 
 
 def fetch_binance_instrument(
