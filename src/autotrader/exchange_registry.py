@@ -29,7 +29,8 @@ class ExchangeRegistry:
         except KeyError as error:
             raise LookupError(f"no adapter registered for {exchange_id}/{market_type}") from error
 
-    async def scan_all(self, filters: UniverseFilters = UniverseFilters()) -> Mapping[str, tuple]:
+    async def scan_all(self, filters: UniverseFilters | None = None) -> Mapping[str, tuple]:
+        filters = filters or UniverseFilters()
         async def scan(key: tuple[str, str], adapter: Any):
             exchange_id, market_type = key
             # Each adapter is bound to exactly one market type. Passing the full
