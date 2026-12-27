@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { hasForeignProtectionOrders, hasProtectionShortfall } from "./order_safety.ts";
+import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposition } from "./order_safety.ts";
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
 import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
 import { maxSpotEntryQtyWithMarketProtection, sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
@@ -986,24 +986,38 @@ export class BotController extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','0')",
       clientOrderId, symbol, side, finalQuantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
     this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity:finalQuantity,symbol,limit_price:finalAskRaw,quote_notional:formatUnits(limitNotionalUnits)});
+    let submitAcknowledged = false;
     try {
       const result = await bybitPost(credentials, "/v5/order/create", orderBody);
       const orderId = String(result.result?.orderId ?? "");
       if (!orderId) throw new Error("Bybit acknowledged order without returning orderId");
       this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status='accepted',updated_at=? WHERE client_order_id=?",
         orderId, Date.now(), clientOrderId);
+      submitAcknowledged = true;
       this.log("order_accepted", "Bybit Demo accepted the order; awaiting exchange confirmation", {client_order_id:clientOrderId,order_id:orderId});
       await this.reconcileOrder(credentials, clientOrderId);
     } catch (error) {
-      if (error instanceof BybitApiRejection) {
+      const bybitError = error instanceof BybitApiRejection ? error : null;
+      const disposition = orderFailureDisposition(submitAcknowledged, bybitError !== null);
+      const errorMessage = bybitError
+        ? ("Bybit API " + bybitError.code + " at " + bybitError.endpoint + ": " + bybitError.message +
+            (bybitError.details ? " (" + bybitError.details + ")" : "")).slice(0,300)
+        : error instanceof Error ? error.message.slice(0,300) : "unknown_submit_outcome";
+      if (disposition === "rejected") {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='rejected',error=?,updated_at=? WHERE client_order_id=?",
-          ("Bybit API " + error.code + " at " + error.endpoint + ": " + error.message +
-            (error.details ? " (" + error.details + ")" : "")).slice(0,300), Date.now(), clientOrderId);
-        this.log("order_rejected", error.message, {client_order_id:clientOrderId,code:error.code});
-      } else {
+          errorMessage, Date.now(), clientOrderId);
+        this.log("order_rejected", errorMessage, {client_order_id:clientOrderId,code:bybitError?.code ?? null});
+      } else if (disposition === "unknown") {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='unknown',error=?,updated_at=? WHERE client_order_id=?",
-          error instanceof Error ? error.message.slice(0,300) : "unknown_submit_outcome", Date.now(), clientOrderId);
+          errorMessage, Date.now(), clientOrderId);
         this.hold("Order submission outcome is ambiguous; reconcile by orderLinkId before any retry");
+      } else {
+        // The create endpoint already acknowledged this order. A failure in
+        // follow-up reads must leave it active and block new entries until
+        // reconciliation succeeds; never mislabel it as rejected.
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET error=?,updated_at=? WHERE client_order_id=?",
+          ("Order accepted; reconciliation pending: " + errorMessage).slice(0,300), Date.now(), clientOrderId);
+        this.log("order_reconciliation_pending", errorMessage, {client_order_id:clientOrderId});
       }
     }
     });

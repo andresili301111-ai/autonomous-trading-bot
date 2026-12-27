@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasForeignProtectionOrders, hasProtectionShortfall } from "./order_safety.ts";
+import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposition } from "./order_safety.ts";
 
 test("flags a protection order that is not owned by this bot", () => {
   const orders = [{ orderId: "managed-1" }, { orderId: "foreign-2" }];
@@ -24,4 +24,14 @@ test("detects any positive unprotected inventory without a fixed decimal toleran
   assert.equal(hasProtectionShortfall(999999999999999999n, 1000000000000000000n), true);
   assert.equal(hasProtectionShortfall(1000000000000000000n, 1000000000000000000n), false);
   assert.equal(hasProtectionShortfall(1000000000000000001n, 1000000000000000000n), false);
+});
+
+test("does not turn a post-acknowledgement API read error into an order rejection", () => {
+  assert.equal(orderFailureDisposition(true, true), "accepted");
+  assert.equal(orderFailureDisposition(true, false), "accepted");
+});
+
+test("only a definitive venue rejection during order creation is rejected", () => {
+  assert.equal(orderFailureDisposition(false, true), "rejected");
+  assert.equal(orderFailureDisposition(false, false), "unknown");
 });
