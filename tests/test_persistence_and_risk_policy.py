@@ -24,6 +24,7 @@ def snapshot(**changes):
               "leverage": Decimal(1), "daily_start_equity": Decimal(10000),
               "peak_equity": Decimal(10000), "mark_price": Decimal(50000),
               "contract_multiplier": Decimal(1), "market_data_at": datetime.now(timezone.utc),
+              "account_state_at": datetime.now(timezone.utc),
               "stop_loss_price": Decimal(49000)}
     values.update(changes)
     return AccountRiskSnapshot(**values)
@@ -120,3 +121,11 @@ def test_risk_policy_rejects_stale_signal_features():
     decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(stale_proposal, snapshot())
     assert not decision.allowed
     assert "signal features are stale" in decision.reason
+
+
+
+def test_risk_policy_rejects_stale_account_state():
+    stale_snapshot = snapshot(account_state_at=datetime.now(timezone.utc) - timedelta(seconds=6))
+    decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(proposal(), stale_snapshot)
+    assert not decision.allowed
+    assert "account risk snapshot is stale" in decision.reason
