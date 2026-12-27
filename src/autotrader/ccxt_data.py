@@ -100,12 +100,12 @@ class CCXTMarketDataProvider:
                     rows_by_timestamp[timestamp_ms] = row
 
             page_max = max(page_timestamps)
-            if last_page_max is not None and page_max <= last_page_max:
-                if len(page) >= limit:
-                    raise RuntimeError(
-                        "exchange OHLCV pagination made no forward progress; refusing partial history"
-                    )
-                break
+            if page_max < cursor_ms or (
+                last_page_max is not None and page_max <= last_page_max
+            ):
+                raise RuntimeError(
+                    "exchange OHLCV pagination made no forward progress; refusing partial history"
+                )
             last_page_max = page_max
             if page_max >= end_ms:
                 break
