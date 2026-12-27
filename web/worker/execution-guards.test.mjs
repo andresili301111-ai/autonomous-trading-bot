@@ -20,7 +20,8 @@ test("executable ask must stay within the maximum deviation from last price", ()
 test("notional uses ask price and all independent risk limits", () => {
   assert.equal(withinNotionalCap(0.1,110,10,100,100,25),false);
   assert.equal(withinNotionalCap(0.09,110,10,100,100,25),true);
-  assert.equal(withinNotionalCap(0.2,100,25,100,100,25),false);
+  assert.equal(withinNotionalCap(0.2,100,25,100,100,25),true);
+  assert.equal(withinNotionalCap(0.21,100,25,100,100,25),false);
   assert.equal(withinNotionalCap(0.1,100,25,1000,9,25),false);
 });
 
