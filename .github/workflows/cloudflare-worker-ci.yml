@@ -1,0 +1,29 @@
+name: Cloudflare Python Worker CI
+
+on:
+  push:
+    branches: [main, "integration/**", "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Node dependencies
+        run: npm install
+      - name: Install Python dependencies
+        run: uv sync --group dev
+      - name: Run JavaScript gateway regression tests
+        run: npm test
+      - name: Run Python trading-core tests
+        run: uv run pytest
+      - name: Validate Python Worker bundle
+        run: uv run pywrangler deploy --dry-run
+      - name: Verify deployed Worker and real exchange APIs
+        run: uv run python scripts/live_smoke.py
