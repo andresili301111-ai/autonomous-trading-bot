@@ -15,11 +15,33 @@ class EventBus:
             raise ValueError("maxsize must be positive")
         self._queue: asyncio.Queue[EventEnvelope] = asyncio.Queue(maxsize=maxsize)
         self._closed = False
+        self._closed_event = asyncio.Event()
 
     async def publish(self, event: EventEnvelope) -> None:
         if self._closed:
             raise RuntimeError("event bus is closed")
-        await self._queue.put(event)
+        put_task = asyncio.create_task(self._queue.put(event))
+        closed_task = asyncio.create_task(self._closed_event.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (put_task, closed_task), return_when=asyncio.FIRST_COMPLETED
+            )
+            if put_task in done:
+                await put_task
+                return
+
+            # Closing the bus must release producers blocked by backpressure.
+            put_task.cancel()
+            try:
+                await put_task
+            except asyncio.CancelledError:
+                raise RuntimeError("event bus is closed") from None
+            # The queue accepted the event concurrently with close().
+        finally:
+            for task in (put_task, closed_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(put_task, closed_task, return_exceptions=True)
 
     async def consume(self) -> AsyncIterator[EventEnvelope]:
         while not self._closed or not self._queue.empty():
@@ -37,4 +59,5 @@ class EventBus:
 
     def close(self) -> None:
         self._closed = True
+        self._closed_event.set()
 
