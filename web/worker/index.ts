@@ -514,7 +514,7 @@ export class BotController extends DurableObject<Env> {
     const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
       String(state.last_error ?? "").includes("did not return the submitted order") ||
       String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
-    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
       String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing");
     const ocoRecovered = ocoError && pendingProtection === 0 && Number(this.accounting().net_qty) <= 1e-10;
@@ -720,6 +720,7 @@ export class BotController extends DurableObject<Env> {
   private async reconcileOrders(credentials: DemoCredentials): Promise<void> {
     const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') ORDER BY created_at ASC");
     for (const order of active) await this.reconcileOrder(credentials, order.client_order_id);
+    await this.reconcilePendingProtectionOrders(credentials);
     await this.reconcileProtectionOrders(credentials);
   }
   private async reconcileOrder(credentials: DemoCredentials, clientOrderId: string): Promise<void> {
@@ -803,46 +804,66 @@ export class BotController extends DurableObject<Env> {
     const current = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
     let known: string[] = [];
     try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
-    if (known.length) return;
-    const response = await bybitGet(credentials, "/v5/order/realtime", {
-      category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
-    });
-    const candidates = Array.isArray(response.result?.list) ? response.result.list.filter((item:any) => {
-      const created = Number(item.createdTime ?? item.updatedTime ?? 0);
+    if (known.length || current?.protection_state === "closed") return;
+    const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? 0);
+    if (!Number.isFinite(filledQty) || filledQty <= 0) return;
+    const [realtime, history, market] = await Promise.all([
+      bybitGet(credentials, "/v5/order/realtime", {
+        category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
+      }),
+      bybitGet(credentials, "/v5/order/history", {
+        category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
+      }),
+      bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol:parent.symbol})
+    ]);
+    const all = new Map<string,any>();
+    for (const item of [...(realtime.result?.list ?? []), ...(history.result?.list ?? [])]) {
+      const id = String(item.orderId ?? "");
+      if (id) all.set(id,item);
+    }
+    const instrument = market.result?.list?.[0];
+    const step = Number(instrument?.lotSizeFilter?.basePrecision ?? 0);
+    const tolerance = Number.isFinite(step) && step > 0 ? step / 2 : Math.max(filledQty * 1e-8, 1e-12);
+    const candidates = Array.from(all.values()).filter((item:any) => {
+      const created = Number(item.createdTime ?? 0);
       const qty = Number(item.qty ?? 0);
-      return item.side === "Sell" && qty > 0 &&
-        (!created || created >= parent.created_at - 10_000) &&
-        qty <= Number(venueOrder.cumExecQty ?? parent.quantity) + 1e-8;
-    }) : [];
+      return item.side === "Sell" && qty > 0 && Number.isFinite(created) &&
+        created >= parent.created_at - 10_000 && qty + tolerance >= filledQty;
+    });
     const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
     const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
-    const closeEnough = (value:number, expected:number) => Number.isFinite(value) && Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
-    const hasStop = candidates.some((item:any) =>
-      closeEnough(Number(item.triggerPrice ?? 0), stopPrice) ||
-      closeEnough(Number(item.stopLoss ?? 0), stopPrice));
-    const hasTake = candidates.some((item:any) =>
-      closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
-      closeEnough(Number(item.takeProfit ?? 0), takePrice));
-    const matched = candidates.filter((item:any) => {
-      const trigger = Number(item.triggerPrice ?? 0);
-      const stop = Number(item.stopLoss ?? 0);
-      const take = Number(item.takeProfit ?? 0);
-      return closeEnough(trigger, stopPrice) || closeEnough(stop, stopPrice) ||
-        closeEnough(trigger, takePrice) || closeEnough(take, takePrice);
-    });
+    const closeEnough = (value:number, expected:number) => Number.isFinite(value) && expected > 0 &&
+      Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
+    const isStop = (item:any) => closeEnough(Number(item.triggerPrice ?? 0), stopPrice) ||
+      closeEnough(Number(item.stopLoss ?? 0), stopPrice);
+    const isTake = (item:any) => closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
+      closeEnough(Number(item.takeProfit ?? 0), takePrice);
+    const hasStop = candidates.some(isStop);
+    const hasTake = candidates.some(isTake);
+    const matched = candidates.filter((item:any) => isStop(item) || isTake(item));
     const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
     if (hasStop && hasTake && ids.length > 0 && ids.length <= 2) {
-      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,protection_state='active',updated_at=? WHERE client_order_id=?",
         JSON.stringify(ids), Date.now(), parent.client_order_id);
-      this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed", {
-        client_order_id:parent.client_order_id, protection_order_ids:ids
+      this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed for the full filled quantity", {
+        client_order_id:parent.client_order_id, protection_order_ids:ids, filled_quantity:String(filledQty)
       });
     } else if (Date.now() - parent.created_at > 20_000) {
-      this.hold("Bybit accepted the Spot entry but its attached TP/SL OCO orders could not be verified");
+      this.hold("Bybit accepted the Spot entry but its full-size attached TP/SL OCO orders could not be verified");
+    }
+  }
+  private async reconcilePendingProtectionOrders(credentials: DemoCredentials): Promise<void> {
+    const pending = this.rows<BotOrderRow>(
+      "SELECT * FROM bot_orders WHERE side='Buy' AND protection_state='pending' AND CAST(filled_quantity AS REAL)>0 AND status IN ('filled','cancelled') ORDER BY created_at ASC"
+    );
+    for (const parent of pending) {
+      await this.ensureProtectionOrders(credentials, parent, {
+        cumExecQty:parent.filled_quantity, stopLoss:parent.stop_loss, takeProfit:parent.take_profit
+      });
     }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
-    const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_order_ids!='[]'");
+    const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_state='active' AND protection_order_ids!='[]'");
     for (const parent of parents) {
       let ids: string[] = [];
       try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
@@ -883,7 +904,7 @@ export class BotController extends DurableObject<Env> {
           this.hold("Spot TP/SL OCO orders are terminal while bot-owned inventory remains; manual review required");
           return;
         }
-        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',protection_state='closed',updated_at=? WHERE client_order_id=?",
           Date.now(), parent.client_order_id);
         this.log("protection_closed", "Spot TP/SL OCO completed and bot-owned inventory reconciled", {
           client_order_id:parent.client_order_id
