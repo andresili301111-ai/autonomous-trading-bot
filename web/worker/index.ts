@@ -1483,7 +1483,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   try {
     let reply = "";
     if (command === "/start" || command === "/help") {
-      await telegramCall(env,"setMyCommands",{commands:[
+      const commands = [
         {command:"start",description:"Главное меню и команды"},
         {command:"help",description:"Полный список команд"},
         {command:"status",description:"Состояние бота и движка"},
@@ -1502,10 +1502,16 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         {command:"startbot",description:"Запустить Demo-стратегию"},
         {command:"pause",description:"Пауза новых входов"},
         {command:"stop",description:"Штатная остановка бота"},
-        {command:"kill",description:"Аварийно остановить входы"},
+        {command:"kill",description:"Аварийная остановка входов"},
         {command:"reconcile",description:"Сверить ордера и позиции"},
         {command:"journal",description:"Подробный журнал событий"}
-      ]});
+      ];
+      await telegramCall(env,"deleteMyCommands",{});
+      await telegramCall(env,"deleteMyCommands",{scope:{type:"chat",chat_id:chatId}});
+      await telegramCall(env,"setMyCommands",{commands});
+      await telegramCall(env,"setMyCommands",{commands,scope:{type:"chat",chat_id:chatId}});
+      await telegramCall(env,"setChatMenuButton",{menu_button:{type:"commands"}});
+      await telegramCall(env,"setChatMenuButton",{chat_id:chatId,menu_button:{type:"commands"}});
       reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
         "🟢 Доступ: только владелец\n" +
         "🧪 Режим: Bybit Demo\n\n" +
