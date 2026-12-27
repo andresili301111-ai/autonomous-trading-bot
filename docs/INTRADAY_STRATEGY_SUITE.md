@@ -44,18 +44,22 @@ any future code reuse or distribution.
 
 ## Strategies
 
-1. **Trend pullback** — 1h EMA(20)/EMA(50) alignment and slope; 15m EMA(20)
-   pullback/reclaim; RSI momentum recovery; ATR stop 1.5x; target 1.8R; max
-   12 bars.
-2. **Range reversion** — suppress entries when the 1h EMA spread indicates a
-   directional regime; require a 15m two-standard-deviation displacement and
-   RSI extreme; ATR stop 1.25x; target 1.3R; max 8 bars. This is deliberately
-   disabled in a strong higher-timeframe trend.
-3. **Donchian breakout** — close beyond the prior 20-bar high/low by an ATR
-   buffer, 1h trend alignment, and relative-volume confirmation; ATR stop
-   1.7x; target 2R; max 12 bars.
-4. **VWAP reclaim** — 1h trend alignment and 15m rolling-volume-weighted price
-   reclaim with RSI confirmation; ATR stop 1.4x; target 1.5R; max 10 bars.
+1. **Trend pullback** — 1h EMA(20)/EMA(50) alignment, ADX at least 20 and DI
+   direction; 15m EMA(20) pullback/reclaim and RSI momentum recovery; ATR stop
+   1.5x; target 1.8R; max 12 bars.
+2. **Range reversion** — only when 1h ADX is at most 18 and EMA spread is at most
+   0.3%; require a 15m two-standard-deviation displacement and RSI extreme; ATR
+   stop 1.25x; target 1.3R; max 8 bars.
+3. **Donchian breakout** — 1h ADX at least 24 with DI direction; close beyond
+   the prior 20-bar high/low by an ATR buffer and relative volume of at least
+   1.5x; ATR stop 1.7x; target 2R; max 12 bars.
+4. **VWAP reclaim** — 1h ADX at least 18 with DI direction; 15m rolling VWAP
+   reclaim, volume at least 1.2x and RSI confirmation; ATR stop 1.4x; target
+   1.5R; max 10 bars.
+
+ADX uses Wilder smoothing. Trend and range thresholds are deliberately
+separated so the mean-reversion model does not compete with trend entries in
+strong directional conditions.
 
 The fixed score is a rule-priority rank, **not** a probability of success.
 When candidate strategies disagree on direction, select-one returns no signal
