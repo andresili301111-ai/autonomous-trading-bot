@@ -535,19 +535,21 @@ export class BotController extends DurableObject<Env> {
       if (!instrument || instrument.status !== "Trading") throw new Error("The requested Spot market is not active on Bybit Demo");
       const wallet = await bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"});
       const account = wallet.result?.list?.[0] ?? {};
-      const equity = Number(account.totalEquity ?? 0);
-      if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
+      const equityUnits = decimalUnits(account.totalEquity ?? "0");
+      if (equityUnits <= 0n) throw new Error("Demo account equity is unavailable");
       const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
       if (active > 0) throw new Error("An existing bot order or fill must be reconciled before Start");
       const today = new Date().toISOString().slice(0,10);
-      const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
-      const peak = state.peak_equity ? Math.max(Number(state.peak_equity), equity) : equity;
+      const dailyStartUnits = state.daily_date === today && state.daily_start_equity
+        ? decimalUnits(state.daily_start_equity) : equityUnits;
+      const previousPeakUnits = state.peak_equity ? decimalUnits(state.peak_equity) : equityUnits;
+      const peakUnits = previousPeakUnits > equityUnits ? previousPeakUnits : equityUnits;
       const latest = this.runtime();
       if (latest.enabled !== 0 || latest.reconciliation_hold !== 0 || latest.generation !== state.generation || latest.status !== "stopped") {
         throw new Error("Bot state changed during Start validation; reconcile and try again");
       }
       const started = this.rows<{generation:number}>("UPDATE bot_runtime SET enabled=1,status='running',symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,daily_date=?,daily_start_equity=?,peak_equity=?,generation=generation+1 WHERE id=1 AND enabled=0 AND reconciliation_hold=0 AND status='stopped' AND generation=? RETURNING generation",
-        symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak), state.generation);
+        symbol, rawNotional, Date.now(), Date.now(), today, formatUnits(dailyStartUnits), formatUnits(peakUnits), state.generation);
       if (!started.length) throw new Error("Bot state changed during Start; trading was not enabled");
       this.log("bot_started", "Demo Spot strategy started", {symbol,order_notional_usdt:rawNotional,strategy:"SMA(5/20)"});
       await this.ctx.storage.setAlarm(Date.now() + 1000);
