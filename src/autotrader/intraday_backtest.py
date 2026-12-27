@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_FLOOR
 from typing import Protocol
 
@@ -19,6 +19,7 @@ from autotrader.intraday import (
     PositionSide,
     SignalProposal,
     StrategyId,
+    TradePlan,
     build_trade_plan,
 )
 
@@ -122,7 +123,7 @@ class IntradayBacktestResult:
 
 @dataclass(slots=True)
 class _OpenPosition:
-    plan: object
+    plan: TradePlan
     strategy_id: StrategyId
     side: PositionSide
     quantity: Decimal
@@ -250,7 +251,7 @@ class IntradayBacktestEngine:
             position = None
 
         for index, bar in enumerate(bars_15m):
-            bar_day = bar.timestamp.date()
+            bar_day = bar.timestamp.astimezone(timezone.utc).date()
             if current_day != bar_day:
                 current_day = bar_day
                 equity_at_open = cash + (
