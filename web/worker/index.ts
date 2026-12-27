@@ -1549,14 +1549,13 @@ async function ensureTelegramWebhook(env: Env): Promise<{configured:boolean;chan
   const before = await telegramCall(env,"getWebhookInfo",{});
   const beforeUrl = typeof before?.url === "string" ? before.url : "";
   const changed = beforeUrl !== TELEGRAM_WEBHOOK_URL;
-  if (changed) {
-    await telegramCall(env,"setWebhook",{
-      url:TELEGRAM_WEBHOOK_URL,
-      secret_token:env.TELEGRAM_WEBHOOK_SECRET,
-      allowed_updates:["message","callback_query"],
-      drop_pending_updates:false
-    });
-  }
+  // setWebhook also updates allowed_updates when the URL itself is unchanged.
+  await telegramCall(env,"setWebhook",{
+    url:TELEGRAM_WEBHOOK_URL,
+    secret_token:env.TELEGRAM_WEBHOOK_SECRET,
+    allowed_updates:["message","callback_query"],
+    drop_pending_updates:false
+  });
   const verified = await telegramCall(env,"getWebhookInfo",{});
   if (verified?.url !== TELEGRAM_WEBHOOK_URL) {
     throw new Error("telegram_webhook_target_verification_failed");
