@@ -20,6 +20,8 @@ class EventType(str, Enum):
     ORDER_PARTIALLY_FILLED = "execution.order_partially_filled"
     ORDER_FILLED = "execution.order_filled"
     ORDER_REJECTED = "execution.order_rejected"
+    ORDER_CANCELLED = "execution.order_cancelled"
+    ORDER_CANCEL_UNKNOWN = "execution.order_cancel_unknown"
     ORDER_UNKNOWN = "execution.order_unknown"
     ORDER_CANCELLED = "execution.order_cancelled"
     RECONCILIATION_STARTED = "portfolio.reconciliation_started"
