@@ -16,9 +16,9 @@ FAST_PERIOD = 5
 SLOW_PERIOD = 20
 
 # Operator-owned limits. User configuration may lower these values, never raise them.
-MAX_ORDER_NOTIONAL = Decimal("25")
-MAX_POSITION_NOTIONAL = Decimal("100")
-MAX_TOTAL_EXPOSURE = Decimal("250")
+MAX_ORDER_NOTIONAL = Decimal(25)
+MAX_POSITION_NOTIONAL = Decimal(100)
+MAX_TOTAL_EXPOSURE = Decimal(250)
 MAX_DAILY_LOSS = Decimal("0.03")
 MAX_DRAWDOWN = Decimal("0.10")
 MAX_ORDER_EQUITY_FRACTION = Decimal("0.20")
@@ -41,7 +41,7 @@ def _decimal(value: object, field: str, *, positive: bool = False) -> Decimal:
 
 def _integer(value: object, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{field} must be an integer")
+        raise TypeError(f"{field} must be an integer")
     return value
 
 
@@ -59,7 +59,7 @@ def _result(signal: str | None, reason: str, **extra: Any) -> dict[str, Any]:
 def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[str, Any]:
     """Evaluate one closed-candle snapshot; never sends or simulates an order."""
     if not isinstance(payload, Mapping):
-        raise ValueError("payload must be an object")
+        raise TypeError("payload must be an object")
     if payload.get("account_mode") != "demo":
         return _result(None, "only Bybit Demo account mode is accepted")
     if payload.get("market_type") != "spot":
