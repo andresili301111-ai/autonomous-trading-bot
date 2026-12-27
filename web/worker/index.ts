@@ -596,7 +596,6 @@ export class BotController extends DurableObject<Env> {
     const baseRow = coins.find((coin:any) => coin.coin === baseCoin) ?? {};
     const quoteRow = coins.find((coin:any) => coin.coin === quoteCoin) ?? {};
     const totalBase = Math.max(0, Number(baseRow.walletBalance ?? 0));
-    const availableBase = Math.max(0, totalBase - Number(baseRow.locked ?? 0));
     const availableQuote = Math.max(0, Number(quoteRow.walletBalance ?? 0) - Number(quoteRow.locked ?? 0));
     const grossExposure = coins.filter((coin:any) => coin.coin !== "USDT").reduce((sum:number, coin:any) => { const value = Number(coin.usdValue ?? 0); return sum + (Number.isFinite(value) ? Math.max(0, value) : 0); }, 0);
     const accounting = this.accounting();
@@ -608,7 +607,7 @@ export class BotController extends DurableObject<Env> {
     const minQty = Number(lot.minOrderQty ?? 0);
     const externalQty = Math.max(0, totalBase - botQty);
     const openPositions = botQty > 0 || externalQty >= minQty ? 1 : 0;
-    if (botQty > availableBase + Math.max(minQty / 10, 1e-10)) {
+    if (botQty > totalBase + Math.max(minQty / 10, 1e-10)) {
       this.hold("Exchange Spot inventory is below the bot's persisted position; manual reconciliation required");
       return;
     }
