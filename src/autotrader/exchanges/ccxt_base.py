@@ -102,12 +102,46 @@ class ReadOnlyDemoCCXTAdapter:
         )
 
     @staticmethod
-    def _market_record(symbol: str, market: Mapping[str, Any]) -> Mapping[str, Any]:
+    def _decimal_limit(value: Any, field: str) -> str | None:
+        """Normalize CCXT numeric metadata before it reaches Decimal-only risk checks."""
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise TypeError(f"{field} must be a numeric market limit")
+        try:
+            normalized = Decimal(str(value))
+        except (ValueError, TypeError, ArithmeticError) as error:
+            raise ValueError(f"{field} is not a valid decimal market limit") from error
+        if not normalized.is_finite() or normalized < 0:
+            raise ValueError(f"{field} must be finite and non-negative")
+        # A zero limit is not a usable positive bound; represent it as unknown
+        # so the fail-closed validator will not mistake it for a real minimum.
+        if normalized == 0:
+            return None
+        return format(normalized, "f")
+
+    @classmethod
+    def _market_record(cls, symbol: str, market: Mapping[str, Any]) -> Mapping[str, Any]:
         limits = market.get("limits") or {}
         precision = market.get("precision") or {}
         amount_limits = limits.get("amount") or {}
         cost_limits = limits.get("cost") or {}
         price_limits = limits.get("price") or {}
+        normalized_limits = {
+            "amount": {
+                key: cls._decimal_limit(value, f"limits.amount.{key}")
+                for key, value in amount_limits.items()
+            },
+            "cost": {
+                key: cls._decimal_limit(value, f"limits.cost.{key}")
+                for key, value in cost_limits.items()
+            },
+            "price": {
+                key: cls._decimal_limit(value, f"limits.price.{key}")
+                for key, value in price_limits.items()
+            },
+        }
+        contract_size = cls._decimal_limit(market.get("contractSize"), "contractSize")
         return {
             "symbol": symbol,
             "id": market.get("id"),
@@ -121,12 +155,8 @@ class ReadOnlyDemoCCXTAdapter:
             "inverse": market.get("inverse"),
             "active": market.get("active"),
             "precision": dict(precision),
-            "limits": {
-                "amount": dict(amount_limits),
-                "cost": dict(cost_limits),
-                "price": dict(price_limits),
-            },
-            "contractSize": market.get("contractSize"),
+            "limits": normalized_limits,
+            "contractSize": contract_size,
         }
 
     async def fetch_balances(self) -> Mapping[str, Decimal]:
