@@ -46,11 +46,8 @@ class FakeExchange:
 
 
 def test_testnet_mode_is_set_immediately_after_client_creation():
-    created = []
-
     def factory(config):
         exchange = FakeExchange(config)
-        created.append(exchange)
         return exchange
 
     exchange = create_test_client(
