@@ -7,6 +7,7 @@ Demo contract tests before execution is implemented.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 from collections.abc import Callable, Mapping
@@ -89,7 +90,8 @@ def create_test_client(
     except Exception:
         close = getattr(exchange, "close", None)
         if callable(close):
-            close()
+            with suppress(Exception):
+                close()
         raise
 
 
