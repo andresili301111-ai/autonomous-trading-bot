@@ -201,7 +201,7 @@ def test_pretrade_gate_rejects_inverse_contract_until_inverse_notional_model_exi
         "active": True, "contractSize": "100",
         "limits": {"amount": {"min": "1"}, "cost": {"min": "5"}},
     }
-    result = gate.authorize(proposal(), snapshot(market_metadata=market))
+    result = gate.authorize(proposal(leverage=Decimal(2)), snapshot(market_metadata=market))
     assert not result.approved
     assert "inverse" in result.reason
 
