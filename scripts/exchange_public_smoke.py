@@ -74,6 +74,15 @@ async def check(exchange_id: str, market_type: str) -> dict[str, Any]:
         await exchange.close()
 
 
+def is_region_block(error: BaseException) -> bool:
+    message = str(error).lower()
+    return (
+        "451" in message
+        or "restricted location" in message
+        or "cloudfront distribution is configured to block access from your country" in message
+    )
+
+
 async def main() -> None:
     results = await asyncio.gather(
         *(check(exchange_id, market_type) for exchange_id, market_type in TARGETS),
@@ -82,12 +91,17 @@ async def main() -> None:
     failed = False
     for target, result in zip(TARGETS, results, strict=True):
         if isinstance(result, BaseException):
-            failed = True
+            region_blocked = is_region_block(result)
+            failed = failed or not region_blocked
             print(json.dumps({
                 "exchange": target[0],
                 "market_type": target[1],
-                "status": "failed",
+                "status": "blocked_by_region" if region_blocked else "failed",
                 "error": f"{type(result).__name__}: {result}",
+                "note": (
+                    "Not verified from this runner; do not bypass regional restrictions."
+                    if region_blocked else None
+                ),
             }, sort_keys=True))
         else:
             print(json.dumps(result, sort_keys=True, default=str))
