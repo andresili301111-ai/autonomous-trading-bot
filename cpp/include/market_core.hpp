@@ -121,6 +121,26 @@ public:
         return push(MarketEvent{signal});
     }
 
+    std::size_t push_quotes(const std::vector<QuoteEvent>& quotes) {
+        for (const auto& quote : quotes) validate_quote(quote);
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::size_t available = capacity_ - queue_.size();
+        const std::size_t accepted = quotes.size() < available ? quotes.size() : available;
+        for (std::size_t i = 0; i < accepted; ++i) queue_.emplace_back(quotes[i]);
+        dropped_ += static_cast<std::uint64_t>(quotes.size() - accepted);
+        return accepted;
+    }
+
+    std::size_t push_signals(const std::vector<SignalEvent>& signals) {
+        for (const auto& signal : signals) validate_signal(signal);
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::size_t available = capacity_ - queue_.size();
+        const std::size_t accepted = signals.size() < available ? signals.size() : available;
+        for (std::size_t i = 0; i < accepted; ++i) queue_.emplace_back(signals[i]);
+        dropped_ += static_cast<std::uint64_t>(signals.size() - accepted);
+        return accepted;
+    }
+
     std::vector<MarketEvent> drain(std::size_t max_items = 0) {
         std::lock_guard<std::mutex> lock(mutex_);
         const std::size_t count = max_items == 0 || max_items > queue_.size()
