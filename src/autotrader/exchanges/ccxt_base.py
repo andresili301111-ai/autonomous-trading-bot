@@ -152,6 +152,23 @@ class ReadOnlyDemoCCXTAdapter:
             "verified_on_demo": False,
         }
 
+    async def fetch_ticker(self, symbol: str) -> Mapping[str, Any]:
+        return await self.exchange.fetch_ticker(symbol)
+
+    async def fetch_order_book(self, symbol: str, limit: int | None = None) -> Mapping[str, Any]:
+        return await self.exchange.fetch_order_book(symbol, limit)
+
+    async def fetch_ohlcv(self, symbol: str, timeframe: str, *, limit: int = 500):
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        return await self.exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+
+    async def watch_ticker(self, symbol: str) -> Mapping[str, Any]:
+        method = getattr(self.exchange, "watch_ticker", None)
+        if not callable(method):
+            raise NotImplementedError("CCXT WebSocket ticker stream is unavailable")
+        return await method(symbol)
+
     async def watch_order_book(self, symbol: str, limit: int | None = None):
         method = getattr(self.exchange, "watch_order_book", None)
         if not callable(method):
