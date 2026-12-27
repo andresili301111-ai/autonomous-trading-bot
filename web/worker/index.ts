@@ -1044,65 +1044,103 @@ export class BotController extends DurableObject<Env> {
     try { netQty = decimalUnits(this.accounting().net_qty); } catch { return true; }
     if (netQty <= 0n) return false;
     const latest = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
-    if (!latest) return true;
+    if (!latest || latest.protection_state !== "active") return true;
     try {
       const ids = JSON.parse(latest.protection_order_ids || "[]") as string[];
       if (!ids.length) return true;
       const protectedQty = decimalUnits(latest.protection_qty ?? "0");
-      return protectedQty + decimalUnits("0.00000001") < netQty;
+      const tolerance = decimalUnits("0.00000001");
+      const difference = protectedQty >= netQty ? protectedQty - netQty : netQty - protectedQty;
+      return difference > tolerance;
     } catch { return true; }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
-    if (decimalUnits(this.accounting().net_qty) > 0n) {
-      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
-      if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]" ||
-          Number(latestEntry.protection_qty ?? 0) + Math.max(Number(this.accounting().net_qty) * 0.001, 1e-8) < Number(this.accounting().net_qty))) {
-        await this.ensureProtectionOrders(credentials, latestEntry, {
-          cumExecQty:latestEntry.filled_quantity,
-          stopLoss:latestEntry.stop_loss,
-          takeProfit:latestEntry.take_profit
-        });
-        if (this.runtime().reconciliation_hold === 1) return;
-      }
-    }
-    const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_order_ids!='[]'");
-    for (const parent of parents) {
+    const parents = this.rows<BotOrderRow>(
+      "SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 AND protection_state IN ('pending','active') ORDER BY created_at ASC"
+    );
+    for (let parent of parents) {
       let ids: string[] = [];
       try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
-      if (!ids.length) continue;
+      if (parent.protection_state === "pending" || ids.length === 0 || this.hasUnprotectedInventory()) {
+        if (parent.fills_synced !== 1) continue;
+        const realtime = await bybitGet(credentials, "/v5/order/realtime", {
+          category:"spot",symbol:parent.symbol,orderLinkId:parent.client_order_id,openOnly:"0",limit:"50"
+        });
+        let venueOrder = realtime.result?.list?.[0];
+        if (!venueOrder) {
+          const history = await bybitGet(credentials, "/v5/order/history", {
+            category:"spot",symbol:parent.symbol,orderLinkId:parent.client_order_id,limit:"50"
+          });
+          venueOrder = history.result?.list?.[0];
+        }
+        if (!venueOrder) {
+          if (Date.now() - parent.created_at > 20_000) {
+            this.hold("Filled Spot entry cannot be found while verifying its TP/SL bracket");
+          }
+          return;
+        }
+        await this.ensureProtectionOrders(credentials,parent,venueOrder);
+        if (this.runtime().reconciliation_hold === 1) return;
+        parent = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?",parent.client_order_id)[0] ?? parent;
+        try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch { ids = []; }
+        if (!ids.length || parent.protection_state !== "active") return;
+      }
+      const market = await bybitPublicGet("/v5/market/instruments-info",{category:"spot",symbol:parent.symbol});
+      const lot = market.result?.list?.[0]?.lotSizeFilter ?? {};
+      const step = Number(lot.basePrecision ?? lot.qtyStep ?? 0);
+      if (!Number.isFinite(step) || step <= 0) {
+        this.hold("Bybit Spot quantity precision is unavailable during TP/SL reconciliation");
+        return;
+      }
       let allTerminal = true;
+      const liveRemaining: number[] = [];
       for (const id of ids) {
-        const child = await bybitFindProtectionOrder(credentials, parent.symbol, id);
+        const child = await bybitFindProtectionOrder(credentials,parent.symbol,id);
         if (!child) {
           this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
           return;
         }
-        const fills = await bybitGetAll(credentials, "/v5/execution/list", {
-          category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
+        const fills = await bybitGetAll(credentials,"/v5/execution/list",{
+          category:"spot",symbol:parent.symbol,orderId:id,limit:"100"
         });
-        for (const fill of fills) this.persistFill(parent, fill);
+        for (const fill of fills) {
+          this.persistFill(parent,fill);
+          if (this.runtime().reconciliation_hold === 1) return;
+        }
         const status = String(child.orderStatus ?? "unknown");
         const terminal = ["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status);
         if (!terminal) {
           allTerminal = false;
           const childQty = Number(child.qty ?? 0);
+          const childFilled = Number(child.cumExecQty ?? 0);
+          const remaining = childQty - childFilled;
           const netQty = Number(this.accounting().net_qty);
-          if (!Number.isFinite(childQty) || childQty <= 0 || childQty + Math.max(childQty * 0.001, 1e-8) < netQty) {
-            this.hold("A live Spot OCO leg does not cover the full bot-owned inventory");
+          if (!Number.isFinite(remaining) || remaining <= 0 ||
+              !protectionMatchesQuantity(remaining,netQty,step)) {
+            this.hold("A live Spot OCO leg does not match the remaining bot-owned inventory");
             return;
           }
+          liveRemaining.push(remaining);
         }
       }
+      const netQty = Number(this.accounting().net_qty);
       if (allTerminal) {
-        if (Number(this.accounting().net_qty) > 1e-10) {
+        if (netQty > 1e-10) {
           this.hold("Spot TP/SL OCO orders are terminal while bot-owned inventory remains; manual review required");
           return;
         }
-        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
-          Date.now(), parent.client_order_id);
-        this.log("protection_closed", "Spot TP/SL OCO completed and bot-owned inventory reconciled", {
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',protection_state='closed',protection_qty='0',updated_at=? WHERE client_order_id=?",
+          Date.now(),parent.client_order_id);
+        this.log("protection_closed","Spot TP/SL OCO completed and bot-owned inventory reconciled",{
           client_order_id:parent.client_order_id
         });
+      } else if (netQty <= 1e-10) {
+        this.hold("Spot TP/SL protection remains open after bot inventory reached zero; possible orphan order");
+        return;
+      } else if (liveRemaining.length) {
+        const protectedQty = Math.min(...liveRemaining);
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_qty=?,updated_at=? WHERE client_order_id=?",
+          String(protectedQty),Date.now(),parent.client_order_id);
       }
     }
   }
