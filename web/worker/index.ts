@@ -456,10 +456,10 @@ export class BotController extends DurableObject<Env> {
     const accounting = this.accounting();
     let account: Record<string, unknown> = {};
     try { account = state.account_json ? JSON.parse(state.account_json) as Record<string, unknown> : {}; } catch {}
-    const mark = Number(account.mark_price ?? 0);
-    const netQty = Number(accounting.net_qty);
-    const costBasis = Number(accounting.cost_basis);
-    const unrealized = mark > 0 ? mark * netQty - costBasis : 0;
+    const mark = account.mark_price == null ? 0n : decimalUnits(account.mark_price);
+    const netQty = decimalUnits(accounting.net_qty);
+    const costBasis = decimalUnits(accounting.cost_basis);
+    const unrealized = mark > 0n ? multiplyUnits(mark, netQty) - costBasis : 0n;
     return {
       running: state.enabled === 1,
       status: state.status,
@@ -472,8 +472,8 @@ export class BotController extends DurableObject<Env> {
       trading: {
         position_qty: accounting.net_qty,
         realized_pnl_quote: accounting.realized_pnl,
-        unrealized_pnl_quote: Number.isFinite(unrealized) ? unrealized.toFixed(8) : "0",
-        total_pnl_quote: (Number(accounting.realized_pnl) + unrealized).toFixed(8),
+        unrealized_pnl_quote: formatUnits(unrealized),
+        total_pnl_quote: formatUnits(decimalUnits(accounting.realized_pnl) + unrealized),
         fees_by_currency: JSON.parse(accounting.fees_json || "{}"),
         pnl_complete: accounting.pnl_complete === 1
       }
