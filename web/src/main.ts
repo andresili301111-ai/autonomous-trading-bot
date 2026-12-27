@@ -302,6 +302,8 @@ function renderWorkspace(email: string) {
       const reason=error instanceof Error?error.message:"connection_failed";
       demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
         : reason === "demo_credentials_encryption_not_configured" ? "Demo credential encryption is not configured on the server."
+        : reason === "demo_credentials_encryption_key_encoding_invalid" ? "The server-side Demo credential encryption key has an invalid format. This is a site configuration problem, not an error in your Bybit API key."
+        : reason === "demo_credentials_encryption_key_length_invalid" ? "The server-side Demo credential encryption key must decode to exactly 32 bytes. This is a site configuration problem; your Bybit API key is not the cause."
         : reason === "bybit_api_key_read_only" ? "This key is read-only. Create a Bybit Demo key with read and trade permissions."
         : reason === "bybit_api_spot_trade_permission_missing" ? "This website currently trades Bybit Demo Spot only. Enable Spot Trade on the Demo API key; Derivatives-only permission is not sufficient."
         : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
