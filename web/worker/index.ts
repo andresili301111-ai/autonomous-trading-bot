@@ -8,6 +8,7 @@ interface Env {
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
   PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
   BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
+    assertCredentialsCanChange(): Promise<void>;
     start(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
     stop(): Promise<Record<string, unknown>>;
     status(): Promise<Record<string, unknown>>;
@@ -218,6 +219,8 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
   }
   try {
     const credentials = {apiKey,apiSecret};
+    const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+    await controller.assertCredentialsCanChange();
     const permissions = await readBybitPermissions(credentials);
     const wallet = await bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"});
     const encrypted = await encryptCredentials(env,credentials);
@@ -335,7 +338,7 @@ type BotAccountingRow = {
 const DECIMAL_SCALE = 10n ** 18n;
 function decimalUnits(value: unknown): bigint {
   const raw = String(value ?? "0").trim();
-  const match = /^(-?)(\\d+)(?:\\.(\\d*))?(?:[eE]([+-]?\\d+))?$/.exec(raw);
+  const match = /^(-?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(raw);
   if (!match) throw new Error("Invalid decimal value in exchange accounting");
   const fraction = match[3] ?? "";
   const exponent = Number(match[4] ?? "0");
@@ -384,6 +387,17 @@ export class BotController extends DurableObject<Env> {
     return this.ctx.storage.sql.exec(query, ...args).toArray() as T[];
   }
   private runtime(): BotRuntimeRow { return this.rows<BotRuntimeRow>("SELECT * FROM bot_runtime WHERE id=1")[0]; }
+  async assertCredentialsCanChange(): Promise<void> {
+    await this.ready;
+    await this.withExecutionLock(async () => {
+      const state = this.runtime();
+      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+      const protectedOrders = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
+      if (state.enabled === 1 || state.reconciliation_hold === 1 || active > 0 || protectedOrders > 0 || Number(this.accounting().net_qty) > 1e-10) {
+        throw new Error("Stop and reconcile the Demo bot, close its managed position and remove active protective orders before changing credentials");
+      }
+    });
+  }
   private accounting(): BotAccountingRow { return this.rows<BotAccountingRow>("SELECT * FROM bot_accounting WHERE id=1")[0]; }
   private log(type: string, message: string, payload: unknown = {}): void {
     this.ctx.storage.sql.exec("INSERT INTO bot_events (event_type,message,payload,created_at) VALUES (?,?,?,?)",
@@ -847,7 +861,14 @@ export class BotController extends DurableObject<Env> {
         closeEnough(trigger, takePrice) || closeEnough(take, takePrice);
     });
     const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
-    if (hasStop && hasTake && ids.length > 0 && ids.length <= 2) {
+    const protectedQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? 0);
+    const qtyTolerance = Math.max(protectedQty * 1e-8, 1e-12);
+    const coversPosition = (item:any) => Number(item.qty ?? 0) + qtyTolerance >= protectedQty;
+    const stopCovered = candidates.some((item:any) => coversPosition(item) &&
+      (closeEnough(Number(item.triggerPrice ?? 0), stopPrice) || closeEnough(Number(item.stopLoss ?? 0), stopPrice)));
+    const takeCovered = candidates.some((item:any) => coversPosition(item) &&
+      (closeEnough(Number(item.triggerPrice ?? 0), takePrice) || closeEnough(Number(item.takeProfit ?? 0), takePrice)));
+    if (stopCovered && takeCovered && ids.length > 0 && ids.length <= 2) {
       this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
         JSON.stringify(ids), Date.now(), parent.client_order_id);
       this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed", {
@@ -856,6 +877,13 @@ export class BotController extends DurableObject<Env> {
     } else if (Date.now() - parent.created_at > 20_000) {
       this.hold("Bybit accepted the Spot entry but its attached TP/SL OCO orders could not be verified");
     }
+  }
+  private hasUnprotectedInventory(): boolean {
+    const netQty = Number(this.accounting().net_qty);
+    if (!Number.isFinite(netQty) || netQty <= 1e-10) return false;
+    const latest = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    if (!latest) return true;
+    try { return (JSON.parse(latest.protection_order_ids || "[]") as string[]).length === 0; } catch { return true; }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
     if (Number(this.accounting().net_qty) > 1e-10) {
@@ -1052,8 +1080,14 @@ export default {
       if (path === "/api/demo/disconnect") {
         if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
         if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
-        await env.AUTH_DB.prepare("DELETE FROM demo_exchange_credentials WHERE owner_key=?1").bind(await ownerKey(env)).run();
-        return secure(json({connected:false}));
+        try {
+          const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+          await controller.assertCredentialsCanChange();
+          await env.AUTH_DB.prepare("DELETE FROM demo_exchange_credentials WHERE owner_key=?1").bind(await ownerKey(env)).run();
+          return secure(json({connected:false}));
+        } catch (error) {
+          return secure(json({error:error instanceof Error ? error.message : "demo_disconnect_blocked"},409));
+        }
       }
       return secure(json({error:"not_found"},404));
     }
