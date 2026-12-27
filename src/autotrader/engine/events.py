@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import StrEnum
+from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping
 from uuid import UUID, uuid4
 
 
-class EventType(StrEnum):
+class EventType(str, Enum):
     MARKET_DATA = "market.data"
     SIGNAL_PROPOSED = "strategy.signal_proposed"
     RISK_APPROVED = "risk.approved"
@@ -51,4 +51,3 @@ class EventEnvelope:
             if value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError(f"{name} must be timezone-aware")
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
-
