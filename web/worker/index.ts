@@ -1067,8 +1067,8 @@ export class BotController extends DurableObject<Env> {
     for (let parent of parents) {
       let ids: string[] = [];
       try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
-      if (parent.protection_state === "pending" || ids.length === 0 || this.hasUnprotectedInventory()) {
-        if (parent.fills_synced !== 1) continue;
+      if (parent.protection_state === "pending" || ids.length === 0) {
+        if (parent.fills_synced !== 1) return;
         const realtime = await bybitGet(credentials, "/v5/order/realtime", {
           category:"spot",symbol:parent.symbol,orderLinkId:parent.client_order_id,openOnly:"0",limit:"50"
         });
@@ -1145,8 +1145,8 @@ export class BotController extends DurableObject<Env> {
         return;
       } else if (liveRemaining.length) {
         const protectedQty = Math.min(...liveRemaining);
-        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_qty=?,updated_at=? WHERE client_order_id=?",
-          String(protectedQty),Date.now(),parent.client_order_id);
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_qty=?,protection_step=?,updated_at=? WHERE client_order_id=?",
+          String(protectedQty),String(step),Date.now(),parent.client_order_id);
       }
     }
   }
