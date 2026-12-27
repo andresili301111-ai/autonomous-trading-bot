@@ -22,6 +22,21 @@ class FakeExchange:
     def set_sandbox_mode(self, enabled):
         self.switched.append(("sandbox", enabled))
 
+    async def fetch_ticker(self, symbol):
+        return {"symbol": symbol, "last": "100"}
+
+    async def fetch_order_book(self, symbol, limit=None):
+        return {"symbol": symbol, "bids": [[99, 1]], "asks": [[101, 1]]}
+
+    async def fetch_ohlcv(self, symbol, timeframe, limit=500):
+        return [[1, "1", "2", "0.5", "1.5", "10"]]
+
+    async def watch_ticker(self, symbol):
+        return {"symbol": symbol, "last": "100"}
+
+    async def watch_order_book(self, symbol, limit=None):
+        return {"symbol": symbol, "bids": [[99, 1]], "asks": [[101, 1]]}
+
     async def load_markets(self):
         return {
             "BTC/USDT": {
@@ -104,3 +119,13 @@ def test_okx_demo_credentials_require_passphrase():
             credentials=DemoCredentials("demo-key", "demo-secret"),
             exchange=FakeExchange(),
         )
+
+
+@pytest.mark.asyncio
+async def test_public_rest_and_websocket_methods_are_delegated():
+    adapter = BinanceSpotDemoAdapter(exchange=FakeExchange())
+    assert (await adapter.fetch_ticker("BTC/USDT"))["last"] == "100"
+    assert (await adapter.fetch_order_book("BTC/USDT"))["bids"][0][0] == 99
+    assert (await adapter.fetch_ohlcv("BTC/USDT", "1m"))[0][4] == "1.5"
+    assert (await adapter.watch_ticker("BTC/USDT"))["last"] == "100"
+    assert (await adapter.watch_order_book("BTC/USDT"))["asks"][0][0] == 101
