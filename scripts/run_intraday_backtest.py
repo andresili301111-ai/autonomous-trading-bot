@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Download public Bybit Spot candles and run the deterministic intraday backtest.
 
 No API key is used. This is a historical research utility, not a trading client.
@@ -8,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from itertools import pairwise
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -129,7 +129,7 @@ def fetch_klines(
 
 def validate_contiguous(bars: list[Bar], interval: str) -> None:
     expected_ms = INTERVAL_MS[interval]
-    for previous, current in zip(bars, bars[1:]):
+    for previous, current in pairwise(bars):
         elapsed_ms = int((current.timestamp - previous.timestamp).total_seconds() * 1000)
         if elapsed_ms != expected_ms:
             raise RuntimeError(
