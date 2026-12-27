@@ -224,8 +224,8 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     const wallet = await bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"});
     const encrypted = await encryptCredentials(env,credentials);
     const key = await ownerKey(env);
-    await env.AUTH_DB.prepare("INSERT INTO demo_exchange_credentials(owner_key,iv,ciphertext,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(owner_key) DO UPDATE SET iv=excluded.iv,ciphertext=excluded.ciphertext,updated_at=excluded.updated_at")
-      .bind(key,encrypted.iv,encrypted.ciphertext,Math.floor(Date.now()/1000)).run();
+    const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(key));
+    await controller.saveDemoCredentials(key, encrypted.iv, encrypted.ciphertext, Math.floor(Date.now()/1000));
     const account = wallet.result?.list?.[0] ?? {};
     return json({connected:true,exchange:"Bybit Demo",permissions,account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),accountType:String(account.accountType ?? "UNIFIED")}},200);
   } catch (error) {
@@ -233,6 +233,7 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     if (message === "demo_credentials_encryption_not_configured" || message === "demo_credentials_encryption_key_invalid") return json({error:message},503);
     const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
+    if (message.includes("before changing credentials")) return json({error:message},409);
     return json({error:message.startsWith("bybit_api_") ? "bybit_rejected_credentials_or_permissions" : "demo_connection_failed"},502);
   }
 }
@@ -1127,8 +1128,14 @@ export default {
       if (path === "/api/demo/disconnect") {
         if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
         if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
-        await env.AUTH_DB.prepare("DELETE FROM demo_exchange_credentials WHERE owner_key=?1").bind(await ownerKey(env)).run();
-        return secure(json({connected:false}));
+        try {
+          const key = await ownerKey(env);
+          const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(key));
+          await controller.removeDemoCredentials(key);
+          return secure(json({connected:false}));
+        } catch (error) {
+          return secure(json({error:error instanceof Error ? error.message : "demo_disconnect_blocked"},409));
+        }
       }
       return secure(json({error:"not_found"},404));
     }
