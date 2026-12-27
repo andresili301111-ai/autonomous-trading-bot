@@ -66,7 +66,7 @@ class AsyncTaskQueue:
                 except asyncio.CancelledError:
                     if not work.result.done():
                         work.result.cancel()
-                    raise
+                    # A cancelled operation must not permanently remove a worker.
                 except Exception as error:  # noqa: BLE001 - worker failures must reach the submitter
                     if not work.result.done():
                         work.result.set_exception(error)
