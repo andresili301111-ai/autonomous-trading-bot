@@ -31,5 +31,6 @@ export function hasMaterialExternalBaseInventory(
 }
 
 export function isDemoPermissionLookupUnavailable(error: unknown): boolean {
-  return error instanceof Error && error.message === "bybit_api_10005";
+  return error instanceof Error &&
+    (error.message === "bybit_api_10005" || error.message.startsWith("bybit_api_10005:"));
 }
