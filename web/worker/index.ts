@@ -712,7 +712,14 @@ export class BotController extends DurableObject<Env> {
     const hasTake = candidates.some((item:any) =>
       closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
       closeEnough(Number(item.takeProfit ?? 0), takePrice));
-    const ids = Array.from(new Set(candidates.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
+    const matched = candidates.filter((item:any) => {
+      const trigger = Number(item.triggerPrice ?? 0);
+      const stop = Number(item.stopLoss ?? 0);
+      const take = Number(item.takeProfit ?? 0);
+      return closeEnough(trigger, stopPrice) || closeEnough(stop, stopPrice) ||
+        closeEnough(trigger, takePrice) || closeEnough(take, takePrice);
+    });
+    const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
     if (hasStop && hasTake && ids.length > 0) {
       this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
         JSON.stringify(ids), Date.now(), parent.client_order_id);
@@ -754,59 +761,17 @@ export class BotController extends DurableObject<Env> {
         if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
       }
       if (allTerminal) {
-        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
-          Date.now(), parent.client_order_id);
         if (Number(this.accounting().net_qty) > 1e-10) {
           this.hold("Spot TP/SL OCO orders are terminal while bot-owned inventory remains; manual review required");
           return;
         }
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
+          Date.now(), parent.client_order_id);
         this.log("protection_closed", "Spot TP/SL OCO completed and bot-owned inventory reconciled", {
           client_order_id:parent.client_order_id
         });
       }
     }
-  }
-  private async cancelProtectionForPosition(credentials: DemoCredentials, symbol: string): Promise<boolean> {
-    await this.reconcileProtectionOrders(credentials);
-    if (Number(this.accounting().net_qty) <= 1e-10) return false;
-    const parent = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND symbol=? AND protection_order_ids!='[]' ORDER BY created_at DESC LIMIT 1", symbol)[0];
-    if (!parent) {
-      this.hold("Cannot exit a bot-owned Spot position because its protective OCO identifiers are missing");
-      return false;
-    }
-    let ids: string[] = [];
-    try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
-    if (!ids.length) {
-      this.hold("Protective OCO order identifiers are invalid");
-      return false;
-    }
-    for (const id of ids) {
-      try {
-        await bybitPost(credentials, "/v5/order/cancel", {
-          category:"spot", symbol, orderId:id, orderFilter:"tpslOrder"
-        });
-      } catch {
-        // A triggered OCO leg may already be terminal; the history check below decides.
-      }
-      const history = await bybitGet(credentials, "/v5/order/history", {
-        category:"spot", symbol, orderId:id, orderFilter:"tpslOrder", limit:"10"
-      });
-      const child = history.result?.list?.[0] ?? null;
-      const status = String(child?.orderStatus ?? "");
-      if (!child || !["Cancelled","Deactivated","Filled","Rejected","PartiallyFilledCanceled"].includes(status)) {
-        this.hold("Could not confirm cancellation of the protective Spot OCO order before exit");
-        return false;
-      }
-      const executions = await bybitGet(credentials, "/v5/execution/list", {
-        category:"spot", symbol, orderId:id, limit:"100"
-      });
-      const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
-      for (const fill of fills) this.persistFill(parent, fill);
-    }
-    if (Number(this.accounting().net_qty) <= 1e-10) return false;
-    this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
-      Date.now(), parent.client_order_id);
-    return true;
   }
   private persistFill(local: BotOrderRow, fill: any): void {
     const execId = String(fill.execId ?? "");
