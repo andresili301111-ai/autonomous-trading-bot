@@ -67,6 +67,7 @@ function renderWorkspace(email: string) {
             <button id="start" type="button" disabled>Start Demo</button>
             <button id="stop" type="button" disabled>Stop</button>
           </div>
+          <button id="reconcile" class="quiet" type="button" disabled>Reconcile exchange state</button>
           <section class="trading-data" id="trading-data" hidden aria-live="polite">
             <div class="trading-heading">STRATEGY / SMA 5–20 / SPOT</div>
             <div class="trading-metrics">
@@ -103,6 +104,7 @@ function renderWorkspace(email: string) {
   const demoSubmit = document.querySelector<HTMLButtonElement>("#demo-submit")!;
   const startButton = document.querySelector<HTMLButtonElement>("#start")!;
   const stopButton = document.querySelector<HTMLButtonElement>("#stop")!;
+  const reconcileButton = document.querySelector<HTMLButtonElement>("#reconcile")!;
   const budgetInput = document.querySelector<HTMLInputElement>("#budget")!;
   const symbolInput = document.querySelector<HTMLInputElement>("#symbol")!;
   const tradingPanel = document.querySelector<HTMLElement>("#trading-data")!;
@@ -132,6 +134,7 @@ function renderWorkspace(email: string) {
       symbolInput.disabled = !demoReady || !engineReady || running;
       startButton.disabled = !demoReady || !engineReady || running || botHold;
       stopButton.disabled = !running;
+      reconcileButton.disabled = !botHold;
       connectButton.textContent = demoReady ? "Demo account connected" : "Connect demo account";
       accountPanel.hidden = !demoReady;
       botStatus.textContent = running ? "Running" : "Stopped";
@@ -162,6 +165,7 @@ function renderWorkspace(email: string) {
       executionStatus.textContent = "Stopped";
       startButton.disabled = true;
       stopButton.disabled = true;
+      reconcileButton.disabled = true;
       connectButton.disabled = false;
       accountPanel.hidden = true;
       notice.textContent = "Cannot reach the service. Trading controls remain locked.";
@@ -253,6 +257,20 @@ function renderWorkspace(email: string) {
     } catch(error) {
       notice.textContent=error instanceof Error?error.message:"Could not stop Demo strategy.";
       stopButton.disabled=false;
+    }
+  });
+  reconcileButton.addEventListener("click",async()=>{
+    reconcileButton.disabled=true;
+    notice.textContent="Checking Bybit order history, executions and managed inventory…";
+    try {
+      const response=await fetch("/api/bot/reconcile",{method:"POST",credentials:"same-origin",cache:"no-store"});
+      const result=await response.json() as {error?:string;reconciliation_hold?:boolean};
+      if(!response.ok) throw new Error(result.error ?? "reconciliation_failed");
+      notice.textContent=result.reconciliation_hold?"Safety hold remains. The exchange state still needs manual review.":"Exchange reconciliation completed. The bot remains stopped; press Start Demo when ready.";
+      await checkStatus(); await loadBotData();
+    } catch(error) {
+      notice.textContent=error instanceof Error?error.message:"Could not reconcile Demo orders.";
+      reconcileButton.disabled=false;
     }
   });
   connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
