@@ -3,7 +3,7 @@ import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposi
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable, hasBaseInventoryShortfall, hasMaterialExternalBaseInventory } from "./demo_capabilities.ts";
 import { maxSpotEntryQtyWithMarketProtection, sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
-import { formatBybitHttpFailure, isBybitGeoBlockedError } from "./bybit_http.ts";
+import { formatBybitApiFailure, formatBybitHttpFailure, isBybitGeoBlockedError } from "./bybit_http.ts";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -228,7 +228,7 @@ async function bybitGet(credentials: DemoCredentials, path: string, params: Reco
   }
   if (!response.ok) throw await bybitHttpFailure(response);
   const data = await response.json() as BybitEnvelope;
-  if (data.retCode !== 0) throw new Error("bybit_api_" + String(data.retCode ?? "unknown"));
+  if (data.retCode !== 0) throw new Error(formatBybitApiFailure(data.retCode, data.retMsg, data.retExtInfo));
   return data;
 }
 type BybitPermissions = { spotTrade: boolean | null; contractTrade: boolean | null; verified: boolean };
