@@ -4,6 +4,7 @@ No API credentials are accepted and this module never submits orders.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -37,9 +38,14 @@ class CCXTMarketDataProvider:
         self.market_type = market_type
         if sandbox:
             setter = getattr(self.exchange, "set_sandbox_mode", None)
-            if setter is None:
+            if not callable(setter):
+                self._close_exchange()
                 raise ValueError(f"{exchange_id} does not expose sandbox mode through CCXT")
-            setter(True)
+            try:
+                setter(True)
+            except Exception:
+                self._close_exchange()
+                raise
 
     def list_markets(self, *, active_only: bool = True) -> tuple[dict[str, Any], ...]:
         """Return normalized market metadata for the selected market type."""
@@ -124,6 +130,12 @@ class CCXTMarketDataProvider:
                 f"{self.exchange_id} does not support funding-rate queries"
             )
         return method(symbol)
+
+    def _close_exchange(self) -> None:
+        close = getattr(self.exchange, "close", None)
+        if callable(close):
+            with suppress(Exception):
+                close()
 
     def close(self) -> None:
         """Release the CCXT client if it exposes a close method."""

@@ -104,3 +104,30 @@ def test_provider_rejects_full_page_pagination_without_progress():
         provider.get_bars(
             "BTC/USDT", start, start + timedelta(minutes=5), "1m", limit=2
         )
+
+
+
+def test_sandbox_initialization_closes_exchange_when_mode_is_unsupported():
+    class NoSandbox:
+        closed = False
+        def close(self):
+            self.closed = True
+
+    exchange = NoSandbox()
+    with pytest.raises(ValueError, match="does not expose sandbox mode"):
+        CCXTMarketDataProvider("fake", sandbox=True, exchange=exchange)
+    assert exchange.closed
+
+
+def test_sandbox_initialization_closes_exchange_when_switch_fails():
+    class BrokenSandbox:
+        closed = False
+        def set_sandbox_mode(self, enabled):
+            raise RuntimeError("sandbox switch failed")
+        def close(self):
+            self.closed = True
+
+    exchange = BrokenSandbox()
+    with pytest.raises(RuntimeError, match="sandbox switch failed"):
+        CCXTMarketDataProvider("fake", sandbox=True, exchange=exchange)
+    assert exchange.closed
