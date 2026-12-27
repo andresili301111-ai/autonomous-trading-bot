@@ -273,7 +273,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbol", default="BTCUSDT")
     parser.add_argument("--days", type=int, default=180)
-    parser.add_argument("--initial-equity", default="10000")
+    parser.add_argument("--initial-equity", default="1000")
     parser.add_argument("--order-budget", default="25")
     parser.add_argument("--fee-rate", default="0.001")
     parser.add_argument("--slippage-rate", default="0.001")
