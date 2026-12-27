@@ -58,6 +58,8 @@ jobs:
           printf '%s' "$OWNER_EMAIL" | npx wrangler secret put OWNER_EMAIL
           if [ -n "$APP_ACCESS_PASSWORD" ]; then printf '%s' "$APP_ACCESS_PASSWORD" | npx wrangler secret put APP_ACCESS_PASSWORD; else echo "::warning::APP_ACCESS_PASSWORD must already be configured as a Cloudflare Worker secret or supplied as a GitHub Actions secret."; fi
           if [ -n "$DEMO_CREDENTIALS_ENCRYPTION_KEY" ]; then printf '%s' "$DEMO_CREDENTIALS_ENCRYPTION_KEY" | npx wrangler secret put DEMO_CREDENTIALS_ENCRYPTION_KEY; else echo "::warning::DEMO_CREDENTIALS_ENCRYPTION_KEY must already be configured as a Cloudflare Worker secret or supplied as a GitHub Actions secret."; fi
-          echo "Configured Worker secret names only (values are not displayed):"
-          npx wrangler secret list
+          echo "Checking required Worker secret names only (values are not displayed):"
+          SECRET_LIST="$(npx wrangler secret list --format json)"
+          printf '%s\n' "$SECRET_LIST"
+          printf '%s' "$SECRET_LIST" | node -e 'let data=""; process.stdin.on("data", chunk => data += chunk).on("end", () => { const names = JSON.parse(data).map(item => item.name); const required = ["APP_ACCESS_PASSWORD", "DEMO_CREDENTIALS_ENCRYPTION_KEY"]; const missing = required.filter(name => !names.includes(name)); if (missing.length) { console.error("Missing required Cloudflare Worker secrets: " + missing.join(", ")); process.exitCode = 1; } });'
           npx wrangler deploy
