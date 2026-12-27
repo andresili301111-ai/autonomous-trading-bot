@@ -19,10 +19,10 @@ def _positive(name: str, value: Decimal) -> None:
 
 @dataclass(frozen=True, slots=True)
 class PortfolioRiskLimits:
-    max_leverage: Decimal = Decimal("2")
-    max_order_notional: Decimal = Decimal("100")
-    max_position_notional: Decimal = Decimal("200")
-    max_total_exposure: Decimal = Decimal("500")
+    max_leverage: Decimal = Decimal(2)
+    max_order_notional: Decimal = Decimal(100)
+    max_position_notional: Decimal = Decimal(200)
+    max_total_exposure: Decimal = Decimal(500)
     max_daily_loss_fraction: Decimal = Decimal("0.03")
     max_drawdown_fraction: Decimal = Decimal("0.10")
     max_position_risk_fraction: Decimal = Decimal("0.01")
