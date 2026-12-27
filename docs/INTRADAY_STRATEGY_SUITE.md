@@ -108,6 +108,29 @@ parameters and are not a promise that losses will stay within the thresholds. Fo
 independent account-level risk manager must enforce the same or stricter
 limits using reconciled venue state.
 
+## Intraday backtest model
+
+The Spot research backtester is implemented in
+`src/autotrader/intraday_backtest.py`:
+
+- Signals are calculated only after a completed 15m bar; entries fill at the
+  next 15m bar open with configurable adverse slippage and fees.
+- Position size is recalculated from simulated equity, ATR stop distance,
+  venue lot/tick steps, and the same explicit risk policy.
+- Exchange-style stop and target levels are checked against each bar's OHLC.
+  If both legs are touched inside one candle, the simulator assumes the stop
+  traded first. Gaps through a stop are filled from the worse opening price.
+- The time-stop is a market exit at the next bar open after the holding cap.
+  Any remaining position is liquidated at the end of the test with costs.
+- Optional volume participation limits can reject or reduce an entry.
+
+This simulator is deliberately **Spot-only**. It does not model futures
+funding, initial/maintenance margin, liquidation, contract multipliers, hedge
+mode, borrow, order-book depth, queue priority, partial fills, exchange outages
+or venue-specific OCO failure. It is a research approximation, not a replica
+of Bybit Demo execution. Historical results must be produced from real,
+chronologically aligned 15m and 1h data before any strategy is promoted.
+
 ## Required acceptance gates before enabling execution
 
 1. Add a futures-capable, venue-specific contract model including linear and
