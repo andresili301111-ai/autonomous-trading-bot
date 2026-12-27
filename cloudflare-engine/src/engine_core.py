@@ -176,22 +176,7 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
                 "reference_price": format(mark, "f"), "fast_sma": str(current_fast),
                 "slow_sma": str(current_slow), "risk_policy": "spot-demo-v1"}
 
-    if position_qty <= ZERO:
-        return _result(None, "exit blocked: no Spot inventory is available")
-    if open_positions < 1:
-        return _result(None, "exit blocked: account position count is inconsistent")
-    remaining_total_cap = MAX_TOTAL_EXPOSURE
-    order_notional = min(order_cap, position_qty * mark, remaining_total_cap)
-    step = _decimal(market.get("qty_step"), "market.qty_step", positive=True)
-    quantity = min(position_qty, _floor_step(order_notional / mark, step))
-    min_qty = _decimal(market.get("min_qty"), "market.min_qty", positive=True)
-    min_notional = _decimal(market.get("min_notional", "0"), "market.min_notional")
-    if quantity < min_qty or quantity * mark < min_notional:
-        return _result(None, "exit size is below the exchange minimum")
-    return {"engine": "python-cloudflare-v1", "strategy": "sma-cross-5-20",
-            "symbol": symbol, "signal": "sell", "allowed": True,
-            "reason": "bearish SMA crossover; Spot inventory reduction only",
-            "quantity": format(quantity, "f"), "quote_notional": format(quantity * mark, "f"),
-            "market_unit": "baseCoin", "stop_loss_price": None,
-            "reference_price": format(mark, "f"), "fast_sma": str(current_fast),
-            "slow_sma": str(current_slow), "risk_policy": "spot-demo-v1"}
+    if crossed_down:
+        reason = "bearish crossover; the exchange-managed TP/SL OCO bracket controls exits"
+        return _result(None, reason, fast_sma=str(current_fast), slow_sma=str(current_slow))
+    return _result(None, "no actionable crossover", fast_sma=str(current_fast), slow_sma=str(current_slow))
