@@ -28,6 +28,7 @@ class SignalProposal:
     feature_timestamp: datetime
     rationale: str
     proposal_id: UUID = field(default_factory=uuid4)
+    stop_loss_price: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
@@ -44,6 +45,12 @@ class SignalProposal:
             raise ValueError("feature_timestamp must be timezone-aware")
         if not isinstance(self.rationale, str) or not self.rationale.strip():
             raise ValueError("rationale is required")
+        if self.stop_loss_price is not None and (
+            not isinstance(self.stop_loss_price, Decimal)
+            or not self.stop_loss_price.is_finite()
+            or self.stop_loss_price <= 0
+        ):
+            raise ValueError("stop_loss_price must be a finite positive Decimal")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +66,7 @@ class ExecutionAuthorization:
     expires_at: datetime
     authorization_id: UUID
     risk_policy_version: str
+    stop_loss_price: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.proposal_id, UUID) or not isinstance(self.authorization_id, UUID):
@@ -79,6 +87,12 @@ class ExecutionAuthorization:
             raise ValueError("authorization must expire after issuance")
         if not isinstance(self.risk_policy_version, str) or not self.risk_policy_version.strip():
             raise ValueError("risk_policy_version is required")
+        if self.stop_loss_price is not None and (
+            not isinstance(self.stop_loss_price, Decimal)
+            or not self.stop_loss_price.is_finite()
+            or self.stop_loss_price <= 0
+        ):
+            raise ValueError("stop_loss_price must be a finite positive Decimal")
 
     @classmethod
     def issue(cls, proposal: SignalProposal, quantity: Decimal, policy_version: str,
@@ -91,4 +105,5 @@ class ExecutionAuthorization:
         if ttl_seconds < 1:
             raise ValueError("ttl_seconds must be positive")
         return cls(proposal.proposal_id, proposal.instrument_id, proposal.side, quantity,
-                   AccountMode.DEMO, now, now + timedelta(seconds=ttl_seconds), uuid4(), policy_version)
+                   AccountMode.DEMO, now, now + timedelta(seconds=ttl_seconds), uuid4(),
+                   policy_version, proposal.stop_loss_price)
