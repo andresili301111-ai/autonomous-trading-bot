@@ -549,7 +549,7 @@ export class BotController extends DurableObject<Env> {
       type, message.slice(0, 500), JSON.stringify(payload).slice(0, 8000), Date.now());
   }
   private hold(message: string): void {
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='reconciliation_hold',reconciliation_hold=1,last_error=?,updated_at=? WHERE id=1",
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,test_order_requested=0,status='reconciliation_hold',reconciliation_hold=1,last_error=?,updated_at=? WHERE id=1",
       message.slice(0, 500), Date.now());
     this.log("safety_hold", message);
   }
@@ -966,7 +966,13 @@ export class BotController extends DurableObject<Env> {
       return;
     }
     const barTimestamp = Number(bars[bars.length - 1]?.timestamp_ms ?? 0);
-    if (!Number.isFinite(barTimestamp) || barTimestamp <= 0) return;
+    if (!Number.isFinite(barTimestamp) || barTimestamp <= 0) {
+      if (testOrderRequested) {
+        this.ctx.storage.sql.exec("UPDATE bot_runtime SET test_order_requested=0,updated_at=? WHERE id=1 AND test_order_requested=1", Date.now());
+        this.log("demo_test_order_blocked", "No valid closed candle timestamp for the one-shot test order", {symbol});
+      }
+      return;
+    }
     await this.withExecutionLock(async () => {
       const latestBeforeSubmit = this.runtime();
       if (latestBeforeSubmit.enabled !== 1 || latestBeforeSubmit.reconciliation_hold === 1 || latestBeforeSubmit.generation !== generation) return;
@@ -1038,9 +1044,13 @@ export class BotController extends DurableObject<Env> {
     const finalQtyUnits = resizedQtyUnits < qtyUnits ? resizedQtyUnits : qtyUnits;
     if (finalQtyUnits <= 0n || finalQtyUnits < minQtyUnits ||
         multiplyUnits(finalQtyUnits, finalAskUnits) < minNotionalUnits) {
-      this.log("strategy_hold", "Final Ask price leaves no valid Spot quantity above exchange minimums", {
-        symbol, ask:finalAskRaw, approved_quote_notional:formatUnits(maximumNotionalUnits)
-      });
+      const reason = "Final Ask price leaves no valid Spot quantity above exchange minimums";
+      if (testOrderRequested) {
+        this.ctx.storage.sql.exec("UPDATE bot_runtime SET test_order_requested=0,updated_at=? WHERE id=1 AND test_order_requested=1", Date.now());
+        this.log("demo_test_order_blocked", reason, {symbol,ask:finalAskRaw,approved_quote_notional:formatUnits(maximumNotionalUnits)});
+      } else {
+        this.log("strategy_hold", reason, {symbol,ask:finalAskRaw,approved_quote_notional:formatUnits(maximumNotionalUnits)});
+      }
       return;
     }
     const finalQuantity = formatUnits(finalQtyUnits);
