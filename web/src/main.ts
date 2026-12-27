@@ -87,6 +87,7 @@ function renderWorkspace(email: string) {
   const demoSubmit = document.querySelector<HTMLButtonElement>("#demo-submit")!;
   let polling = false;
   let disposed = false;
+  let accountLoaded = false;
 
   async function checkStatus() {
     if (polling || disposed || document.visibilityState === "hidden") return;
@@ -114,6 +115,7 @@ function renderWorkspace(email: string) {
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
+      if (demoReady && !accountLoaded) void loadDemoAccount();
     } catch {
       botStatus.textContent = "Status unavailable";
       dot.classList.remove("online");
@@ -140,7 +142,8 @@ function renderWorkspace(email: string) {
       document.querySelector<HTMLElement>("#demo-positions")!.textContent = String(data.positions?.length ?? 0);
       document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
       accountPanel.hidden = false;
-    } catch { notice.textContent = "Demo account connected, but account details could not be refreshed."; }
+      accountLoaded = true;
+    } catch { accountLoaded = false; notice.textContent = "Demo account connected, but account details could not be refreshed."; }
   }
   connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
   demoForm.addEventListener("submit",async event=>{
