@@ -52,8 +52,8 @@ def test_derivative_long_can_be_partially_and_fully_closed_then_reversed():
     book.add_order(_order("partial-close", "sell", "1", reduce_only=True))
     _fill(book, "partial-close", "f2", "1", "110")
     long_position = next(p for p in book.snapshot()["positions"] if p.side is PositionSide.LONG)
-    assert long_position.quantity == Decimal("2")
-    assert long_position.realized_pnl == Decimal("10")
+    assert long_position.quantity == Decimal(2)
+    assert long_position.realized_pnl == Decimal(10)
 
     book.add_order(_order("close-long", "sell", "2", reduce_only=True))
     _fill(book, "close-long", "f3", "2", "90")
@@ -67,7 +67,7 @@ def test_derivative_long_can_be_partially_and_fully_closed_then_reversed():
     short_position = next(
         p for p in book.snapshot()["positions"] if p.side is PositionSide.SHORT
     )
-    assert short_position.quantity == Decimal("1")
+    assert short_position.quantity == Decimal(1)
 
 
 def test_reduce_only_rejects_opening_and_overclosing():
@@ -104,7 +104,7 @@ def test_fill_and_order_identity_are_scoped_to_account_and_venue():
 def test_invalid_order_side_decimal_and_market_kind_are_rejected():
     with pytest.raises(ValueError, match="side"):
         TrackedOrder(
-            "bad", "x", "acct", "BTC/USDT", MarketKind.SPOT, "hold", Decimal("1")
+            "bad", "x", "acct", "BTC/USDT", MarketKind.SPOT, "hold", Decimal(1)
         )
     with pytest.raises(ValueError, match="finite Decimal"):
         TrackedOrder(
@@ -113,7 +113,7 @@ def test_invalid_order_side_decimal_and_market_kind_are_rejected():
     with pytest.raises(ValueError, match="position_side"):
         TrackedOrder(
             "bad", "x", "acct", "BTC/USDT:USDT", MarketKind.SWAP,
-            "buy", Decimal("1")
+            "buy", Decimal(1)
         )
 
 
