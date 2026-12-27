@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasSpotTradePermission, hasUnmanagedBaseBalance, hasBaseInventoryShortfall } from "./demo_capabilities.ts";
+import { hasSpotTradePermission, hasUnmanagedBaseBalance, hasBaseInventoryShortfall, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
 
 test("accepts a key with SpotTrade permission", () => {
   assert.equal(hasSpotTradePermission({ Spot: ["SpotTrade"] }), true);
@@ -33,4 +33,10 @@ test("distinguishes an exchange inventory shortfall from external inventory", ()
   assert.equal(hasBaseInventoryShortfall(80n, 100n), true);
   assert.equal(hasBaseInventoryShortfall(100n, 100n), false);
   assert.equal(hasBaseInventoryShortfall(100n, 80n), false);
+});
+
+test("recognizes only the Demo permission-metadata endpoint denial as unavailable", () => {
+  assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10005")), true);
+  assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10003")), false);
+  assert.equal(isDemoPermissionLookupUnavailable("bybit_api_10005"), false);
 });
