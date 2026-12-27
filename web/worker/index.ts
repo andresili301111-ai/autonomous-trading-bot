@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { isCurrentRun, withinAskDeviation, protectionMatchesQuantity, hasForeignOpenOrders } from "./execution-guards.mjs";
+import { isCurrentRun, protectionMatchesQuantity, hasForeignOpenOrders } from "./execution-guards.mjs";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
