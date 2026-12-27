@@ -136,3 +136,18 @@ def test_derivative_capability_snapshot_keeps_linear_and_inverse_separate():
         "linear": {"createOrder": {"triggerPrice": True}},
         "inverse": {"createOrder": {"triggerPrice": False}},
     }
+
+
+
+def test_failed_demo_setup_preserves_original_error_if_close_fails():
+    class BrokenDemo:
+        def enable_demo_trading(self, enabled):
+            raise RuntimeError("demo setup failed")
+
+        def close(self):
+            raise RuntimeError("close failed")
+
+    with pytest.raises(RuntimeError, match="demo setup failed"):
+        create_test_client(
+            "fake", environment=TradingEnvironment.DEMO, exchange_factory=BrokenDemo
+        )
