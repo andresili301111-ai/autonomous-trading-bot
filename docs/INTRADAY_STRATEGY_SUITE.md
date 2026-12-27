@@ -73,16 +73,20 @@ multiplier M, fee rate f, and slippage rate s:
 - Round stop and target to the venue tick: long stop down / target up; short
   stop up / target down. This avoids submitting invalid tick prices.
 - Estimated round-trip cost per unit: C = P × M × (2f+2s).
-- Risk per unit: U = D × M + C.
-- Risk budget: B = E × r.
-- Risk-sized quantity: Qr = B/U.
-- Exposure cap: Nmax = E × min(e, leverage), where e is the configured
-  maximum margin-allocation fraction and leverage is the leverage ceiling.
+- Effective stop distance: Deff = distance from P to the tick-rounded stop.
+- Risk per unit: U = Deff × M + C.
+- Effective risk fraction: reff = min(r, remaining daily-loss headroom,
+  remaining drawdown headroom).
+- Risk budget: B = E × reff; risk-sized quantity: Qr = B/U.
+- Exposure cap: Nmax = E × m × L, where m is the maximum margin-allocation
+  fraction and L is 1x for Spot or the configured leverage ceiling for Futures.
 - Final quantity is the smaller of risk-sized and exposure-sized quantity,
-  rounded **down** to the venue lot step.
+  rounded **down** to the venue lot step. The Spot backtester additionally
+  enforces the configured per-order quote budget and venue minimums.
 
-The plan rejects entries after the daily-loss or drawdown threshold, after the
-daily trade limit, or when the maximum number of open positions is reached.
+The plan reduces risk automatically as daily-loss or drawdown headroom shrinks,
+and rejects entries once either threshold is reached, after the daily trade
+limit, or when the maximum number of open positions is reached.
 A stop can gap, be rejected, or fail to execute; realized loss can exceed the
 planned budget. Funding, liquidation, maintenance margin, borrow, spread and
 market impact are not yet modeled by this module.
