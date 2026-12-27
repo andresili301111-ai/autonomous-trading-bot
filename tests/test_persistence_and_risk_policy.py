@@ -14,12 +14,12 @@ def proposal(side=Side.BUY, qty="0.001"):
 
 
 def snapshot(**changes):
-    values = dict(equity=Decimal(10000), available_margin=Decimal(5000),
-                  gross_exposure=Decimal(0), current_instrument_exposure=Decimal(0),
-                  current_instrument_quantity=Decimal(0), open_positions=0,
-                  leverage=Decimal(1), daily_start_equity=Decimal(10000),
-                  peak_equity=Decimal(10000), mark_price=Decimal(50000),
-                  contract_multiplier=Decimal(1), market_data_at=datetime.now(timezone.utc))
+    values = {"equity": Decimal(10000), "available_margin": Decimal(5000),
+              "gross_exposure": Decimal(0), "current_instrument_exposure": Decimal(0),
+              "current_instrument_quantity": Decimal(0), "open_positions": 0,
+              "leverage": Decimal(1), "daily_start_equity": Decimal(10000),
+              "peak_equity": Decimal(10000), "mark_price": Decimal(50000),
+              "contract_multiplier": Decimal(1), "market_data_at": datetime.now(timezone.utc)}
     values.update(changes)
     return AccountRiskSnapshot(**values)
 
