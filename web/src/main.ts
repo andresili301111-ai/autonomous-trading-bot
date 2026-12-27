@@ -305,7 +305,7 @@ function renderWorkspace(email: string) {
     catch { notice.textContent="Could not disconnect the Demo account."; }
   });
   if (document.querySelector<HTMLElement>("#exchange-status")!.textContent==="Connected · Demo") void loadDemoAccount();
-  const timer = window.setInterval(() => { void checkStatus(); void loadBotData(); }, 10000);
+  const timer = window.setInterval(() => { void checkStatus(); }, 10000);
   const onVisibility = () => { if (document.visibilityState === "visible") void checkStatus(); };
   document.addEventListener("visibilitychange", onVisibility);
 
