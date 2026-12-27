@@ -501,7 +501,7 @@ export class BotController extends DurableObject<Env> {
       if (state.status !== "stopped" || state.reconciliation_hold === 1) throw new Error("Trading is held until the Demo state is reconciled");
       const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
       if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
-      const outstandingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
+      const outstandingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
       if (state.symbol !== symbol && (decimalUnits(this.accounting().net_qty) > 0n || outstandingProtection > 0)) {
         throw new Error("Close the existing managed position and finish its TP/SL lifecycle before changing symbols");
       }
@@ -513,10 +513,10 @@ export class BotController extends DurableObject<Env> {
       if (!credentials) throw new Error("Connect a Bybit Demo account first");
       const permissions = await readBybitPermissions(credentials);
       if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
-      await this.reconcileProtectionOrders(credentials);
+      await this.reconcileOrders(credentials);
       if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
       if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
-      const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+      const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
       if ((decimalUnits(this.accounting().net_qty) > 0n || pendingProtection > 0) && state.symbol !== symbol) {
         throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
       }
@@ -546,7 +546,7 @@ export class BotController extends DurableObject<Env> {
       const account = wallet.result?.list?.[0] ?? {};
       const equity = Number(account.totalEquity ?? 0);
       if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
-      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
       if (active > 0) throw new Error("An existing bot order or fill must be reconciled before Start");
       const today = new Date().toISOString().slice(0,10);
       const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
