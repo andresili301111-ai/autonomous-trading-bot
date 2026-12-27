@@ -62,7 +62,7 @@ function renderWorkspace(email: string) {
           <section class="account-data" id="account-data" hidden aria-live="polite">
             <div><span>Demo equity</span><strong id="demo-equity">—</strong></div>
             <div><span>Wallet balance</span><strong id="demo-wallet">—</strong></div>
-            <div><span>Open positions</span><strong id="demo-positions">—</strong></div>
+            <div><span>Spot assets</span><strong id="demo-positions">—</strong></div>
             <div><span>Open orders</span><strong id="demo-orders">—</strong></div>
             <div><span>Trade permissions</span><strong id="demo-permissions">—</strong></div>
             <button class="quiet disconnect" id="demo-disconnect" type="button">Disconnect demo account</button>
@@ -189,7 +189,7 @@ function renderWorkspace(email: string) {
       if (!data.connected || !data.account) return;
       document.querySelector<HTMLElement>("#demo-equity")!.textContent = data.account.totalEquity ?? "—";
       document.querySelector<HTMLElement>("#demo-wallet")!.textContent = data.account.totalWalletBalance ?? "—";
-      document.querySelector<HTMLElement>("#demo-positions")!.textContent = String(data.positions?.length ?? 0);
+      document.querySelector<HTMLElement>("#demo-positions")!.textContent = String((data.account.coins ?? []).filter(coin => coin.coin !== "USDT" && Number(coin.walletBalance) > 0).length);
       document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
       document.querySelector<HTMLElement>("#demo-permissions")!.textContent = [data.permissions?.spotTrade ? "Spot" : "", data.permissions?.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "None";
       accountPanel.hidden = false;
