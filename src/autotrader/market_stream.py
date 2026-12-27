@@ -76,6 +76,9 @@ class ReconnectingStream:
                 if not hasattr(source, "__aiter__"):
                     raise TypeError("source_factory must return an async iterator")
                 async for item in source:
+                    # A healthy data delivery breaks the consecutive-failure
+                    # streak; isolated disconnects must not accumulate forever.
+                    failures = 0
                     yield item
                 raise StreamDisconnected("market-data source ended")
             except asyncio.CancelledError:
