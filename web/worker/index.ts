@@ -415,6 +415,10 @@ export class BotController extends DurableObject<Env> {
     if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
     await this.reconcileProtectionOrders(credentials);
     if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
+    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    if ((Number(this.accounting().net_qty) > 1e-10 || pendingProtection > 0) && state.symbol !== symbol) {
+      throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
+    }
     const [normalOrders, tpslOrders] = await Promise.all([
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"})
