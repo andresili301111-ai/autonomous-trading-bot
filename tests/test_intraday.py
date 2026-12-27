@@ -228,3 +228,58 @@ def test_policy_rejects_invalid_risk_fraction() -> None:
             max_open_positions=2,
             max_holding_bars=12,
         )
+
+
+
+def test_range_reversion_requires_neutral_higher_timeframe_and_extreme() -> None:
+    bars_15m = make_bars("BTCUSDT", [Decimal(100)] * 59 + [Decimal(95)], minutes=15)
+    bars_1h = make_bars("BTCUSDT", [Decimal(100)] * 60, minutes=60)
+
+    proposals = IntradayStrategySuite().evaluate(bars_15m, bars_1h, MarketType.SPOT)
+
+    assert len(proposals) == 1
+    assert proposals[0].strategy_id is StrategyId.RANGE_REVERSION
+    assert proposals[0].side is PositionSide.LONG
+    assert proposals[0].max_holding_bars == 8
+
+
+def test_trend_pullback_uses_higher_timeframe_bias_and_rsi_recovery() -> None:
+    closes = [Decimal(100) + Decimal(index) / Decimal(20) for index in range(46)]
+    for delta in [
+        Decimal("0.1"), Decimal("-0.1"), Decimal("0.1"), Decimal("-0.1"),
+        Decimal("0.1"), Decimal("-0.1"), Decimal("0.1"), Decimal("-0.1"),
+        Decimal("0.1"), Decimal("-0.1"), Decimal("-0.1"), Decimal("-0.1"),
+        Decimal("0.1"), Decimal("0.2"),
+    ]:
+        closes.append(closes[-1] + delta)
+    bars_15m = make_bars("BTCUSDT", closes, minutes=15)
+    bars_1h = make_bars(
+        "BTCUSDT",
+        [Decimal(100) + Decimal(index) / Decimal(10) for index in range(60)],
+        minutes=60,
+    )
+
+    proposals = IntradayStrategySuite().evaluate(bars_15m, bars_1h, MarketType.SPOT)
+
+    assert any(item.strategy_id is StrategyId.TREND_PULLBACK for item in proposals)
+
+
+def test_vwap_reclaim_uses_volume_weighted_cross_and_rsi_confirmation() -> None:
+    closes = [Decimal(100) + Decimal(index) / Decimal(50) for index in range(46)]
+    for delta in [
+        Decimal("0.1"), Decimal("-0.1"), Decimal("0.1"), Decimal("-0.1"),
+        Decimal("0.1"), Decimal("-0.1"), Decimal("0.1"), Decimal("-0.1"),
+        Decimal("0.1"), Decimal("-0.1"), Decimal("0.1"), Decimal("-0.1"),
+        Decimal("-0.2"), Decimal("0.3"),
+    ]:
+        closes.append(closes[-1] + delta)
+    bars_15m = make_bars("BTCUSDT", closes, minutes=15)
+    bars_1h = make_bars(
+        "BTCUSDT",
+        [Decimal(100) + Decimal(index) / Decimal(10) for index in range(60)],
+        minutes=60,
+    )
+
+    proposals = IntradayStrategySuite().evaluate(bars_15m, bars_1h, MarketType.SPOT)
+
+    assert any(item.strategy_id is StrategyId.VWAP_RECLAIM for item in proposals)
