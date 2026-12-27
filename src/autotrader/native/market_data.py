@@ -213,15 +213,18 @@ class NativeCCXTMarketDataPort:
                 max_backoff=self._max_backoff,
                 max_retries=self._max_retries,
             )
+            cancelled = False
             try:
                 async for event in bridge.stream(source):
                     await queue.put(event)
             except self._asyncio.CancelledError:
+                cancelled = True
                 raise
             except Exception as error:
                 await queue.put(error)
             finally:
-                await queue.put(finished)
+                if not cancelled:
+                    await queue.put(finished)
 
         tasks = [self._asyncio.create_task(produce(symbol)) for symbol in symbols]
         completed = 0
