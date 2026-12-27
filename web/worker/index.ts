@@ -1,3 +1,5 @@
+import { DurableObject } from "cloudflare:workers";
+
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   AUTH_DB: { prepare(sql: string): { bind(...values: unknown[]): { first<T>(): Promise<T | null>; run(): Promise<unknown> } } };
@@ -313,13 +315,10 @@ type BotAccountingRow = {
   net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
 };
 
-export class BotController {
-  private ctx: any;
-  private env: Env;
+export class BotController extends DurableObject<Env> {
   private ready: Promise<void>;
   constructor(ctx: any, env: Env) {
-    this.ctx = ctx;
-    this.env = env;
+    super(ctx, env);
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
       sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
@@ -509,9 +508,11 @@ export class BotController {
     const totalBase = Math.max(0, Number(baseRow.walletBalance ?? 0));
     const availableBase = Math.max(0, totalBase - Number(baseRow.locked ?? 0));
     const availableQuote = Math.max(0, Number(quoteRow.walletBalance ?? 0) - Number(quoteRow.locked ?? 0));
-    const grossExposure = coins.reduce((sum:number, coin:any) => sum + Math.max(0, Number(coin.usdValue ?? 0)), 0);
+    const grossExposure = coins.reduce((sum:number, coin:any) => { const value = Number(coin.usdValue ?? 0); return sum + (Number.isFinite(value) ? Math.max(0, value) : 0); }, 0);
     const accounting = this.accounting();
-    const botQty = Math.max(0, Number(accounting.net_qty));
+    const botQtyValue = Number(accounting.net_qty);
+    if (!Number.isFinite(botQtyValue) || botQtyValue < 0) { this.hold("Persisted bot inventory is invalid"); return; }
+    const botQty = botQtyValue;
     const lot = instrument.lotSizeFilter ?? {};
     const priceFilter = instrument.priceFilter ?? {};
     const minQty = Number(lot.minOrderQty ?? 0);
