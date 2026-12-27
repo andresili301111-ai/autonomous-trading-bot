@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 
 class TradingEnvironment(str, Enum):
@@ -50,7 +51,7 @@ def create_test_client(
     if market_type not in {"spot", "swap", "future"}:
         raise ValueError("market_type must be spot, swap, or future")
     if not isinstance(environment, TradingEnvironment):
-        raise ValueError("environment must be TESTNET or DEMO")
+        raise TypeError("environment must be a TradingEnvironment value")
 
     config = dict(exchange_config or {})
     forbidden = {"apiKey", "secret", "password", "uid", "privateKey"}
