@@ -1,0 +1,9 @@
+name = "autonomous-trading-bot-python-engine"
+main = "src/entry.py"
+account_id = "7ad081bb85ca60e5ad7a3859864fca45"
+compatibility_date = "2026-12-27"
+compatibility_flags = ["python_workers"]
+workers_dev = false
+
+[observability]
+enabled = true
