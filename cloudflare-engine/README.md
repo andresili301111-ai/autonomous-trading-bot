@@ -16,15 +16,16 @@ This private Worker is the Python strategy/risk compute plane for Bybit Demo. Th
 - Entry is a limit IOC order with attached market TP/SL: 2% stop-loss and 4% take-profit.
 - Hard operator caps: 25 USDT/order, 100 USDT/position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown and 20% of equity/order. UI budget is 5–25 USDT.
 - Stale market/account data, unknown/inactive markets, external orders, missing OCO protection and unresolved exchange state fail closed.
-- Stop disables new entries and cancels managed pending entry orders. Existing exchange-side OCO protection remains active for open positions.
+- Start/Stop, cancel, manual reconciliation, credential rotation and final order submission are serialized. Generation checks prevent a stale market-data tick from submitting after Stop/restart.
+- Stop disables new entries and cancels managed pending entry orders. Existing exchange-side OCO protection remains active for open positions, and stopped-state alarms continue read-only reconciliation.
 
 ## Recovery and accounting
 
 - Persist the deterministic client order ID and intent before POST /v5/order/create.
 - If the submit outcome is ambiguous, pause in reconciliation hold and never retry with a new ID.
 - Reconcile parent orders, OCO child orders and executions; deduplicate fills by execId.
-- Store actual fill quantities, prices, fee amounts/currencies, weighted-average cost basis, realized and unrealized PnL.
-- A position is not treated as protected until the exchange-side OCO child order IDs are found and verified.
+- Store actual fill quantities, prices, fee amounts/currencies, weighted-average cost basis, realized and unrealized PnL using exact fixed-point accounting; fill insertion and accounting updates are atomic.
+- A position is not treated as protected until both exchange-side OCO legs are found, their IDs are persisted, and each leg's quantity covers the bot-owned inventory.
 
 ## Explicit limitations
 
