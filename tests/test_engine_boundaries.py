@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -151,3 +152,16 @@ def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
         bus.close()
 
     asyncio.run(scenario())
+
+
+def test_partial_fills_do_not_clear_remaining_long_position() -> None:
+    class Fill:
+        symbol = "BTC/USDT"
+        side = Side.BUY
+        quantity = Decimal("0.1")
+
+    from autotrader.strategies import MovingAverageCross
+    strategy = MovingAverageCross("BTC/USDT")
+    strategy.on_fill(Fill())
+    strategy.on_fill(SimpleNamespace(symbol="BTC/USDT", side=Side.SELL, quantity=Decimal("0.04")))
+    assert strategy._position_quantity == Decimal("0.06")
