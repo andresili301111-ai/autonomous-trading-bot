@@ -798,14 +798,31 @@ export class BotController extends DurableObject<Env> {
       const latestBeforeSubmit = this.runtime();
       if (latestBeforeSubmit.enabled !== 1 || latestBeforeSubmit.reconciliation_hold === 1 || latestBeforeSubmit.generation !== generation) return;
       const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
-      if (pending > 0) return;
+      const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+      if (pending > 0 || protectedNow > 0 || decimalUnits(this.accounting().net_qty) > 0n) return;
+      if (!(await this.assertNoForeignOrders(credentials, symbol))) return;
+      const freshWallet = await bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"});
+      const freshAccount = freshWallet.result?.list?.[0] ?? {};
+      const freshCoins = Array.isArray(freshAccount.coin) ? freshAccount.coin : [];
+      const freshBase = Number((freshCoins.find((coin:any) => coin.coin === baseCoin) ?? {}).walletBalance ?? 0);
+      const freshQuoteRow = freshCoins.find((coin:any) => coin.coin === "USDT") ?? {};
+      const freshAvailableQuote = Math.max(0, Number(freshQuoteRow.walletBalance ?? 0) - Number(freshQuoteRow.locked ?? 0));
+      const freshEquity = Number(freshAccount.totalEquity ?? 0);
+      if (!Number.isFinite(freshBase) || freshBase > Math.max(minQty / 10, 1e-10)) {
+        this.hold("A Spot base-asset balance appeared outside the bot before order submission");
+        return;
+      }
+      if (!Number.isFinite(freshAvailableQuote) || !Number.isFinite(freshEquity) || freshEquity <= 0) {
+        this.hold("Fresh Demo wallet data is unavailable at the final risk gate");
+        return;
+      }
 
     const side = "Buy";
     const clientOrderId = "ATB" + symbol.slice(0,8) + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
     if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
     const configuredNotional = Number(latestBeforeSubmit.order_notional);
-    if (!Number.isFinite(configuredNotional) || qtyNumber * ask > Math.min(25, configuredNotional, equity * 0.20, availableQuote) + 1e-8) {
+    if (!Number.isFinite(configuredNotional) || qtyNumber * ask > Math.min(25, configuredNotional, freshEquity * 0.20, freshAvailableQuote) + 1e-8) {
       this.hold("Final limit price would exceed the configured Demo order budget or available balance");
       return;
     }
