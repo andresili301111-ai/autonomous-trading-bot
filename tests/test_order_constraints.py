@@ -127,3 +127,32 @@ def test_order_values_must_be_finite_and_positive(amount, price):
             amount=amount,
             price=price,
         )
+
+
+
+def test_price_limits_are_enforced():
+    result = check_order_constraints(
+        {"active": True, "limits": {
+            "amount": {"min": "0.01"},
+            "price": {"min": "10", "max": "100"},
+            "cost": {"min": "1"},
+        }},
+        amount=Decimal("0.1"),
+        price=Decimal(101),
+    )
+    assert not result.accepted
+    assert "price_above_maximum" in result.violations
+
+
+def test_linear_contract_multiplier_is_included_in_quote_notional():
+    result = check_order_constraints(
+        {"active": True, "limits": {
+            "amount": {"min": "1"},
+            "cost": {"min": "5", "max": "100"},
+        }},
+        amount=Decimal(1),
+        price=Decimal(50000),
+        contract_multiplier=Decimal("0.001"),
+    )
+    assert result.accepted
+    assert result.estimated_cost == Decimal(50)

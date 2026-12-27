@@ -6,6 +6,7 @@ import pytest
 
 from autotrader.contracts import Side
 from autotrader.engine.events import EventEnvelope, EventType
+from autotrader.engine.risk_gate import IndependentRiskGate
 from autotrader.engine.signals import SignalProposal
 from autotrader.persistence.models import FillRecord, OrderRecord, PositionRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
@@ -121,8 +122,82 @@ def test_policy_requires_stop_and_enforces_position_risk():
 def test_risk_gate_uses_concrete_portfolio_policy():
     from autotrader.engine.risk_gate import IndependentRiskGate
     gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
-    assert gate.authorize(proposal(), snapshot()).approved
-    assert not gate.authorize(proposal(), snapshot(account_mode="live")).approved
+    market = {
+        "symbol": "BTC/USDT", "type": "spot", "spot": True, "active": True,
+        "limits": {
+            "amount": {"min": "0.0001", "max": "1"},
+            "price": {"min": "1", "max": "100000"},
+            "cost": {"min": "5", "max": "1000"},
+        },
+    }
+    assert gate.authorize(proposal(), snapshot(market_metadata=market)).approved
+    assert not gate.authorize(proposal(), snapshot(account_mode="live", market_metadata=market)).approved
+
+
+def test_pretrade_gate_fails_closed_without_market_metadata():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    result = gate.authorize(proposal(), snapshot())
+    assert not result.approved
+    assert "market metadata is missing" in result.reason
+
+
+@pytest.mark.parametrize(
+    "market, expected",
+    [
+        (
+            {"symbol": "BTC/USDT", "type": "spot", "spot": True, "active": False,
+             "limits": {"amount": {"min": "0.0001"}, "cost": {"min": "5"}}},
+            "inactive",
+        ),
+        (
+            {"symbol": "BTC/USDT", "type": "spot", "spot": True, "active": True,
+             "limits": {"amount": {"min": "0.01"}, "cost": {"min": "5"}}},
+            "amount_below_minimum",
+        ),
+        (
+            {"symbol": "BTC/USDT", "type": "spot", "spot": True, "active": True,
+             "limits": {"amount": {"min": "0.0001"},
+                        "price": {"max": "40000"}, "cost": {"min": "5"}}},
+            "price_above_maximum",
+        ),
+    ],
+)
+def test_pretrade_gate_enforces_exchange_market_limits(market, expected):
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    result = gate.authorize(proposal(), snapshot(market_metadata=market))
+    assert not result.approved
+    assert expected in result.reason
+
+
+def test_pretrade_gate_supports_linear_contract_multiplier():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    market = {
+        "symbol": "BTC/USDT", "type": "swap", "swap": True, "linear": True, "inverse": False,
+        "active": True, "contractSize": "0.001",
+        "limits": {
+            "amount": {"min": "1", "max": "100"},
+            "price": {"min": "1", "max": "100000"},
+            "cost": {"min": "5", "max": "1000"},
+        },
+    }
+    signal = proposal(qty="1", stop_loss_price=Decimal(49000))
+    state = snapshot(
+        contract_multiplier=Decimal("0.001"),
+        market_metadata=market,
+    )
+    assert gate.authorize(signal, state).approved
+
+
+def test_pretrade_gate_rejects_inverse_contract_until_inverse_notional_model_exists():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    market = {
+        "symbol": "BTC/USDT", "type": "swap", "swap": True, "linear": False, "inverse": True,
+        "active": True, "contractSize": "100",
+        "limits": {"amount": {"min": "1"}, "cost": {"min": "5"}},
+    }
+    result = gate.authorize(proposal(), snapshot(market_metadata=market))
+    assert not result.approved
+    assert "inverse" in result.reason
 
 
 def test_signal_rejects_untyped_side():
@@ -255,3 +330,26 @@ def test_risk_snapshot_requires_open_position_for_nonzero_quantity():
             current_instrument_exposure=Decimal(5000),
             gross_exposure=Decimal(5000),
         )
+
+
+
+def test_pretrade_gate_rejects_market_metadata_for_another_symbol():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    market = {
+        "symbol": "ETH/USDT", "type": "spot", "spot": True, "active": True,
+        "limits": {"amount": {"min": "0.0001"}, "cost": {"min": "5"}},
+    }
+    result = gate.authorize(proposal(), snapshot(market_metadata=market))
+    assert not result.approved
+    assert "does not match" in result.reason
+
+
+def test_pretrade_gate_rejects_unclassified_market_type():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    market = {
+        "symbol": "BTC/USDT", "active": True,
+        "limits": {"amount": {"min": "0.0001"}, "cost": {"min": "5"}},
+    }
+    result = gate.authorize(proposal(), snapshot(market_metadata=market))
+    assert not result.approved
+    assert "unclassified" in result.reason

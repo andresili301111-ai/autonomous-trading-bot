@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from autotrader.engine.signals import ExecutionAuthorization, SignalProposal
+from autotrader.order_constraints import check_order_constraints
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +38,65 @@ class IndependentRiskGate:
             if not isinstance(snapshot, AccountRiskSnapshot):
                 raise TypeError("AccountRiskSnapshot is required")
             decision = policy.evaluate(proposal, snapshot)
-            return decision.allowed, decision.approved_quantity, decision.reason
+            if not decision.allowed:
+                return False, Decimal(0), decision.reason
+
+            market = snapshot.market_metadata
+            if market is None:
+                return False, Decimal(0), "market metadata is missing; pre-trade checks fail closed"
+            if market.get("symbol") != proposal.instrument_id:
+                return False, Decimal(0), "market metadata symbol does not match the proposal instrument"
+            if market.get("active") is not True:
+                return False, Decimal(0), "market is inactive or its active status is unknown"
+
+            market_type = market.get("type")
+            is_derivative = (
+                market.get("swap") is True
+                or market.get("future") is True
+                or market_type in {"swap", "future"}
+            )
+            is_spot = market.get("spot") is True or market_type == "spot"
+            if not is_derivative and not is_spot:
+                return False, Decimal(0), "market type is missing or unclassified"
+            contract_multiplier = Decimal(1)
+            if is_derivative:
+                if market.get("inverse") is True or market.get("linear") is not True:
+                    return False, Decimal(0), (
+                        "inverse or unclassified derivative contract requires a venue-specific notional model"
+                    )
+                raw_contract_size = market.get("contractSize")
+                if isinstance(raw_contract_size, (bool, float)) or raw_contract_size is None:
+                    return False, Decimal(0), "linear derivative contractSize is missing or not normalized"
+                try:
+                    contract_multiplier = (
+                        raw_contract_size
+                        if isinstance(raw_contract_size, Decimal)
+                        else Decimal(str(raw_contract_size))
+                    )
+                except (InvalidOperation, TypeError, ValueError):
+                    return False, Decimal(0), "linear derivative contractSize is invalid"
+                if (
+                    not contract_multiplier.is_finite()
+                    or contract_multiplier <= 0
+                    or contract_multiplier != snapshot.contract_multiplier
+                ):
+                    return False, Decimal(0), (
+                        "risk snapshot contract multiplier does not match exchange market metadata"
+                    )
+            elif snapshot.contract_multiplier != Decimal(1):
+                return False, Decimal(0), "Spot market must use a contract multiplier of one"
+
+            constraints = check_order_constraints(
+                market,
+                amount=proposal.proposed_quantity,
+                price=snapshot.mark_price,
+                contract_multiplier=contract_multiplier,
+            )
+            if not constraints.accepted:
+                return False, Decimal(0), (
+                    "market order constraints rejected: " + ", ".join(constraints.violations)
+                )
+            return True, decision.approved_quantity, decision.reason + "; market constraints passed"
         return cls(evaluate, policy_version=policy.version)
 
     def emergency_stop(self) -> None:
