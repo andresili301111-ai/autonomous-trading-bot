@@ -71,21 +71,47 @@ class CCXTMarketDataProvider:
             raise ValueError("start must be earlier than end")
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
-        rows = self.exchange.fetch_ohlcv(
-            symbol, timeframe=interval, since=int(start.timestamp() * 1000), limit=limit
-        )
+        cursor_ms = int(start.timestamp() * 1000)
+        end_ms = int(end.timestamp() * 1000)
+        rows_by_timestamp: dict[int, list[Any]] = {}
+        last_page_max: int | None = None
+
+        # CCXT's limit is per request, not the total requested range. Walk
+        # forward until the range is exhausted or the venue has no more data.
+        while cursor_ms < end_ms:
+            page = self.exchange.fetch_ohlcv(
+                symbol, timeframe=interval, since=cursor_ms, limit=limit
+            )
+            if not page:
+                break
+            page_timestamps: list[int] = []
+            for row in page:
+                if len(row) < 6:
+                    raise ValueError("exchange returned an OHLCV row with fewer than 6 fields")
+                timestamp_ms = int(row[0])
+                page_timestamps.append(timestamp_ms)
+                if cursor_ms <= timestamp_ms < end_ms:
+                    rows_by_timestamp[timestamp_ms] = row
+
+            page_max = max(page_timestamps)
+            if last_page_max is not None and page_max <= last_page_max:
+                if len(page) >= limit:
+                    raise RuntimeError(
+                        "exchange OHLCV pagination made no forward progress; refusing partial history"
+                    )
+                break
+            last_page_max = page_max
+            if page_max >= end_ms or len(page) < limit:
+                break
+            cursor_ms = page_max + 1
+
         bars: list[Bar] = []
-        for row in rows:
-            if len(row) < 6:
-                raise ValueError("exchange returned an OHLCV row with fewer than 6 fields")
-            timestamp = datetime.fromtimestamp(int(row[0]) / 1000, tz=timezone.utc)
-            if timestamp < start or timestamp >= end:
-                continue
+        for timestamp_ms, row in sorted(rows_by_timestamp.items()):
+            timestamp = datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
             values = [Decimal(str(value)) for value in row[1:6]]
             bars.append(Bar(symbol=symbol, timestamp=timestamp, open=values[0],
                             high=values[1], low=values[2], close=values[3],
                             volume=values[4]))
-        bars.sort(key=lambda bar: bar.timestamp)
         if not bars:
             raise ValueError(f"no OHLCV bars returned for {symbol!r} in the requested range")
         return tuple(bars)
