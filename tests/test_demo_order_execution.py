@@ -606,3 +606,47 @@ async def test_new_long_exposure_without_stop_loss_is_rejected_before_submission
     with pytest.raises(OrderNotSubmitted, match="ValueError"):
         await CCXTDemoExecutionAdapter(market).submit(authorization)
     assert exchange.created == []
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_updates_known_order_fill_totals_when_order_is_not_open(tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    execution = ExecutionCoordinator(CCXTDemoExecutionAdapter(market))
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'known-order-reconcile.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        execution,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    venue_order_id = await lifecycle.submit(make_authorization())
+    assert store.list_orders()[0].filled_quantity == Decimal(0)
+
+    # The venue no longer lists this order as open, but reconciliation still
+    # returns its recent fills. The local order aggregate must not stay stale.
+    exchange.trades = [{
+        "id": "known-order-fill-1", "order": venue_order_id, "symbol": "BTC/USDT",
+        "side": "buy", "amount": "0.04", "price": "99", "cost": "3.96",
+        "fee": {"cost": "0.001"}, "timestamp": 1798360000000,
+    }]
+    report = await lifecycle.reconcile()
+    assert report["complete"] is False
+    order = store.list_orders()[0]
+    assert order.status == "partially_filled"
+    assert order.quantity == Decimal("0.1")
+    assert order.filled_quantity == Decimal("0.04")
+    assert order.average_price == Decimal("99")
+    assert len(store.list_fills()) == 1
+
+    # Repeated reconciliation is idempotent and keeps the same aggregate.
+    await lifecycle.reconcile()
+    order = store.list_orders()[0]
+    assert order.filled_quantity == Decimal("0.04")
+    assert order.average_price == Decimal("99")
+    assert len(store.list_fills()) == 1
+    store.close()
