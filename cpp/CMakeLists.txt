@@ -1,13 +1,18 @@
 cmake_minimum_required(VERSION 3.18)
-project(nerith_native_core LANGUAGES CXX)
+project(autotrader_native_core LANGUAGES CXX)
 
 find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
 execute_process(
   COMMAND "${Python_EXECUTABLE}" -m pybind11 --cmakedir
   OUTPUT_VARIABLE pybind11_DIR
   OUTPUT_STRIP_TRAILING_WHITESPACE
-  COMMAND_ERROR_IS_FATAL ANY
+  RESULT_VARIABLE pybind11_cmake_result
 )
+if(NOT "${pybind11_cmake_result}" STREQUAL "0")
+  message(FATAL_ERROR
+    "Could not locate pybind11's CMake package directory: ${pybind11_cmake_result}"
+  )
+endif()
 find_package(pybind11 CONFIG REQUIRED)
 
 pybind11_add_module(_native src/bindings.cpp)
