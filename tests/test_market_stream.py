@@ -45,13 +45,17 @@ async def test_zero_retries_fails_on_first_disconnect():
 
 
 @pytest.mark.asyncio
-async def test_cancellation_is_not_retried():
+async def test_cancellation_is_not_retried_and_closes_source():
     started = asyncio.Event()
+    closed = asyncio.Event()
 
     async def source():
-        started.set()
-        await asyncio.Event().wait()
-        yield "never"
+        try:
+            started.set()
+            await asyncio.Event().wait()
+            yield "never"
+        finally:
+            closed.set()
 
     iterator = ReconnectingStream(lambda: source(), initial_backoff=0).__aiter__()
     task = asyncio.create_task(anext(iterator))
@@ -59,6 +63,24 @@ async def test_cancellation_is_not_retried():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert closed.is_set()
+
+
+@pytest.mark.asyncio
+async def test_closing_consumer_iterator_closes_active_source():
+    closed = asyncio.Event()
+
+    async def source():
+        try:
+            yield "BTC/USDT"
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    iterator = ReconnectingStream(lambda: source(), initial_backoff=0).__aiter__()
+    assert await anext(iterator) == "BTC/USDT"
+    await iterator.aclose()
+    assert closed.is_set()
 
 
 def test_rejects_invalid_retry_and_backoff_configuration():
