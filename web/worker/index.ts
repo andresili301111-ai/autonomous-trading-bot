@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposition } from "./order_safety.ts";
-import { hasSpotTradePermission, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
-import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
+import { hasSpotTradePermission, isDemoPermissionLookupUnavailable, hasBaseInventoryShortfall, hasMaterialExternalBaseInventory } from "./demo_capabilities.ts";
 import { maxSpotEntryQtyWithMarketProtection, sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
 
@@ -798,19 +797,6 @@ export class BotController extends DurableObject<Env> {
     const quoteBalanceUnits = decimalUnits(quoteRow.walletBalance ?? "0");
     const lockedQuoteUnits = decimalUnits(quoteRow.locked ?? "0");
     const availableQuoteUnits = quoteBalanceUnits > lockedQuoteUnits ? quoteBalanceUnits - lockedQuoteUnits : 0n;
-    let exposureIncomplete = false;
-    let grossExposureUnits = 0n;
-    for (const coin of coins) {
-      if (coin.coin === "USDT") continue;
-      const balanceUnits = decimalUnits(coin.walletBalance ?? "0");
-      const valueUnits = decimalUnits(coin.usdValue ?? "0");
-      if (balanceUnits > 0n && valueUnits <= 0n) exposureIncomplete = true;
-      if (valueUnits > 0n) grossExposureUnits += valueUnits;
-    }
-    if (exposureIncomplete) {
-      this.hold("A non-cash wallet asset has no reliable USD value; portfolio exposure cannot be validated");
-      return;
-    }
     const accounting = this.accounting();
     const botQtyUnits = decimalUnits(accounting.net_qty);
     if (botQtyUnits < 0n) { this.hold("Persisted bot inventory is invalid"); return; }
@@ -818,8 +804,27 @@ export class BotController extends DurableObject<Env> {
     const priceFilter = instrument.priceFilter ?? {};
     const minQtyRaw = String(lot.basePrecision ?? lot.qtyStep ?? "0");
     const minQtyUnits = decimalUnits(minQtyRaw);
-    const externalQtyUnits = totalBaseUnits > botQtyUnits ? totalBaseUnits - botQtyUnits : 0n;
-    const openPositions = botQtyUnits > 0n || externalQtyUnits >= minQtyUnits ? 1 : 0;
+    const minNotionalUnits = decimalUnits(lot.minOrderAmt ?? "0");
+    const materialExternalBase = hasMaterialExternalBaseInventory(
+      totalBaseUnits, botQtyUnits, minQtyUnits, minNotionalUnits, markUnits
+    );
+    const baseBalanceIsDust = botQtyUnits === 0n && totalBaseUnits > 0n && !materialExternalBase;
+    let exposureIncomplete = false;
+    let grossExposureUnits = 0n;
+    for (const coin of coins) {
+      if (coin.coin === "USDT") continue;
+      const balanceUnits = decimalUnits(coin.walletBalance ?? "0");
+      const valueUnits = decimalUnits(coin.usdValue ?? "0");
+      if (balanceUnits > 0n && valueUnits <= 0n && !(coin.coin === baseCoin && baseBalanceIsDust)) {
+        exposureIncomplete = true;
+      }
+      if (valueUnits > 0n) grossExposureUnits += valueUnits;
+    }
+    if (exposureIncomplete) {
+      this.hold("A non-cash wallet asset has no reliable USD value; portfolio exposure cannot be validated");
+      return;
+    }
+    const openPositions = botQtyUnits > 0n || materialExternalBase ? 1 : 0;
     if (botQtyUnits > totalBaseUnits) {
       this.hold("Exchange Spot inventory is below the bot's persisted position; manual reconciliation required");
       return;
