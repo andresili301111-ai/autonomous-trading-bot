@@ -1570,8 +1570,8 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
     } else if (command === "/positions") {
       const [account,state] = await Promise.all([telegramAccount(env),controller.status()]);
       const positions = account.positions ?? [];
-      const botQty = Number(state.trading?.position_qty ?? 0);
-      const items = positions.map((p:any)=>"• <b>"+htmlEscape(p.symbol)+"</b> "+htmlEscape(p.side)+"\n  Объём: "+htmlEscape(p.size)+"\n  Нереализованный P&amp;L: <b>"+telegramMoney(p.unrealisedPnl)+" USDT</b>");
+      const trading:any = (state as any).trading ?? {};
+      const botQty = Number(trading.position_qty ?? 0);
       if (botQty > 0) items.unshift("• <b>"+htmlEscape(state.symbol)+"</b> Spot · позиция бота\n  Объём: "+htmlEscape(state.trading.position_qty)+"\n  Нереализованный P&amp;L: <b>"+telegramMoney(state.trading.unrealized_pnl_quote)+" USDT</b>");
       reply = "<b>◈ ПОЗИЦИИ</b>\n\n" + (items.length ? items.join("\n\n") : "Открытых позиций нет.");
     } else if (command === "/orders") {
