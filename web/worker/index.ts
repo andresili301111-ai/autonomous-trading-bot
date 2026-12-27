@@ -4,6 +4,7 @@ interface Env {
   APP_ACCESS_PASSWORD?: string;
   OWNER_EMAIL?: string;
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
+  PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
 }
 const COOKIE = "atb_session";
 const MAX_AGE = 30 * 86400;
@@ -291,8 +292,11 @@ export default {
       if (path === "/api/session") return secure(json({authenticated:true,email:env.OWNER_EMAIL?.trim() || "Workspace owner"}));
       if (path === "/api/health") {
         let demoConnected = false;
+        let engine: {ready?: boolean; engine?: string; strategy?: string} = {};
         try { demoConnected = Boolean(await env.AUTH_DB.prepare("SELECT owner_key FROM demo_exchange_credentials WHERE owner_key=?1").bind(await ownerKey(env)).first()); } catch {}
-        return secure(json({status:"gateway_online",trading_engine:"unavailable",demo_exchange:demoConnected ? "connected" : "not_connected",demo_trading:demoConnected,execution:"stopped"}));
+        try { engine = await env.PYTHON_ENGINE.health(); } catch {}
+        const engineReady = engine.ready === true;
+        return secure(json({status:"gateway_online",trading_engine:engineReady ? "connected" : "unavailable",engine_version:engine.engine ?? null,strategy:engine.strategy ?? null,demo_exchange:demoConnected ? "connected" : "not_connected",demo_trading:demoConnected,execution:"stopped"}));
       }
       return secure(json({error:"not_found"},404));
     }
