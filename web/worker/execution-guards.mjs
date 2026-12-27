@@ -28,10 +28,13 @@ export function protectionMatchesQuantity(childQuantity, positionQuantity, quant
 }
 
 export function hasForeignOpenOrders(normalOrders, protectionOrders, managedOrderIds, managedProtectionIds) {
-  const foreignNormal = normalOrders.some((item) =>
-    !managedOrderIds.has(String(item.orderId ?? "")) &&
-    !managedOrderIds.has(String(item.orderLinkId ?? "")));
-  const foreignProtection = protectionOrders.some((item) =>
-    !managedProtectionIds.has(String(item.orderId ?? "")));
-  return foreignNormal || foreignProtection;
+  const all = [...normalOrders, ...protectionOrders];
+  return all.some((item) => {
+    const orderId = String(item.orderId ?? "");
+    const orderLinkId = String(item.orderLinkId ?? "");
+    return !managedOrderIds.has(orderId) &&
+      !managedOrderIds.has(orderLinkId) &&
+      !managedProtectionIds.has(orderId) &&
+      !managedProtectionIds.has(orderLinkId);
+  });
 }
