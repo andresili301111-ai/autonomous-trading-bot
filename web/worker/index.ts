@@ -241,7 +241,7 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     return json({connected:true,exchange:"Bybit Demo",permissions,account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),accountType:String(account.accountType ?? "UNIFIED")}},200);
   } catch (error) {
     const message = error instanceof Error ? error.message : "demo_connection_failed";
-    if (message === "demo_credentials_encryption_not_configured" || message === "demo_credentials_encryption_key_invalid") return json({error:message},503);
+    if (message === "demo_credentials_encryption_not_configured" || message === "demo_credentials_encryption_key_encoding_invalid" || message === "demo_credentials_encryption_key_length_invalid") return json({error:message},503);
     const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_spot_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
     if (message.includes("before changing credentials")) return json({error:message},409);

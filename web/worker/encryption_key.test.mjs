@@ -25,5 +25,13 @@ test("decodes a padded standard base64 AES key", () => {
 });
 
 test("rejects malformed encryption key encodings", () => {
-  assert.throws(() => decodeEncryptionKeyBytes("not-a-key"), /demo_credentials_encryption_key_invalid/);
+  assert.throws(() => decodeEncryptionKeyBytes("not-a-key"), /demo_credentials_encryption_key_encoding_invalid/);
+});
+
+test("distinguishes a hexadecimal key with the wrong byte length", () => {
+  assert.throws(() => decodeEncryptionKeyBytes("a".repeat(62)), /demo_credentials_encryption_key_length_invalid/);
+});
+
+test("distinguishes a valid base64 encoding with the wrong byte length", () => {
+  assert.throws(() => decodeEncryptionKeyBytes(btoa("short")), /demo_credentials_encryption_key_length_invalid/);
 });
