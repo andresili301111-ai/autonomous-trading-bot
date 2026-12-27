@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -24,6 +24,7 @@ def snapshot(**changes):
               "leverage": Decimal(1), "daily_start_equity": Decimal(10000),
               "peak_equity": Decimal(10000), "mark_price": Decimal(50000),
               "contract_multiplier": Decimal(1), "market_data_at": datetime.now(timezone.utc),
+              "account_state_at": datetime.now(timezone.utc),
               "stop_loss_price": Decimal(49000)}
     values.update(changes)
     return AccountRiskSnapshot(**values)
@@ -109,3 +110,22 @@ def test_signal_rejects_untyped_side():
     with pytest.raises(ValueError, match="side"):
         SignalProposal("BTC/USDT", "sell", Decimal("0.1"), Decimal("0.5"),
                        "m1", datetime.now(timezone.utc), "bad side")
+
+
+
+def test_risk_policy_rejects_stale_signal_features():
+    stale_proposal = SignalProposal(
+        "BTC/USDT", Side.BUY, Decimal("0.001"), Decimal("0.8"), "candidate-1",
+        datetime.now(timezone.utc) - timedelta(seconds=11), "stale test proposal",
+    )
+    decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(stale_proposal, snapshot())
+    assert not decision.allowed
+    assert "signal features are stale" in decision.reason
+
+
+
+def test_risk_policy_rejects_stale_account_state():
+    stale_snapshot = snapshot(account_state_at=datetime.now(timezone.utc) - timedelta(seconds=6))
+    decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(proposal(), stale_snapshot)
+    assert not decision.allowed
+    assert "account risk snapshot is stale" in decision.reason

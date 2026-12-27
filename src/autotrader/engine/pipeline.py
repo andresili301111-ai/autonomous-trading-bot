@@ -45,6 +45,9 @@ class TradingPipeline:
                                risk_snapshot: Mapping[str, object]) -> Sequence[PipelineOutcome]:
         proposals = await self._strategy.propose(market_snapshot)
         outcomes: list[PipelineOutcome] = []
+        # A single account snapshot cannot safely authorize multiple successful
+        # submissions: the venue state may change after the first order.
+        snapshot_consumed = False
         for proposal in proposals:
             await self._publish(EventEnvelope(
                 EventType.SIGNAL_PROPOSED, "strategy",
@@ -52,6 +55,16 @@ class TradingPipeline:
                  "side": proposal.side.value, "quantity": str(proposal.proposed_quantity),
                  "model_id": proposal.model_id}, instrument_id=proposal.instrument_id,
             ))
+            if snapshot_consumed:
+                reason = "fresh account risk snapshot required after the previous submission"
+                await self._publish(EventEnvelope(
+                    EventType.RISK_REJECTED, "risk",
+                    {"proposal_id": str(proposal.proposal_id), "reason": reason},
+                    causation_id=proposal.proposal_id, instrument_id=proposal.instrument_id,
+                ))
+                outcomes.append(PipelineOutcome(proposal.proposal_id, False, reason))
+                continue
+
             decision = self._risk_gate.authorize(proposal, risk_snapshot)
             if not decision.approved or decision.authorization is None:
                 await self._publish(EventEnvelope(
@@ -72,6 +85,7 @@ class TradingPipeline:
             ))
             try:
                 venue_order_id = await self._execution.submit(authorization)
+                snapshot_consumed = True
             except Exception as error:
                 await self._publish(EventEnvelope(
                     EventType.ORDER_UNKNOWN, "execution",

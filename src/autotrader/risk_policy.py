@@ -29,6 +29,7 @@ class PortfolioRiskLimits:
     max_open_positions: int = 3
     max_order_equity_fraction: Decimal = Decimal("0.20")
     max_market_data_age_seconds: int = 10
+    max_account_state_age_seconds: int = 5
 
     def __post_init__(self) -> None:
         for name in ("max_leverage", "max_order_notional", "max_position_notional", "max_total_exposure"):
@@ -37,7 +38,8 @@ class PortfolioRiskLimits:
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite() or not ZERO < value < ONE:
                 raise ValueError(f"{name} must be a Decimal between zero and one")
-        if self.max_open_positions < 1 or self.max_market_data_age_seconds < 1:
+        if (self.max_open_positions < 1 or self.max_market_data_age_seconds < 1
+                or self.max_account_state_age_seconds < 1):
             raise ValueError("position and market-data limits must be positive")
 
 
@@ -55,6 +57,7 @@ class AccountRiskSnapshot:
     mark_price: Decimal
     contract_multiplier: Decimal
     market_data_at: datetime
+    account_state_at: datetime
     stop_loss_price: Decimal | None = None
     account_mode: str = "demo"
     trading_enabled: bool = True
@@ -73,8 +76,10 @@ class AccountRiskSnapshot:
             raise ValueError("stop_loss_price must be a finite positive Decimal")
         if self.open_positions < 0:
             raise ValueError("open_positions cannot be negative")
-        if self.market_data_at.tzinfo is None or self.market_data_at.utcoffset() is None:
-            raise ValueError("market_data_at must be timezone-aware")
+        for name in ("market_data_at", "account_state_at"):
+            value = getattr(self, name)
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{name} must be timezone-aware")
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +111,16 @@ class PortfolioRiskPolicy:
             return reject("emergency stop is active")
         if not snapshot.trading_enabled:
             return reject("trading is disabled")
-        age = (datetime.now(timezone.utc) - snapshot.market_data_at).total_seconds()
-        if age < -1 or age > self.limits.max_market_data_age_seconds:
+        now = datetime.now(timezone.utc)
+        market_age = (now - snapshot.market_data_at).total_seconds()
+        signal_age = (now - proposal.feature_timestamp).total_seconds()
+        account_age = (now - snapshot.account_state_at).total_seconds()
+        if market_age < -1 or market_age > self.limits.max_market_data_age_seconds:
             return reject("market data is stale or timestamp is in the future")
+        if signal_age < -1 or signal_age > self.limits.max_market_data_age_seconds:
+            return reject("signal features are stale or timestamp is in the future")
+        if account_age < -1 or account_age > self.limits.max_account_state_age_seconds:
+            return reject("account risk snapshot is stale or timestamp is in the future")
         daily_loss = max(ZERO, (snapshot.daily_start_equity - snapshot.equity) / snapshot.daily_start_equity)
         drawdown = max(ZERO, (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity)
         if daily_loss >= self.limits.max_daily_loss_fraction or drawdown >= self.limits.max_drawdown_fraction:
