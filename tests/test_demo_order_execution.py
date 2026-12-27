@@ -747,3 +747,36 @@ async def test_refresh_order_rejects_non_positive_fill_values(amount, price, tmp
         await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
     assert store.list_fills() == []
     store.close()
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_blocks_resubmitting_persisted_proposal_after_restart(tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore("sqlite:///" + str(tmp_path / "restart-idempotency.db"))
+    store.initialize()
+    authorization = make_authorization()
+
+    first_lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    assert await first_lifecycle.submit(authorization) == "demo-order-1"
+    assert len(exchange.created) == 1
+
+    # A new coordinator simulates process restart and has no in-memory reservation.
+    restarted_lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    with pytest.raises(ValueError, match="persisted venue order"):
+        await restarted_lifecycle.submit(authorization)
+    assert len(exchange.created) == 1
+    store.close()
