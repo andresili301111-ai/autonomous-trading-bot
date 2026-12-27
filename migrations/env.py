@@ -12,7 +12,9 @@ from autotrader.runtime.settings import normalize_database_url
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
-url = os.environ.get("DATABASE_URL")
+# Neon recommends a direct connection for schema migrations. The runtime keeps
+# using DATABASE_URL (normally the pooled endpoint).
+url = os.environ.get("MIGRATION_DATABASE_URL") or os.environ.get("DATABASE_URL")
 if url:
     config.set_main_option("sqlalchemy.url", normalize_database_url(url).replace("%", "%%"))
 target_metadata = Base.metadata
