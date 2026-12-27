@@ -7,11 +7,13 @@ by default so a broken stream cannot silently loop forever.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections.abc import AsyncIterator, Callable
 from typing import TypeVar
 
 T = TypeVar("T")
+_LOGGER = logging.getLogger(__name__)
 
 
 class StreamDisconnected(ConnectionError):
@@ -98,7 +100,7 @@ class ReconnectingStream:
                         await close()
                     except asyncio.CancelledError:
                         raise
-                    except Exception:
+                    except Exception as error:  # noqa: BLE001
                         # Preserve the stream failure (or cancellation) that
                         # caused cleanup rather than masking it with close errors.
-                        pass
+                        _LOGGER.debug("market-data source cleanup failed: %s", error)
