@@ -91,6 +91,25 @@ class TradingPipeline:
                 "cancel outcome is unknown; trading remains halted"
             ) from error
 
+        status = getattr(result, "status", "unknown")
+        if status not in {"canceled", "cancelled", "closed", "expired", "rejected"}:
+            self._reconciliation_required = True
+            self._reconciliation_venue_order_id = venue_order_id
+            await self._publish(EventEnvelope(
+                EventType.ORDER_CANCEL_UNKNOWN,
+                "execution",
+                {
+                    "venue_order_id": venue_order_id,
+                    "instrument_id": instrument_id,
+                    "status": status,
+                    "reconciliation_required": True,
+                },
+                instrument_id=instrument_id,
+            ))
+            raise ReconciliationRequiredError(
+                "venue has not confirmed a terminal cancel state; trading remains halted"
+            )
+
         try:
             await self._publish(EventEnvelope(
                 EventType.ORDER_CANCELLED,
@@ -98,7 +117,7 @@ class TradingPipeline:
                 {
                     "venue_order_id": venue_order_id,
                     "instrument_id": instrument_id,
-                    "status": getattr(result, "status", "unknown"),
+                    "status": status,
                     "filled": getattr(result, "filled", None),
                     "remaining": getattr(result, "remaining", None),
                 },
