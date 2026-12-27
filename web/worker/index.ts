@@ -783,6 +783,17 @@ export class BotController extends DurableObject<Env> {
     }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
+    if (Number(this.accounting().net_qty) > 1e-10) {
+      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+      if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
+        await this.ensureProtectionOrders(credentials, latestEntry, {
+          cumExecQty:latestEntry.filled_quantity,
+          stopLoss:latestEntry.stop_loss,
+          takeProfit:latestEntry.take_profit
+        });
+        if (this.runtime().reconciliation_hold === 1) return;
+      }
+    }
     const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_order_ids!='[]'");
     for (const parent of parents) {
       let ids: string[] = [];
