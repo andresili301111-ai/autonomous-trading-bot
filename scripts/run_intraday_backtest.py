@@ -9,7 +9,7 @@ import argparse
 import json
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
@@ -117,6 +117,17 @@ def fetch_klines(
     return bars
 
 
+def validate_contiguous(bars: list[Bar], interval: str) -> None:
+    expected_ms = INTERVAL_MS[interval]
+    for previous, current in zip(bars, bars[1:]):
+        elapsed_ms = int((current.timestamp - previous.timestamp).total_seconds() * 1000)
+        if elapsed_ms != expected_ms:
+            raise RuntimeError(
+                f"Missing or duplicated {interval}m candle between "
+                f"{previous.timestamp.isoformat()} and {current.timestamp.isoformat()}"
+            )
+
+
 def decimal_text(value: Decimal | None) -> str | None:
     return None if value is None else format(value, "f")
 
@@ -137,6 +148,8 @@ def run(args: argparse.Namespace) -> dict:
         raise RuntimeError(
             f"Not enough completed candles: 15m={len(bars_15m)}, 1h={len(bars_1h)}"
         )
+    validate_contiguous(bars_15m, "15")
+    validate_contiguous(bars_1h, "60")
 
     initial_equity = Decimal(args.initial_equity)
     fee_rate = Decimal(args.fee_rate)
