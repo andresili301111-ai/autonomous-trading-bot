@@ -1,6 +1,7 @@
 """End-to-end proposal -> risk -> Demo execution orchestration."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -67,6 +68,27 @@ class TradingPipeline:
             )
         try:
             result = await self._execution.cancel_order(venue_order_id, instrument_id)
+        except asyncio.CancelledError:
+            self._reconciliation_required = True
+            self._reconciliation_proposal_id = None
+            self._reconciliation_venue_order_id = venue_order_id
+            try:
+                await self._publish(EventEnvelope(
+                    EventType.ORDER_CANCEL_UNKNOWN,
+                    "execution",
+                    {
+                        "venue_order_id": venue_order_id,
+                        "instrument_id": instrument_id,
+                        "error_type": "CancelledError",
+                        "reconciliation_required": True,
+                    },
+                    instrument_id=instrument_id,
+                ))
+            except Exception as persist_error:
+                raise ReconciliationRequiredError(
+                    "cancel was interrupted and its unknown outcome could not be persisted"
+                ) from persist_error
+            raise
         except Exception as error:
             self._reconciliation_required = True
             self._reconciliation_proposal_id = None
@@ -242,6 +264,27 @@ class TradingPipeline:
             try:
                 venue_order_id = await self._execution.submit(authorization)
                 snapshot_consumed = True
+            except asyncio.CancelledError:
+                self._reconciliation_required = True
+                self._reconciliation_proposal_id = proposal.proposal_id
+                try:
+                    await self._publish(EventEnvelope(
+                        EventType.ORDER_UNKNOWN, "execution",
+                        {
+                            "proposal_id": str(proposal.proposal_id),
+                            "error_type": "CancelledError",
+                            "reconciliation_required": True,
+                        },
+                        causation_id=authorization.authorization_id,
+                        instrument_id=proposal.instrument_id,
+                    ))
+                except Exception as persistence_error:
+                    raise ReconciliationRequiredError(
+                        "execution was interrupted and the unknown-order event could not be recorded; "
+                        "reconcile venue state before any further submission",
+                        proposal_id=proposal.proposal_id,
+                    ) from persistence_error
+                raise
             except ExecutionRejected as error:
                 self._execution.release_definitive_rejection(proposal.proposal_id)
                 await self._publish(EventEnvelope(
