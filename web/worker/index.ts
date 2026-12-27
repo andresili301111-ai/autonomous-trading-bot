@@ -8,6 +8,8 @@ interface Env {
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
   PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
   BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
+    saveDemoCredentials(ownerKey: string, iv: string, ciphertext: string, updatedAt: number): Promise<void>;
+    removeDemoCredentials(ownerKey: string): Promise<void>;
     start(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
     stop(): Promise<Record<string, unknown>>;
     status(): Promise<Record<string, unknown>>;
@@ -338,7 +340,7 @@ async function bybitPublicGet(path: string, params: Record<string, string>): Pro
 }
 
 type BotRuntimeRow = {
-  id: number; enabled: number; status: string; symbol: string; order_notional: string;
+  id: number; enabled: number; generation: number; status: string; symbol: string; order_notional: string;
   started_at: number | null; updated_at: number; last_tick_at: number | null;
   last_error: string | null; reconciliation_hold: number; daily_date: string | null;
   daily_start_equity: string | null; peak_equity: string | null; account_json: string | null;
@@ -346,7 +348,7 @@ type BotRuntimeRow = {
 type BotOrderRow = {
   client_order_id: string; order_id: string | null; symbol: string; side: string;
   quantity: string; status: string; created_at: number; updated_at: number;
-  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; fills_synced: number; filled_quantity: string; average_price: string | null; error: string | null;
+  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; protection_qty: string; fills_synced: number; filled_quantity: string; average_price: string | null; error: string | null;
 };
 type BotAccountingRow = {
   net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
@@ -354,12 +356,20 @@ type BotAccountingRow = {
 
 export class BotController extends DurableObject<Env> {
   private ready: Promise<void>;
+  private executionQueue: Promise<void> = Promise.resolve();
+  private async withExecutionLock<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = this.executionQueue;
+    let release!: () => void;
+    this.executionQueue = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try { return await operation(); } finally { release(); }
+  }
   constructor(ctx: any, env: Env) {
     super(ctx, env);
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
-      sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
-      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', protection_qty TEXT NOT NULL DEFAULT '0', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN take_profit TEXT"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_order_ids TEXT NOT NULL DEFAULT '[]'"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN fills_synced INTEGER NOT NULL DEFAULT 0"); } catch {}
@@ -374,6 +384,29 @@ export class BotController extends DurableObject<Env> {
     return this.ctx.storage.sql.exec(query, ...args).toArray() as T[];
   }
   private runtime(): BotRuntimeRow { return this.rows<BotRuntimeRow>("SELECT * FROM bot_runtime WHERE id=1")[0]; }
+  private assertCredentialsCanChangeUnlocked(): void {
+    const state = this.runtime();
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+    const protectedOrders = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
+    if (state.enabled === 1 || state.reconciliation_hold === 1 || active > 0 || protectedOrders > 0 || Number(this.accounting().net_qty) > 1e-10) {
+      throw new Error("Stop and reconcile the Demo bot, close its managed position and finish its protective OCO orders before changing credentials");
+    }
+  }
+  async saveDemoCredentials(owner: string, iv: string, ciphertext: string, updatedAt: number): Promise<void> {
+    await this.ready;
+    await this.withExecutionLock(async () => {
+      this.assertCredentialsCanChangeUnlocked();
+      await this.env.AUTH_DB.prepare("INSERT INTO demo_exchange_credentials(owner_key,iv,ciphertext,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(owner_key) DO UPDATE SET iv=excluded.iv,ciphertext=excluded.ciphertext,updated_at=excluded.updated_at")
+        .bind(owner,iv,ciphertext,updatedAt).run();
+    });
+  }
+  async removeDemoCredentials(owner: string): Promise<void> {
+    await this.ready;
+    await this.withExecutionLock(async () => {
+      this.assertCredentialsCanChangeUnlocked();
+      await this.env.AUTH_DB.prepare("DELETE FROM demo_exchange_credentials WHERE owner_key=?1").bind(owner).run();
+    });
+  }
   private accounting(): BotAccountingRow { return this.rows<BotAccountingRow>("SELECT * FROM bot_accounting WHERE id=1")[0]; }
   private log(type: string, message: string, payload: unknown = {}): void {
     this.ctx.storage.sql.exec("INSERT INTO bot_events (event_type,message,payload,created_at) VALUES (?,?,?,?)",
