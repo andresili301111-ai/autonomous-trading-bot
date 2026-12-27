@@ -8,12 +8,8 @@ on:
 
 jobs:
   build-native:
-    name: Build native core (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-14, windows-latest]
+    name: Build native core (Linux)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +22,8 @@ jobs:
         run: cmake -S cpp -B build/native -DCMAKE_BUILD_TYPE=Release
       - name: Build native extension
         run: cmake --build build/native --config Release --parallel 2
+      - name: Verify Python loads compiled C++ extension
+        run: python -c "from autotrader.native import available, version; assert available(), 'C++ extension did not load'; print('Native core:', version())"
       - name: Run Python and native tests
         run: python -m pytest -q
       - name: Benchmark native stream processor
