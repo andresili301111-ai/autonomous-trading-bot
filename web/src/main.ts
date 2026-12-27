@@ -50,7 +50,7 @@ function renderWorkspace(email: string) {
             <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
             <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
             <input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
-            <p class="form-note">Use a Bybit Demo key with account read access and only the Spot/Derivatives trade permissions you need. Do not enable withdrawals, transfers or asset management. The key is encrypted before storage and never shown again.</p>
+            <p class="form-note">Use only a Bybit Demo key. This app calls Demo account and trading endpoints only; it never calls transfer or withdrawal endpoints. The key is encrypted before storage and never shown again.</p>
             <button class="primary" id="demo-submit" type="submit">Verify and connect</button>
           </form>
           <section class="account-data" id="account-data" hidden aria-live="polite">
@@ -168,7 +168,7 @@ function renderWorkspace(email: string) {
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
-      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_api_key_has_asset_transfer_permissions"?"This key also allows transfers or withdrawals. Remove those permissions and create a safer Demo key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
     } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
   });
   document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{
