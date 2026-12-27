@@ -205,7 +205,6 @@ class IntradayBacktestEngine:
 
         parameters = getattr(self.suite, "parameters", None)
         slow_period = getattr(parameters, "trend_slow_period", 50)
-        fast_period = getattr(parameters, "trend_fast_period", 20)
         breakout_period = getattr(parameters, "breakout_period", 20)
         vwap_period = getattr(parameters, "vwap_period", 32)
         range_period = getattr(parameters, "range_period", 20)
