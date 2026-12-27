@@ -102,7 +102,7 @@ function renderWorkspace(email: string) {
             <div class="integrity-line"><span>ACCOUNTING INTEGRITY</span><strong id="pnl-quality">—</strong><i></i><span>Bot ledger completeness</span></div>
             <section class="journal-panel" id="execution-history"><div class="journal-heading"><div><span class="eyebrow-label">02 / ORDER LIFECYCLE</span><h3>Recent activity</h3></div><span class="journal-live"><i></i> DEMO EXECUTION</span></div><div class="journal-columns"><span>ORDER / FILL</span><span>STATUS / DETAILS</span><span>ACTION</span></div><div id="trade-journal" class="trade-journal">No Demo trades yet.</div></section>
           </section>
-          <footer class="page-footer"><span>AUTONOMOUS TRADING WORKSPACE</span><span>PRIVATE INSTANCE <i>·</i> DEMO ENVIRONMENT</span></footer>
+          <footer class="page-footer"><span>${escapeHtml(email)}</span><span>PRIVATE INSTANCE <i>·</i> DEMO ENVIRONMENT</span></footer>
         </main>
       </div>
     </div>`;
