@@ -250,7 +250,7 @@ function renderWorkspace(email: string) {
       await checkStatus(); await loadBotData();
     } catch(error) {
       const reason=error instanceof Error?error.message:"Could not start Demo strategy.";
-      notice.textContent=reason === "demo_external_base_balance" ? "This market already has base-coin funds outside the bot ledger. Choose a symbol with zero base-coin balance or clear that Demo balance first; the bot will not mix manual and bot-owned assets." : reason;
+      notice.textContent=reason === "demo_external_base_balance" ? "This market already has base-coin funds outside the bot ledger. Choose a symbol with zero base-coin balance or clear that Demo balance first; the bot will not mix manual and bot-owned assets." : reason === "demo_base_inventory_shortfall" ? "The exchange base-coin balance is below the bot ledger. Trading remains blocked; reconcile the exchange state and managed position before restarting." : reason;
       startButton.disabled=false;
     }
   });
@@ -302,7 +302,6 @@ function renderWorkspace(email: string) {
       const reason=error instanceof Error?error.message:"connection_failed";
       demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
         : reason === "demo_credentials_encryption_not_configured" ? "Demo credential encryption is not configured on the server."
-        : reason === "demo_external_base_balance" ? "The selected Spot asset already has a balance that is not tracked by this bot. Choose a symbol whose base coin balance is zero, or clear that Demo balance first. The bot will not mix manually held assets with its own position."
         : reason === "bybit_api_key_read_only" ? "This key is read-only. Create a Bybit Demo key with read and trade permissions."
         : reason === "bybit_api_spot_trade_permission_missing" ? "This website currently trades Bybit Demo Spot only. Enable Spot Trade on the Demo API key; Derivatives-only permission is not sufficient."
         : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
