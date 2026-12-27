@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from enum import Enum
 
 
@@ -42,11 +43,10 @@ class EngineLifecycle:
                     completed += 1
             except Exception:
                 self._state = EngineState.FAILED
+                # Best-effort rollback: preserve the original startup exception.
                 for hook in reversed(self._shutdown[:completed]):
-                    try:
+                    with suppress(Exception):
                         await hook()
-                    except Exception:
-                        pass
                 raise
             self._state = EngineState.RUNNING
 
@@ -55,12 +55,10 @@ class EngineLifecycle:
             if self._state is EngineState.STOPPED:
                 return
             self._state = EngineState.STOPPING
-            errors: list[Exception] = []
-            for hook in reversed(self._shutdown):
-                try:
+            try:
+                for hook in reversed(self._shutdown):
                     await hook()
-                except Exception as error:
-                    errors.append(error)
-            self._state = EngineState.FAILED if errors else EngineState.STOPPED
-            if errors:
-                raise RuntimeError(f"engine shutdown failed in {len(errors)} hook(s)") from errors[0]
+            except Exception:
+                self._state = EngineState.FAILED
+                raise
+            self._state = EngineState.STOPPED
