@@ -573,8 +573,8 @@ export class BotController extends DurableObject<Env> {
               error instanceof Error ? error.message.slice(0,300) : "cancel_failed", Date.now(), order.client_order_id);
           }
         }
-      } else if (active.length) failures++;
-      if (credentials && active.length) {
+      } else if (active.length || decimalUnits(this.accounting().net_qty) > 0n) failures++;
+      if (credentials) {
         try { await this.reconcileOrders(credentials); } catch { failures++; }
       }
       const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
@@ -632,7 +632,7 @@ export class BotController extends DurableObject<Env> {
         netQty > 0n && !this.hasUnprotectedInventory();
       const coverageClosed = lastError.includes("no verified full-size TP/SL protection") &&
         netQty === 0n && pendingProtection === 0;
-      const protectionsVerified = netQty === 0n || pendingProtection > 0;
+      const protectionsVerified = netQty === 0n || (pendingProtection > 0 && !this.hasUnprotectedInventory());
       if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered || coverageClosed) && active === 0) {
         this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
         this.log("reconciliation_cleared", "Exchange orders, fills and protection reconciled; bot remains stopped");
@@ -960,7 +960,8 @@ export class BotController extends DurableObject<Env> {
     const current = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
     let known: string[] = [];
     try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
-    if (known.length && Number(current?.protection_qty ?? 0) > 0) return;
+    const requestedProtectionQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? parent.quantity);
+    if (known.length && Number(current?.protection_qty ?? 0) + Math.max(requestedProtectionQty * 0.001, 1e-8) >= requestedProtectionQty) return;
     const [tpsl, oco] = await Promise.all([
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"})
@@ -1017,7 +1018,8 @@ export class BotController extends DurableObject<Env> {
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
     if (decimalUnits(this.accounting().net_qty) > 0n) {
       const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
-      if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
+      if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]" ||
+          Number(latestEntry.protection_qty ?? 0) + Math.max(Number(this.accounting().net_qty) * 0.001, 1e-8) < Number(this.accounting().net_qty))) {
         await this.ensureProtectionOrders(credentials, latestEntry, {
           cumExecQty:latestEntry.filled_quantity,
           stopLoss:latestEntry.stop_loss,
