@@ -630,8 +630,10 @@ export class BotController extends DurableObject<Env> {
       const ocoRecovered = ocoError && pendingProtection === 0 && netQty <= 1e-10;
       const coverageRecovered = lastError.includes("no verified full-size TP/SL protection") &&
         netQty > 1e-10 && !this.hasUnprotectedInventory();
+      const coverageClosed = lastError.includes("no verified full-size TP/SL protection") &&
+        netQty <= 1e-10 && pendingProtection === 0;
       const protectionsVerified = netQty <= 1e-10 || pendingProtection > 0;
-      if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered) && active === 0) {
+      if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered || coverageClosed) && active === 0) {
         this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
         this.log("reconciliation_cleared", "Exchange orders, fills and protection reconciled; bot remains stopped");
       }
