@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import Protocol
 
 from autotrader.contracts import Bar
@@ -158,8 +158,6 @@ def _floor_step(value: Decimal, step: Decimal) -> Decimal:
 
 
 def _ceil_step(value: Decimal, step: Decimal) -> Decimal:
-    from decimal import ROUND_CEILING
-
     return (value / step).to_integral_value(rounding=ROUND_CEILING) * step
 
 
