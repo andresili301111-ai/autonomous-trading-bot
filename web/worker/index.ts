@@ -956,7 +956,11 @@ export class BotController extends DurableObject<Env> {
       if (this.runtime().generation !== generation) return false;
     }
     const protectionOk = await this.reconcileProtectionOrders(credentials);
-    if (!protectionOk || this.runtime().generation !== generation) return false;
+    if (this.runtime().generation !== generation) return false;
+    if (!protectionOk) {
+      if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
+      return false;
+    }
     if (this.hasUnprotectedInventory()) {
       this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
       return false;
