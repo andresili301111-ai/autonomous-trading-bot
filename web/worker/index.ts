@@ -1040,7 +1040,7 @@ export default {
         } catch {}
         const engineReady = engine.ready === true;
         const running = bot.running === true;
-        return secure(json({status:"gateway_online",trading_engine:engineReady ? "connected" : "unavailable",engine_version:engine.engine ?? null,strategy:engine.strategy ?? null,demo_exchange:demoConnected ? "connected" : "not_connected",demo_trading:demoConnected,execution:running ? "running" : "stopped",bot_status:bot.status ?? "stopped",reconciliation_hold:bot.reconciliation_hold === true}));
+        return secure(json({status:"gateway_online",trading_engine:engineReady ? "connected" : "unavailable",engine_version:engine.engine ?? null,strategy:engine.strategy ?? null,demo_exchange:demoConnected ? "connected" : "not_connected",demo_trading:demoConnected,execution:running ? "running" : "stopped",bot_status:bot.status ?? "stopped",bot_last_error:bot.last_error ?? null,reconciliation_hold:bot.reconciliation_hold === true}));
       }
       return secure(json({error:"not_found"},404));
     }
