@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -189,3 +190,15 @@ def test_only_completed_higher_timeframe_bars_are_passed_to_strategy() -> None:
     IntradayBacktestEngine(config(), suite).run(bars_15m, bars_1h)
 
     assert suite.saw_future_bar is False
+
+
+
+def test_venue_minimum_notional_blocks_too_small_entry() -> None:
+    bars_15m, bars_1h = datasets(
+        overrides={60: ("100", "104", "99", "103")}
+    )
+    restrictive = replace(config(), min_notional=Decimal(5000))
+    result = IntradayBacktestEngine(restrictive, OneSignalSuite()).run(bars_15m, bars_1h)
+
+    assert result.trades == ()
+    assert result.unfilled_entry_signals == 1
