@@ -606,10 +606,16 @@ export class BotController extends DurableObject<Env> {
         this.hold("Protective Stop Loss failed pre-trade validation");
         return;
       }
+      const takeProfit = String(decision.take_profit_price ?? "");
+      if (!Number.isFinite(Number(takeProfit)) || Number(takeProfit) <= ask || Number(takeProfit) <= mark) {
+        this.hold("Protective Take Profit failed pre-trade validation");
+        return;
+      }
       orderBody = {
         category:"spot", symbol, side, orderType:"Limit", qty:quantity,
         price:String(ask), timeInForce:"IOC", orderLinkId:clientOrderId,
-        stopLoss, slOrderType:"Market", slTriggerBy:"LastPrice"
+        stopLoss, slOrderType:"Market", slTriggerBy:"LastPrice",
+        takeProfit, tpOrderType:"Market", tpTriggerBy:"LastPrice"
       };
     } else {
       if (!Number.isFinite(bid) || bid <= 0 || botQty + 1e-10 < qtyNumber) {
