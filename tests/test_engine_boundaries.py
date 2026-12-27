@@ -40,7 +40,7 @@ def test_risk_gate_fails_closed_and_can_reduce_quantity() -> None:
 
 
 def test_risk_gate_rejects_quantity_expansion_and_exceptions() -> None:
-    expanding = IndependentRiskGate(lambda signal, state: (True, Decimal("1"), "bad"),
+    expanding = IndependentRiskGate(lambda signal, state: (True, Decimal(1), "bad"),
                                     policy_version="risk-1")
     assert not expanding.authorize(make_proposal(), {}).approved
     broken = IndependentRiskGate(lambda signal, state: 1 / 0, policy_version="risk-1")
