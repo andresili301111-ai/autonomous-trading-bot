@@ -828,3 +828,42 @@ async def test_lifecycle_blocks_resubmitting_persisted_proposal_after_restart(tm
         await restarted_lifecycle.submit(authorization)
     assert len(exchange.created) == 1
     store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_submit_timeout_keeps_durable_intent_and_prevents_duplicate_retry(tmp_path):
+    exchange = FakeExchange()
+    exchange.order_error = TimeoutError
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'submit-intent.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    authorization = make_authorization()
+
+    # Simulate the ambiguous case: the venue call was reached, but its
+    # acknowledgement timed out. The pre-submit intent must survive.
+    with pytest.raises(TimeoutError):
+        await lifecycle.submit(authorization)
+    persisted = store.find_order(
+        venue="binance",
+        client_order_id=authorization.proposal_id.hex,
+    )
+    assert persisted is not None
+    assert persisted.status == "submitting"
+    assert persisted.venue_order_id is None
+    assert len(exchange.created) == 1
+
+    # A retry after restart must reconcile the unknown outcome, not resubmit.
+    with pytest.raises(ValueError, match="reconcile it instead of resubmitting"):
+        await lifecycle.submit(authorization)
+    assert len(exchange.created) == 1
+    store.close()
