@@ -465,7 +465,8 @@ export class BotController extends DurableObject<Env> {
     const state = this.runtime();
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
     const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
-      String(state.last_error ?? "").includes("did not return the submitted order");
+      String(state.last_error ?? "").includes("did not return the submitted order") ||
+      String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
     if (state.reconciliation_hold === 1 && recoverable && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
       this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
