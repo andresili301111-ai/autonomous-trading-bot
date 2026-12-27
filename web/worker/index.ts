@@ -697,10 +697,14 @@ export class BotController extends DurableObject<Env> {
     const instrument = marketResponse.result?.list?.[0];
     const account = walletResponse.result?.list?.[0] ?? {};
     if (!ticker || !instrument || instrument.status !== "Trading") throw new Error("Bybit market data or active market metadata is unavailable");
-    const mark = Number(ticker.lastPrice);
-    const ask = Number(ticker.ask1Price);
+    const markRaw = String(ticker.lastPrice ?? "");
+    const askRaw = String(ticker.ask1Price ?? "");
+    const markUnits = decimalUnits(markRaw);
+    const askUnits = decimalUnits(askRaw);
+    const mark = Number(markRaw);
+    const ask = Number(askRaw);
     const marketTimestamp = Number(tickerResponse.time ?? 0);
-    if (!Number.isFinite(mark) || mark <= 0 || !Number.isFinite(marketTimestamp) || marketTimestamp <= 0) {
+    if (!Number.isFinite(mark) || mark <= 0 || markUnits <= 0n || !Number.isFinite(marketTimestamp) || marketTimestamp <= 0) {
       throw new Error("Bybit ticker did not provide a valid price and server timestamp");
     }
     const serverNow = Number(klineResponse.time ?? marketTimestamp);
@@ -790,8 +794,8 @@ export class BotController extends DurableObject<Env> {
       return;
     }
     const quantity = String(decision.quantity ?? "");
-    const qtyNumber = Number(quantity);
-    if (!Number.isFinite(qtyNumber) || qtyNumber <= 0 || qtyNumber * mark > 25.01) {
+    const qtyUnits = decimalUnits(quantity);
+    if (qtyUnits <= 0n || multiplyUnits(qtyUnits, markUnits) > decimalUnits("25")) {
       this.hold("Python engine proposal exceeded the hard order-size boundary");
       return;
     }
@@ -809,8 +813,13 @@ export class BotController extends DurableObject<Env> {
       const freshCoins = Array.isArray(freshAccount.coin) ? freshAccount.coin : [];
       const freshBase = Number((freshCoins.find((coin:any) => coin.coin === baseCoin) ?? {}).walletBalance ?? 0);
       const freshQuoteRow = freshCoins.find((coin:any) => coin.coin === "USDT") ?? {};
-      const freshAvailableQuote = Math.max(0, Number(freshQuoteRow.walletBalance ?? 0) - Number(freshQuoteRow.locked ?? 0));
-      const freshEquity = Number(freshAccount.totalEquity ?? 0);
+      const freshQuoteBalanceUnits = decimalUnits(freshQuoteRow.walletBalance ?? "0");
+      const freshLockedUnits = decimalUnits(freshQuoteRow.locked ?? "0");
+      const freshAvailableQuoteUnits = freshQuoteBalanceUnits > freshLockedUnits ? freshQuoteBalanceUnits - freshLockedUnits : 0n;
+      const freshAvailableQuote = Number(formatUnits(freshAvailableQuoteUnits));
+      const freshEquityRaw = String(freshAccount.totalEquity ?? "0");
+      const freshEquityUnits = decimalUnits(freshEquityRaw);
+      const freshEquity = Number(freshEquityRaw);
       if (!Number.isFinite(freshBase) || freshBase > Math.max(minQty / 10, 1e-10)) {
         this.hold("A Spot base-asset balance appeared outside the bot before order submission");
         return;
@@ -824,18 +833,24 @@ export class BotController extends DurableObject<Env> {
     const clientOrderId = "ATB" + symbol.slice(0,8) + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
     if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
-    const configuredNotional = Number(latestBeforeSubmit.order_notional);
-    if (!Number.isFinite(configuredNotional) || qtyNumber * ask > Math.min(25, configuredNotional, freshEquity * 0.20, freshAvailableQuote) + 1e-8) {
+    const configuredNotionalUnits = decimalUnits(latestBeforeSubmit.order_notional);
+    const equityBudgetUnits = multiplyUnits(freshEquityUnits, decimalUnits("0.20"));
+    const limitNotionalUnits = multiplyUnits(qtyUnits, askUnits);
+    const maximumNotionalUnits = [decimalUnits("25"), configuredNotionalUnits, equityBudgetUnits, freshAvailableQuoteUnits]
+      .reduce((minimum, value) => value < minimum ? value : minimum);
+    if (configuredNotionalUnits <= 0n || limitNotionalUnits > maximumNotionalUnits) {
       this.hold("Final limit price would exceed the configured Demo order budget or available balance");
       return;
     }
     const stopLoss = String(decision.stop_loss_price ?? "");
-    if (!Number.isFinite(Number(stopLoss)) || Number(stopLoss) <= 0 || Number(stopLoss) >= mark || Number(stopLoss) >= ask) {
+    const stopLossUnits = decimalUnits(stopLoss);
+    if (stopLossUnits <= 0n || stopLossUnits >= markUnits || stopLossUnits >= askUnits) {
       this.hold("Protective Stop Loss failed pre-trade validation");
       return;
     }
     const takeProfit = String(decision.take_profit_price ?? "");
-    if (!Number.isFinite(Number(takeProfit)) || Number(takeProfit) <= ask || Number(takeProfit) <= mark) {
+    const takeProfitUnits = decimalUnits(takeProfit);
+    if (takeProfitUnits <= askUnits || takeProfitUnits <= markUnits) {
       this.hold("Protective Take Profit failed pre-trade validation");
       return;
     }
@@ -915,12 +930,12 @@ export class BotController extends DurableObject<Env> {
       category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"100"
     });
     for (const fill of fills) this.persistFill(local, fill);
-    const filled = Number(order.cumExecQty ?? 0);
-    const recordedQty = fills.reduce((sum:number, fill:any) => sum + Number(fill.execQty ?? 0), 0);
-    const fillsSynced = filled <= 1e-10 || recordedQty + 1e-8 >= filled;
+    const filledUnits = decimalUnits(order.cumExecQty ?? "0");
+    const recordedQtyUnits = fills.reduce((sum:bigint, fill:any) => sum + decimalUnits(fill.execQty ?? "0"), 0n);
+    const fillsSynced = filledUnits === 0n || recordedQtyUnits >= filledUnits;
     this.ctx.storage.sql.exec("UPDATE bot_orders SET fills_synced=? WHERE client_order_id=?", fillsSynced ? 1 : 0, clientOrderId);
-    if (local.side === "Buy" && filled > 0) {
-      if (Number(order.stopLoss ?? local.stop_loss ?? 0) <= 0 || Number(order.takeProfit ?? local.take_profit ?? 0) <= 0) {
+    if (local.side === "Buy" && filledUnits > 0n) {
+      if (decimalUnits(order.stopLoss ?? local.stop_loss ?? "0") <= 0n || decimalUnits(order.takeProfit ?? local.take_profit ?? "0") <= 0n) {
         this.hold("A filled Spot entry has no exchange-confirmed attached TP/SL bracket");
         return;
       }
@@ -960,43 +975,42 @@ export class BotController extends DurableObject<Env> {
     const current = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
     let known: string[] = [];
     try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
-    const requestedProtectionQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? parent.quantity);
-    if (known.length && Number(current?.protection_qty ?? 0) + Math.max(requestedProtectionQty * 0.001, 1e-8) >= requestedProtectionQty) return;
+    const requestedQty = decimalUnits(venueOrder.cumExecQty ?? parent.filled_quantity ?? parent.quantity);
+    if (requestedQty <= 0n) return;
+    if (known.length && decimalUnits(current?.protection_qty ?? "0") >= requestedQty) return;
     const [tpsl, oco] = await Promise.all([
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"})
     ]);
     const protectionList = [...(tpsl.result?.list ?? []), ...(oco.result?.list ?? [])];
-    const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? parent.quantity);
-    const tolerance = Math.max(filledQty * 0.001, 1e-8);
     const candidates = protectionList.filter((item:any) => {
       const created = Number(item.createdTime ?? item.updatedTime ?? 0);
-      const qty = Number(item.qty ?? 0);
-      return item.side === "Sell" && Number.isFinite(qty) && qty > 0 &&
-        (!created || created >= parent.created_at - 10_000) &&
-        Math.abs(qty - filledQty) <= tolerance;
+      const qty = decimalUnits(item.qty ?? "0");
+      return item.side === "Sell" && qty > 0n && qty === requestedQty &&
+        (!created || created >= parent.created_at - 10_000);
     });
-    const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
-    const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
-    const closeEnough = (value:number, expected:number) => Number.isFinite(value) && Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
+    const stopPrice = decimalUnits(parent.stop_loss ?? venueOrder.stopLoss ?? "0");
+    const takePrice = decimalUnits(parent.take_profit ?? venueOrder.takeProfit ?? "0");
     const stopCandidates = candidates.filter((item:any) =>
-      closeEnough(Number(item.triggerPrice ?? 0), stopPrice) ||
-      closeEnough(Number(item.stopLoss ?? 0), stopPrice));
+      decimalUnits(item.triggerPrice ?? item.stopLoss ?? "0") === stopPrice);
     const takeCandidates = candidates.filter((item:any) =>
-      closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
-      closeEnough(Number(item.takeProfit ?? 0), takePrice));
-    const hasStop = stopCandidates.length > 0;
-    const hasTake = takeCandidates.length > 0;
-    const matched = [...stopCandidates, ...takeCandidates];
-    const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
-    const stopQty = stopCandidates.reduce((maximum:number,item:any) => Math.max(maximum,Number(item.qty ?? 0)),0);
-    const takeQty = takeCandidates.reduce((maximum:number,item:any) => Math.max(maximum,Number(item.qty ?? 0)),0);
-    const protectedQty = Math.min(stopQty,takeQty);
-    if (hasStop && hasTake && ids.length > 0 && ids.length <= 2 && protectedQty + tolerance >= filledQty) {
+      decimalUnits(item.triggerPrice ?? item.takeProfit ?? "0") === takePrice);
+    const ids = Array.from(new Set([...stopCandidates, ...takeCandidates]
+      .map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
+    const stopQty = stopCandidates.reduce((maximum:bigint,item:any) => {
+      const qty = decimalUnits(item.qty ?? "0");
+      return qty > maximum ? qty : maximum;
+    }, 0n);
+    const takeQty = takeCandidates.reduce((maximum:bigint,item:any) => {
+      const qty = decimalUnits(item.qty ?? "0");
+      return qty > maximum ? qty : maximum;
+    }, 0n);
+    const protectedQty = stopQty < takeQty ? stopQty : takeQty;
+    if (stopCandidates.length > 0 && takeCandidates.length > 0 && ids.length > 0 && ids.length <= 2 && protectedQty >= requestedQty) {
       this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,protection_qty=?,updated_at=? WHERE client_order_id=?",
-        JSON.stringify(ids), String(protectedQty), Date.now(), parent.client_order_id);
+        JSON.stringify(ids), formatUnits(protectedQty), Date.now(), parent.client_order_id);
       this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed", {
-        client_order_id:parent.client_order_id, protection_order_ids:ids
+        client_order_id:parent.client_order_id, protection_order_ids:ids, protected_qty:formatUnits(protectedQty)
       });
     } else if (Date.now() - parent.created_at > 20_000) {
       this.hold("Bybit accepted the Spot entry but full-size attached TP/SL OCO protection could not be verified");
@@ -1006,7 +1020,7 @@ export class BotController extends DurableObject<Env> {
     let netQty: bigint;
     try { netQty = decimalUnits(this.accounting().net_qty); } catch { return true; }
     if (netQty <= 0n) return false;
-    const latest = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    const latest = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND filled_quantity!='0' ORDER BY created_at DESC LIMIT 1")[0];
     if (!latest) return true;
     try {
       const ids = JSON.parse(latest.protection_order_ids || "[]") as string[];
@@ -1017,9 +1031,9 @@ export class BotController extends DurableObject<Env> {
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
     if (decimalUnits(this.accounting().net_qty) > 0n) {
-      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND filled_quantity!='0' ORDER BY created_at DESC LIMIT 1")[0];
       if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]" ||
-          Number(latestEntry.protection_qty ?? 0) + Math.max(Number(this.accounting().net_qty) * 0.001, 1e-8) < Number(this.accounting().net_qty))) {
+          decimalUnits(latestEntry.protection_qty ?? "0") < decimalUnits(this.accounting().net_qty))) {
         await this.ensureProtectionOrders(credentials, latestEntry, {
           cumExecQty:latestEntry.filled_quantity,
           stopLoss:latestEntry.stop_loss,
@@ -1048,16 +1062,16 @@ export class BotController extends DurableObject<Env> {
         const terminal = ["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status);
         if (!terminal) {
           allTerminal = false;
-          const childQty = Number(child.qty ?? 0);
-          const netQty = Number(this.accounting().net_qty);
-          if (!Number.isFinite(childQty) || childQty <= 0 || childQty + Math.max(childQty * 0.001, 1e-8) < netQty) {
+          const childQty = decimalUnits(child.qty ?? "0");
+          const netQty = decimalUnits(this.accounting().net_qty);
+          if (childQty <= 0n || childQty < netQty) {
             this.hold("A live Spot OCO leg does not cover the full bot-owned inventory");
             return;
           }
         }
       }
       if (allTerminal) {
-        if (Number(this.accounting().net_qty) > 1e-10) {
+        if (decimalUnits(this.accounting().net_qty) > 0n) {
           this.hold("Spot TP/SL OCO orders are terminal while bot-owned inventory remains; manual review required");
           return;
         }
