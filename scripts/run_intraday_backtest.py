@@ -36,6 +36,7 @@ BINANCE_API_BASES = (
     "https://api1.binance.com",
 )
 BINANCE_API_BASE_USED: str | None = None
+API_REQUEST_TIMEOUT_SECONDS = 10
 INTERVAL_MS = {"15": 15 * 60 * 1000, "60": 60 * 60 * 1000}
 
 
@@ -56,7 +57,7 @@ def request_json(path: str, params: dict[str, str]) -> dict:
         url = f"{base}{path}?{query}"
         request = Request(url, headers={"User-Agent": "autonomous-trading-bot-research/1.0"})
         try:
-            with urlopen(request, timeout=30) as response:
+            with urlopen(request, timeout=API_REQUEST_TIMEOUT_SECONDS) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             failures.append(f"{base}: HTTP {error.code}")
@@ -182,7 +183,7 @@ def binance_request_json(path: str, params: dict[str, str]) -> Any:
         url = f"{base}{path}?{query}"
         request = Request(url, headers={"User-Agent": "autonomous-trading-bot-research/1.0"})
         try:
-            with urlopen(request, timeout=30) as response:
+            with urlopen(request, timeout=API_REQUEST_TIMEOUT_SECONDS) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             failures.append(f"{base}: HTTP {error.code}")
