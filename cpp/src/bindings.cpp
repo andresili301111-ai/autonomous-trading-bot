@@ -74,6 +74,8 @@ PYBIND11_MODULE(_native, module) {
         .def(py::init<std::size_t>(), py::arg("capacity") = 4096)
         .def("push_quote", &StreamProcessor::push_quote, py::call_guard<py::gil_scoped_release>())
         .def("push_signal", &StreamProcessor::push_signal, py::call_guard<py::gil_scoped_release>())
+        .def("push_quotes", &StreamProcessor::push_quotes, py::call_guard<py::gil_scoped_release>())
+        .def("push_signals", &StreamProcessor::push_signals, py::call_guard<py::gil_scoped_release>())
         .def("size", &StreamProcessor::size, py::call_guard<py::gil_scoped_release>())
         .def("dropped", &StreamProcessor::dropped, py::call_guard<py::gil_scoped_release>())
         .def("drain", [](StreamProcessor& processor, std::size_t max_items) {
