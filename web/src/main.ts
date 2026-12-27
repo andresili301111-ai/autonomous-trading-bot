@@ -3,10 +3,6 @@ type ApiResult = Record<string, any>;
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
 
-const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, ch =>
-  ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[ch]!)
-);
-
 async function request(path: string, method = "GET", body?: unknown): Promise<ApiResult> {
   const response = await fetch(path, {
     method,
