@@ -207,7 +207,8 @@ def test_risk_snapshot_requires_an_instrument_identity():
     ({"trading_enabled": 1}, "must be booleans"),
 ])
 def test_account_risk_snapshot_rejects_inconsistent_or_untyped_state(changes, message):
-    with pytest.raises(ValueError, match=message):
+    error_type = TypeError if "trading_enabled" in changes else ValueError
+    with pytest.raises(error_type, match=message):
         snapshot(**changes)
 
 
