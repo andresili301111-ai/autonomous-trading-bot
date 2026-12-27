@@ -150,12 +150,12 @@ def test_pretrade_gate_fails_closed_without_market_metadata():
             "inactive",
         ),
         (
-            {"type": "spot", "spot": True, "active": True,
+            {"symbol": "BTC/USDT", "type": "spot", "spot": True, "active": True,
              "limits": {"amount": {"min": "0.01"}, "cost": {"min": "5"}}},
             "amount_below_minimum",
         ),
         (
-            {"type": "spot", "spot": True, "active": True,
+            {"symbol": "BTC/USDT", "type": "spot", "spot": True, "active": True,
              "limits": {"amount": {"min": "0.0001"},
                         "price": {"max": "40000"}, "cost": {"min": "5"}}},
             "price_above_maximum",
