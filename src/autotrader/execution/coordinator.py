@@ -13,6 +13,9 @@ class ExecutionCoordinator:
             raise ValueError("only Demo execution adapters are accepted")
         self._adapter = adapter
         self._consumed: set[str] = set()
+        # Reserve a proposal before awaiting the venue. Keep the reservation
+        # after errors/timeouts because the venue may have accepted the order.
+        self._submitted_proposals: set[str] = set()
 
     async def submit(self, authorization: ExecutionAuthorization) -> str:
         if authorization.account_mode is not AccountMode.DEMO:
@@ -21,8 +24,12 @@ class ExecutionCoordinator:
         if now < authorization.issued_at or now >= authorization.expires_at:
             raise ValueError("execution authorization is expired or not yet valid")
         key = str(authorization.authorization_id)
+        proposal_key = str(authorization.proposal_id)
         if key in self._consumed:
             raise ValueError("authorization has already been consumed")
+        if proposal_key in self._submitted_proposals:
+            raise ValueError("proposal has already been submitted or has an unknown outcome")
         self._consumed.add(key)
+        self._submitted_proposals.add(proposal_key)
         return await self._adapter.submit(authorization)
 
