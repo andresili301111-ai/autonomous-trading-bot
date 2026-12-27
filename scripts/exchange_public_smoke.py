@@ -31,7 +31,7 @@ def choose_symbol(markets: dict[str, Any], market_type: str) -> str:
     if not candidates:
         raise RuntimeError(f"No active USDT-quoted {market_type} markets returned")
     preferred = next((m for m in candidates if m.get("base") == "BTC"), None)
-    selected = preferred or sorted(candidates, key=lambda item: item["symbol"])[0]
+    selected = preferred or min(candidates, key=lambda item: item["symbol"])
     return selected["symbol"]
 
 
