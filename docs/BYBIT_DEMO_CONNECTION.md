@@ -1,46 +1,29 @@
-# Bybit Demo account connection and permission verification
+# Bybit Demo connection
 
-The private PWA verifies and retains a Bybit Demo API keypair encrypted with AES-256-GCM
-using a dedicated Cloudflare Worker secret. The key is stored only as ciphertext in D1.
-At connection time and during account refresh, the Worker calls Bybit's API-key-info
-endpoint and reports whether Spot and/or linear derivatives order permissions are present.
+The private PWA accepts a read-write API key created specifically in Bybit Demo Trading. It verifies API-key metadata and account access, then encrypts the keypair with AES-256-GCM in D1 using the existing Cloudflare secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`.
 
-## Cloudflare configuration
+**No new encryption secret is required for the already configured Cloudflare Worker.** Do not rotate or delete that secret: previously stored credentials would become unreadable.
 
-Generate a fresh 32-byte random key (for example, `openssl rand -base64 32`)
-and add its output in Cloudflare Dashboard → Workers & Pages →
-`autonomous-trading-bot-private-pwa` → Settings → Variables and Secrets as an
-encrypted secret named `DEMO_CREDENTIALS_ENCRYPTION_KEY`. Do not reuse the PWA
-login password or the Bybit API secret as the encryption key.
+All exchange requests are pinned to `https://api-demo.bybit.com`. A Live API key is not supported. The application does not implement transfer, withdrawal, conversion, or asset-management endpoints, even if the Demo key reports additional permissions.
 
-Apply the D1 migration before deploying the Worker:
+## Demo trading
 
-```sh
-npx wrangler d1 migrations apply autonomous-trading-bot-auth --remote
-```
+The current Cloudflare execution slice is documented in [CLOUDFLARE_DEMO_ENGINE.md](CLOUDFLARE_DEMO_ENGINE.md). It adds a private Python strategy/risk Worker, a Durable Object execution controller, Start/Stop, Bybit Demo Spot order submission, exchange-side TP/SL OCO protection, fill/fee reconciliation and a trade journal.
 
-The PWA asks for the Bybit Demo API key and secret over same-origin HTTPS. The
-Worker verifies the key using `GET /v5/user/query-api` and `GET
-/v5/account/wallet-balance` on `https://api-demo.bybit.com` before encrypting and
-storing it. A read-only key or a key with no Spot/Contract order permission is
-rejected. Additional Wallet permissions do not prevent connection because this Worker is
-scoped to the Bybit Demo API host and does not expose transfer or withdrawal
-operations. Account refresh reads wallet balance, linear USDT
-positions, and open Spot/linear orders.
+Current limits: Spot only, one USDT-quoted symbol, one-minute SMA(5/20) entry, 25 USDT maximum per order, 100 USDT per position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown, 2% stop-loss and 4% take-profit. Futures and trained ML are not enabled.
 
-Use only a key created inside Bybit Demo Trading, never a Live API key. The key
-may report additional permissions, but this application does not implement or
-call transfer, withdrawal, conversion, or asset-management endpoints. All
-exchange requests use `https://api-demo.bybit.com`. The Worker still has no order
-placement, amendment, or cancellation route; checking trade permission does not
-execute trades.
+Start is a user action in the PWA. Stop prevents new entries and cancels pending entry orders, but deliberately leaves protective OCO orders active for an existing position. If the exchange state cannot be reconciled, the controller enters a safety hold and will not submit another order.
 
-The PWA reports the exchange as connected only after authenticated Demo account
-and permission checks succeed. The Python Engine is not hosted or connected to the
-PWA yet; Start remains disabled and no orders are placed by this connection. A
-separate execution service and full startup reconciliation are required before a
-controlled Demo order test can be enabled.
+## Permissions and credentials
 
-Disconnect deletes the stored encrypted keypair. Rotating or removing the
-encryption secret makes previously stored credentials unreadable; disconnect
-before rotating it.
+- Use a key created inside Bybit Demo Trading, not a Live key.
+- Read access and Spot trade permission are required for the currently enabled strategy.
+- Additional API permission groups are not used by this application; there are no transfer or withdrawal routes.
+- Never paste the API key or secret into ChatGPT or a source file. Enter them only into the authenticated PWA connection form.
+- Disconnect deletes the encrypted keypair from D1. Rotating the encryption secret makes previously stored credentials unreadable.
+
+## Deployment
+
+GitHub Actions deploys the Python Worker first and then the private PWA Worker after changes are merged to main. The deployment is not considered complete until both workflows pass and the Cloudflare deployment is verified.
+
+Venue-level Demo validation is still required for attached Spot OCO behavior, child order history, partial fills and fee currencies before unattended trading is considered fully validated.
