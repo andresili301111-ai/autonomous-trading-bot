@@ -107,8 +107,11 @@ class CCXTMarketDataProvider:
                     )
                 break
             last_page_max = page_max
-            if page_max >= end_ms or len(page) < limit:
+            if page_max >= end_ms:
                 break
+            # Some venues silently cap page size below the requested limit.
+            # Continue until an empty/no-progress page rather than treating a
+            # short page as proof that the requested time range is complete.
             cursor_ms = page_max + 1
 
         bars: list[Bar] = []
