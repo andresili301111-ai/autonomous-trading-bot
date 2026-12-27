@@ -314,7 +314,8 @@ function renderWorkspace(email: string) {
         : reason === "bybit_api_10003" ? "Bybit says the API key is invalid for this environment. Make sure both credentials were created inside Bybit Demo, not Live Trading."
         : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key and that it is an HMAC key (RSA keys are not supported)."
         : reason === "bybit_api_10005" ? "Bybit denied the API permissions. Enable account read access and the required Demo Spot trade permission."
-        : reason === "bybit_api_10010" ? "Bybit rejected the request because the server IP is not allowed by the API key's IP restrictions."
+        : reason === "bybit_api_10010" ? "Bybit rejected the request because the Worker server IP is not on this key's IP allowlist. Your home/computer IP is not the Worker egress IP; this deployment has no dedicated static egress IP configured."
+        : reason === "bybit_api_10024" ? "Bybit blocked this API request at its compliance/regional-access layer (10024). This is not a bad-secret error; confirm that Demo API access is available for your Bybit account and region with Bybit support."
         : reason.startsWith("bybit_api_") ? "Bybit rejected the request (code " + reason.slice("bybit_api_".length) + "). Check the Demo key, permissions, and API restrictions."
         : reason === "demo_connection_failed" ? "The server could not complete the Bybit Demo connection; no more specific diagnostic was returned."
         : "Bybit Demo connection failed: " + reason;
