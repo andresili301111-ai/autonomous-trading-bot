@@ -1442,10 +1442,56 @@ async function telegramCall(env: Env, method: string, payload: Record<string, un
   if (!response.ok || result.ok !== true) throw new Error("telegram_api_failed:" + String(result.description ?? response.status));
   return result.result;
 }
-async function telegramMessage(env: Env, chatId: number, text: string): Promise<void> {
+async function telegramMessage(env: Env, chatId: number, text: string, replyMarkup?: Record<string, unknown>): Promise<void> {
   await telegramCall(env,"sendMessage",{
-    chat_id:chatId,text,parse_mode:"HTML",disable_web_page_preview:true
+    chat_id:chatId,text,parse_mode:"HTML",disable_web_page_preview:true,
+    ...(replyMarkup ? {reply_markup:replyMarkup} : {})
   });
+}
+type TelegramButton = {text:string;callback_data:string};
+function telegramKeyboard(rows: TelegramButton[][]): Record<string, unknown> { return {inline_keyboard:rows}; }
+function telegramMainMenu(): Record<string, unknown> {
+  return telegramKeyboard([
+    [{text:"🎯 Стратегия",callback_data:"menu:strategy"},{text:"🏦 Биржа",callback_data:"menu:exchange"}],
+    [{text:"📊 Позиции и ордера",callback_data:"menu:portfolio"}],
+    [{text:"🎛 Управление",callback_data:"menu:control"},{text:"📈 Отчёты",callback_data:"menu:reports"}],
+    [{text:"⚙️ Система",callback_data:"menu:system"}]
+  ]);
+}
+function telegramSubmenu(section: string): {text:string;keyboard:Record<string,unknown>} | null {
+  const menus:Record<string,{title:string;rows:TelegramButton[][]}> = {
+    strategy:{title:"🎯 <b>СТРАТЕГИЯ</b>\\nВыбери рынок или стиль. Недоступные режимы пока не активируются.",rows:[
+      [{text:"Спот · доступен",callback_data:"strategy:spot"},{text:"Фьючерсы · скоро",callback_data:"strategy:futures"}],
+      [{text:"Скальпинг",callback_data:"strategy:scalping"},{text:"Интрадей",callback_data:"strategy:intraday"}],
+      [{text:"Свинг",callback_data:"strategy:swing"},{text:"Таймфрейм",callback_data:"strategy:timeframe"}],
+      [{text:"Плечо",callback_data:"strategy:leverage"},{text:"Параметры",callback_data:"cmd:settings"}],
+      [{text:"⬅️ Главное меню",callback_data:"menu:home"}]
+    ]},
+    exchange:{title:"🏦 <b>БИРЖА И АККАУНТ</b>",rows:[
+      [{text:"Подключить Bybit Demo",callback_data:"cmd:connect"}],
+      [{text:"Баланс",callback_data:"cmd:balance"},{text:"Отключить",callback_data:"cmd:disconnect"}],
+      [{text:"⬅️ Главное меню",callback_data:"menu:home"}]
+    ]},
+    portfolio:{title:"📊 <b>ПОЗИЦИИ И ОРДЕРА</b>",rows:[
+      [{text:"Позиции",callback_data:"cmd:positions"},{text:"Ордера",callback_data:"cmd:orders"}],
+      [{text:"Сделки",callback_data:"cmd:trades"}],[{text:"⬅️ Главное меню",callback_data:"menu:home"}]
+    ]},
+    control:{title:"🎛 <b>УПРАВЛЕНИЕ БОТОМ</b>",rows:[
+      [{text:"▶️ Запустить Demo",callback_data:"cmd:startbot"}],
+      [{text:"⏸ Пауза",callback_data:"cmd:pause"},{text:"⏹ Остановить",callback_data:"cmd:stop"}],
+      [{text:"🆘 Аварийная остановка",callback_data:"cmd:kill"}],[{text:"⬅️ Главное меню",callback_data:"menu:home"}]
+    ]},
+    reports:{title:"📈 <b>ОТЧЁТЫ</b>",rows:[
+      [{text:"P&L",callback_data:"cmd:pnl"},{text:"Полный отчёт",callback_data:"cmd:report"}],
+      [{text:"Журнал",callback_data:"cmd:journal"}],[{text:"⬅️ Главное меню",callback_data:"menu:home"}]
+    ]},
+    system:{title:"⚙️ <b>СИСТЕМА И БЕЗОПАСНОСТЬ</b>",rows:[
+      [{text:"Статус",callback_data:"cmd:status"},{text:"Активность",callback_data:"cmd:activity"}],
+      [{text:"Python Engine",callback_data:"cmd:engine"},{text:"Риск-контроль",callback_data:"cmd:risk"}],
+      [{text:"Сверка с биржей",callback_data:"cmd:reconcile"}],[{text:"⬅️ Главное меню",callback_data:"menu:home"}]
+    ]}
+  };
+  const item=menus[section]; return item ? {text:item.title,keyboard:telegramKeyboard(item.rows)} : null;
 }
 async function telegramAccount(env: Env): Promise<any> {
   const response = await handleDemoAccount(env);
@@ -1459,27 +1505,14 @@ function telegramMoney(value: unknown, digits = 4): string {
 }
 async function syncTelegramMenu(env: Env, chatId: number): Promise<Record<string, unknown>> {
       const commands = [
-        {command:"start",description:"Главное меню и команды"},
-        {command:"help",description:"Полный список команд"},
-        {command:"status",description:"Состояние бота и движка"},
-        {command:"activity",description:"Последняя активность и циклы"},
-        {command:"connect",description:"Безопасное подключение Bybit Demo"},
-        {command:"disconnect",description:"Отключить биржевой аккаунт"},
-        {command:"balance",description:"Баланс и активы аккаунта"},
-        {command:"positions",description:"Открытые позиции и экспозиция"},
-        {command:"orders",description:"Активные биржевые ордера"},
-        {command:"pnl",description:"Прибыль, убыток и комиссии"},
-        {command:"report",description:"Полный финансовый отчёт"},
-        {command:"trades",description:"Последние исполнения и сделки"},
-        {command:"risk",description:"Риск-контроль и блокировки"},
-        {command:"engine",description:"Состояние Python-движка"},
-        {command:"settings",description:"Параметры стратегии"},
-        {command:"startbot",description:"Запустить Demo-стратегию"},
-        {command:"pause",description:"Пауза новых входов"},
-        {command:"stop",description:"Штатная остановка бота"},
-        {command:"kill",description:"Аварийная остановка входов"},
-        {command:"reconcile",description:"Сверить ордера и позиции"},
-        {command:"journal",description:"Подробный журнал событий"}
+        {command:"start",description:"Главное меню"},
+        {command:"help",description:"Помощь"},
+        {command:"strategy",description:"Стратегия и рынок"},
+        {command:"exchange",description:"Биржа и аккаунт"},
+        {command:"portfolio",description:"Позиции и ордера"},
+        {command:"control",description:"Управление ботом"},
+        {command:"reports",description:"Финансовые отчёты"},
+        {command:"system",description:"Состояние и безопасность"}
       ];
   await telegramCall(env,"deleteMyCommands",{});
   await telegramCall(env,"deleteMyCommands",{scope:{type:"chat",chat_id:chatId}});
@@ -1520,7 +1553,7 @@ async function ensureTelegramWebhook(env: Env): Promise<{configured:boolean;chan
     await telegramCall(env,"setWebhook",{
       url:TELEGRAM_WEBHOOK_URL,
       secret_token:env.TELEGRAM_WEBHOOK_SECRET,
-      allowed_updates:["message"],
+      allowed_updates:["message","callback_query"],
       drop_pending_updates:false
     });
   }
@@ -1552,9 +1585,12 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   try { update = JSON.parse(raw || "{}"); } catch { return json({error:"invalid_json"},400); }
   const updateId = update?.update_id;
   if (!Number.isSafeInteger(updateId) || updateId < 0) return json({error:"invalid_update_id"},400);
-  const message = update?.message;
-  if (!isTelegramOwnerPrivateMessage(message,env.TELEGRAM_ALLOWED_USER_ID) ||
-      typeof message.text !== "string") {
+  const callback = update?.callback_query;
+  const message = update?.message ?? callback?.message;
+  const sender = update?.message ? message : (callback && message ? {from:callback.from,chat:message.chat} : null);
+  const callbackData = typeof callback?.data === "string" ? callback.data : "";
+  if (!isTelegramOwnerPrivateMessage(sender,env.TELEGRAM_ALLOWED_USER_ID) ||
+      (!callback && typeof message?.text !== "string") || (callback && !callbackData)) {
     // Unknown users and group messages receive no response and no account information.
     return json({ok:true});
   }
@@ -1565,38 +1601,49 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   } catch {
     return json({error:"telegram_storage_unavailable"},503);
   }
-  const parts = message.text.trim().split(/\s+/);
+  if (callback) {
+    await telegramCall(env,"answerCallbackQuery",{callback_query_id:callback.id});
+    if (callbackData === "menu:home") {
+      await telegramMessage(env,chatId,"<b>◈ TRADING CONTROL</b>\\nВыбери раздел:",telegramMainMenu());
+      return json({ok:true});
+    }
+    if (callbackData.startsWith("menu:")) {
+      const submenu=telegramSubmenu(callbackData.slice(5));
+      if (submenu) await telegramMessage(env,chatId,submenu.text,submenu.keyboard);
+      return json({ok:true});
+    }
+    if (callbackData.startsWith("strategy:")) {
+      const option=callbackData.slice(9);
+      const messages:Record<string,string> = {
+        spot:"🟢 <b>Спот</b> — текущий реализованный режим Bybit Demo Spot.",
+        futures:"⛔ Фьючерсы пока не реализованы. Настройка не изменена.",
+        scalping:"⛔ Отдельная стратегия скальпинга пока не реализована. Настройка не изменена.",
+        intraday:"⛔ Отдельная интрадей-стратегия пока не реализована. Настройка не изменена.",
+        swing:"⛔ Свинг-стратегия пока не реализована. Настройка не изменена.",
+        timeframe:"⛔ Выбор таймфрейма пока не подключён к исполняемому движку. Настройка не изменена.",
+        leverage:"⛔ Плечо недоступно в текущем Spot-режиме. Настройка не изменена."
+      };
+      await telegramMessage(env,chatId,messages[option] ?? "Неизвестная настройка.");
+      return json({ok:true});
+    }
+  }
+  const rawText = callbackData.startsWith("cmd:") ? "/" + callbackData.slice(4) : (message.text ?? "");
+  const parts = rawText.trim().split(/\s+/);
   const command = (parts.shift() ?? "").split("@")[0].toLowerCase();
   const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
   try {
     let reply = "";
     if (command === "/start" || command === "/help") {
       await syncTelegramMenu(env,chatId);
-      reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
-        "🟢 Доступ: только владелец\n" +
-        "🧪 Режим: Bybit Demo\n\n" +
-        "<b>Управление</b>\n" +
-        "/status — состояние системы\n" +
-        "/activity — последний цикл и события\n" +
-        "/engine — Python-движок\n" +
-        "/startbot BTCUSDT 10 — запуск Demo-стратегии\n" +
-        "/pause — пауза новых входов\n" +
-        "/stop — штатная остановка\n" +
-        "/kill — аварийная остановка входов\n" +
-        "/reconcile — сверка с биржей\n\n" +
-        "<b>Аккаунт и отчёты</b>\n" +
-        "/connect — безопасное подключение API\n" +
-        "/balance — баланс и активы\n" +
-        "/positions — открытые позиции\n" +
-        "/orders — открытые ордера\n" +
-        "/trades — последние исполнения\n" +
-        "/pnl — прибыль и убыток бота\n" +
-        "/report — полный отчёт\n" +
-        "/risk — риск-контроль\n" +
-        "/settings — настройки стратегии\n" +
-        "/journal — журнал событий\n" +
-        "/disconnect — отключить аккаунт\n\n" +
-        "<i>Bybit Demo · Spot · SMA(5/20). Live-торговля не включена.</i>";
+      reply = "<b>◈ TRADING CONTROL</b>\\n<i>Личный терминал управления</i>\\n\\n" +
+        "🟢 Доступ: только владелец\\n🧪 Режим: Bybit Demo\\n\\n" +
+        "Выбери раздел в меню ниже. Все прежние функции сохранены внутри разделов.\\n\\n" +
+        "<i>Сейчас доступен Bybit Demo Spot · SMA(5/20). Live-торговля не включена.</i>";
+    } else if (["/menu","/strategy","/exchange","/portfolio","/control","/reports","/system"].includes(command)) {
+      const section=command === "/menu" ? "home" : command.slice(1);
+      const submenu=section === "home" ? null : telegramSubmenu(section);
+      await telegramMessage(env,chatId,section === "home" ? "<b>◈ TRADING CONTROL</b>\\nВыбери раздел:" : (submenu?.text ?? "Раздел не найден."),section === "home" ? telegramMainMenu() : submenu?.keyboard);
+      return json({ok:true});
     } else if (command === "/connect") {
       reply = "<b>🔐 Подключение Bybit Demo</b>\n\n" +
         "Открой защищённую страницу подключения, войди в личную панель и добавь Demo API Key и Secret:\n" +
@@ -1767,7 +1814,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
     } else {
       reply = "Неизвестная команда. Напиши /help — покажу список доступных команд.";
     }
-    await telegramMessage(env,chatId,reply);
+    await telegramMessage(env,chatId,reply,command === "/start" || command === "/help" ? telegramMainMenu() : undefined);
   } catch (error) {
     const reason = error instanceof Error ? error.message : "command_failed";
     await telegramMessage(env,chatId,"⚠️ <b>Команда не выполнена</b>\n\n"+htmlEscape(reason));
