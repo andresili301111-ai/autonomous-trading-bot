@@ -199,6 +199,19 @@ class SqlAlchemyEventStore:
                 query = query.where(OrderRecord.venue == venue)
             return list(session.scalars(query))
 
+    def list_fills_for_order(self, *, venue: str, order_id: str) -> list[FillRecord]:
+        """Return every persisted fill for one order, without a global history-page cap."""
+        if not isinstance(venue, str) or not venue.strip():
+            raise ValueError("venue is required")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise ValueError("order_id is required")
+        with Session(self.engine) as session:
+            query = select(FillRecord).where(
+                FillRecord.venue == venue,
+                FillRecord.order_id == order_id,
+            ).order_by(FillRecord.occurred_at, FillRecord.venue_fill_id)
+            return list(session.scalars(query))
+
     def list_fills(self, *, venue: str | None = None, limit: int = 500) -> list[FillRecord]:
         if not 1 <= limit <= 10_000:
             raise ValueError("limit must be between 1 and 10000")
