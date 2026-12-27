@@ -112,7 +112,8 @@ struct DecimalTextParts {
 
 inline DecimalTextParts normalize_positive_decimal_text(const std::string& value) {
     const auto exponent_pos = value.find_first_of("eE");
-    const std::string mantissa = value.substr(0, exponent_pos);
+    std::string mantissa = value.substr(0, exponent_pos);
+    if (!mantissa.empty() && mantissa.front() == '+') mantissa.erase(0, 1);
     const std::string exponent_text = exponent_pos == std::string::npos
         ? std::string{} : value.substr(exponent_pos + 1);
     const auto decimal_pos = mantissa.find('.');
