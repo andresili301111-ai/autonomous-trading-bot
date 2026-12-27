@@ -104,6 +104,6 @@ def test_binance_public_api_tries_next_host_after_http_403() -> None:
         patch.dict("os.environ", {"BINANCE_API_BASE": ""}),
     ):
         payload = runner.binance_request_json("/api/v3/time", {})
+        assert runner.BINANCE_API_BASE_USED == "https://second.example"
 
     assert payload == {"serverTime": 123}
-    assert runner.BINANCE_API_BASE_USED == "https://second.example"
