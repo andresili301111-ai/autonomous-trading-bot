@@ -10,7 +10,6 @@ from decimal import Decimal
 from typing import Any, Mapping
 
 from autotrader.engine.signals import AccountMode
-from autotrader.exchange_capabilities import TradingEnvironment
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,12 +142,21 @@ class ReadOnlyDemoCCXTAdapter:
         has = getattr(self.exchange, "has", {}) or {}
         features = getattr(self.exchange, "features", {}) or {}
         market_features = features.get(self.market_type) or {}
+        create_features = (
+            market_features.get("createOrder", {})
+            if isinstance(market_features, Mapping) else {}
+        )
+        order_types = (
+            tuple(sorted(str(kind) for kind, enabled in create_features.items() if enabled is not False))
+            if isinstance(create_features, Mapping) else ()
+        )
         return {
             "market_type": self.market_type,
             "create_order": has.get("createOrder"),
             "cancel_order": has.get("cancelOrder"),
             "fetch_open_orders": has.get("fetchOpenOrders"),
-            "features": dict(market_features) if isinstance(market_features, dict) else {},
+            "order_types": order_types,
+            "features": dict(market_features) if isinstance(market_features, Mapping) else {},
             "verified_on_demo": False,
         }
 
