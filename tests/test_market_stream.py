@@ -93,3 +93,36 @@ def test_rejects_invalid_retry_and_backoff_configuration():
         ReconnectingStream(lambda: source(), initial_backoff=2, max_backoff=1)
     with pytest.raises(ValueError):
         ReconnectingStream(lambda: source(), max_retries=True)
+
+
+@pytest.mark.asyncio
+async def test_successful_market_data_resets_consecutive_reconnect_failures():
+    calls = 0
+
+    def source_factory():
+        nonlocal calls
+        calls += 1
+        current = calls
+
+        async def source():
+            if current == 1:
+                yield "tick-1"
+                raise ConnectionError("disconnect after first tick")
+            if current == 2:
+                yield "tick-2"
+                raise ConnectionError("disconnect after second tick")
+            yield "tick-3"
+
+        return source()
+
+    iterator = ReconnectingStream(
+        source_factory,
+        initial_backoff=0,
+        max_retries=1,
+    ).__aiter__()
+
+    assert await anext(iterator) == "tick-1"
+    assert await anext(iterator) == "tick-2"
+    assert await anext(iterator) == "tick-3"
+    assert calls == 3
+    await iterator.aclose()
