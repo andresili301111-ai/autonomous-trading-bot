@@ -46,7 +46,7 @@ function renderWorkspace(email: string) {
           <input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled>
         </div>
         <div class="field">
-          <label for="budget">BUDGET (USDT)</label>
+          <label for="budget">MAX ORDER (USDT)</label>
           <input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled>
         </div>
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
@@ -237,10 +237,13 @@ function renderWorkspace(email: string) {
     } catch { /* Journal refresh is best-effort; status remains authoritative. */ }
   }
   startButton.addEventListener("click",async()=>{
+    const requestedSymbol = symbolInput.value.trim().toUpperCase();
+    const requestedBudget = budgetInput.value;
+    if (!window.confirm("Start real Bybit Demo Spot trading on " + requestedSymbol + " with a maximum order of " + requestedBudget + " USDT? Orders go to Bybit Demo, not a Live account.")) return;
     startButton.disabled=true;
     notice.textContent="Starting the Bybit Demo strategy…";
     try {
-      const response=await fetch("/api/bot/start",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({symbol:symbolInput.value,order_notional_usdt:budgetInput.value})});
+      const response=await fetch("/api/bot/start",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({symbol:requestedSymbol,order_notional_usdt:requestedBudget})});
       const result=await response.json() as {error?:string};
       if(!response.ok) throw new Error(result.error ?? "bot_start_failed");
       notice.textContent="Demo strategy started. The engine waits for a closed-candle SMA signal; no simulated fills are used.";
@@ -252,7 +255,7 @@ function renderWorkspace(email: string) {
   });
   stopButton.addEventListener("click",async()=>{
     stopButton.disabled=true;
-    notice.textContent="Stopping the Demo strategy and cancelling its managed open orders…";
+    notice.textContent="Stopping new entries and reconciling pending orders. Existing exchange TP/SL protection stays active…";
     try {
       const response=await fetch("/api/bot/stop",{method:"POST",credentials:"same-origin",cache:"no-store"});
       const result=await response.json() as {error?:string;reconciliation_hold?:boolean};
