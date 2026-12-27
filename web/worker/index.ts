@@ -533,12 +533,7 @@ export class BotController extends DurableObject<Env> {
       if ((decimalUnits(this.accounting().net_qty) > 0n || pendingProtection > 0) && state.symbol !== symbol) {
         throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
       }
-      const [normalOrders, tpslOrders, ocoOrders, stopOrders] = await Promise.all([
-        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
-        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
-        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"}),
-        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"StopOrder",limit:"50"})
-      ]);
+      const allOpenOrders = await bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",limit:"50"});
       const managedOrderIds = new Set<string>();
       for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
         managedOrderIds.add(order.client_order_id);
@@ -548,8 +543,7 @@ export class BotController extends DurableObject<Env> {
       for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
         try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
       }
-      const protectionOrders = [...tpslOrders,...ocoOrders,...stopOrders];
-      if (hasForeignOpenOrders(normalOrders, protectionOrders, managedOrderIds, managedProtectionIds)) {
+      if (hasForeignOpenOrders(allOpenOrders, [], managedOrderIds, managedProtectionIds)) {
         throw new Error("Close unrelated open Spot orders across the Demo account before starting the bot");
       }
       const market = await bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol});
@@ -1031,12 +1025,7 @@ export class BotController extends DurableObject<Env> {
     });
   }
   private async assertNoForeignOrders(credentials: DemoCredentials): Promise<boolean> {
-    const [normal, tpsl, oco, stop] = await Promise.all([
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"StopOrder",limit:"50"})
-    ]);
+    const allOpenOrders = await bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",limit:"50"});
     const managedOrderIds = new Set<string>();
     for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
       managedOrderIds.add(order.client_order_id);
@@ -1046,7 +1035,7 @@ export class BotController extends DurableObject<Env> {
     for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
       try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
-    if (hasForeignOpenOrders(normal, [...tpsl,...oco,...stop], managedOrderIds, managedProtectionIds)) {
+    if (hasForeignOpenOrders(allOpenOrders, [], managedOrderIds, managedProtectionIds)) {
       this.hold("An unmanaged Spot order appeared on the Demo account, including another symbol; automatic trading paused");
       return false;
     }
