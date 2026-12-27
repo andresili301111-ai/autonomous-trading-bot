@@ -131,6 +131,50 @@ class DemoOrderLifecycle:
             persisted += int(self._store.record_fill(record))
         return persisted
 
+    def _refresh_known_order_fill_totals(self, order: OrderRecord) -> None:
+        """Bring a known order's fill aggregate forward without regressing venue state."""
+        fills = self._store.list_fills(venue=self._venue, limit=10_000)
+        order_fills = [fill for fill in fills if fill.order_id == order.id]
+        if not order_fills:
+            return
+
+        recorded_quantity = sum(
+            (fill.quantity for fill in order_fills),
+            start=Decimal(0),
+        )
+        recorded_cost = sum(
+            (fill.quantity * fill.price for fill in order_fills),
+            start=Decimal(0),
+        )
+        filled_quantity = max(order.filled_quantity, recorded_quantity)
+        average_price = order.average_price
+        # Only recompute VWAP when the persisted fill set covers at least the
+        # venue-reported cumulative quantity; otherwise its missing older fills
+        # would make the average misleading.
+        if recorded_quantity >= order.filled_quantity and recorded_quantity > 0:
+            average_price = recorded_cost / recorded_quantity
+
+        status = order.status
+        if filled_quantity >= order.quantity:
+            status = "closed"
+        elif filled_quantity > 0 and status == "open":
+            status = "partially_filled"
+
+        self._store.upsert_order(OrderRecord(
+            id=order.id,
+            venue=order.venue,
+            venue_order_id=order.venue_order_id,
+            client_order_id=order.client_order_id,
+            instrument_id=order.instrument_id,
+            side=order.side,
+            order_type=order.order_type,
+            status=status,
+            quantity=order.quantity,
+            filled_quantity=filled_quantity,
+            average_price=average_price,
+            updated_at=datetime.now(timezone.utc),
+        ))
+
     def _persist_reconciliation_fills(self, trades) -> int:
         groups: dict[str, list[dict]] = {}
         for trade in trades:
@@ -162,6 +206,7 @@ class DemoOrderLifecycle:
                     venue_order_id=group_id,
                     local_order=existing,
                 )
+                self._refresh_known_order_fill_totals(existing)
                 continue
 
             local_order = existing
