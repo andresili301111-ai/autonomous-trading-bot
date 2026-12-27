@@ -397,6 +397,20 @@ export class BotController extends DurableObject<Env> {
     if (!credentials) throw new Error("Connect a Bybit Demo account first");
     const permissions = await readBybitPermissions(credentials);
     if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
+    await this.reconcileProtectionOrders(credentials);
+    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
+    const [normalOrders, tpslOrders] = await Promise.all([
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"})
+    ]);
+    const knownProtection = new Set<string>();
+    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
+      try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) knownProtection.add(id); } catch {}
+    }
+    const foreignTpsl = (tpslOrders.result?.list ?? []).some((item:any) => !knownProtection.has(String(item.orderId ?? "")));
+    if ((normalOrders.result?.list ?? []).length > 0 || foreignTpsl) {
+      throw new Error("Close unrelated open Spot orders on this symbol before starting the bot");
+    }
     const market = await bybitPublicGet("/v5/market/instruments-info", { category: "spot", symbol });
     const instrument = market.result?.list?.[0];
     if (!instrument || instrument.status !== "Trading") throw new Error("The requested Spot market is not active on Bybit Demo");
