@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from autotrader.contracts import Bar
 
