@@ -57,6 +57,13 @@ class NativeMarketDataBridge:
     def native_enabled(self) -> bool:
         return self._native_enabled
 
+    def _remember_bar(
+        self, key: tuple[str, int], fingerprint: tuple[str, str, str, str, str]
+    ) -> None:
+        self._recent_bars[key] = fingerprint
+        if len(self._recent_bars) > 4096:
+            self._recent_bars.pop(next(iter(self._recent_bars)))
+
     async def stream(
         self, batches: AsyncIterator[Sequence[Bar]]
     ) -> AsyncIterator[EventEnvelope]:
@@ -69,7 +76,12 @@ class NativeMarketDataBridge:
 
             # CCXT Pro may return its full candle cache on every update. Ignore
             # identical repeats, but pass changed values for the active candle.
-            fresh: list[Bar] = []
+            fresh: list[
+                tuple[Bar, tuple[str, int], tuple[str, str, str, str, str]]
+            ] = []
+            pending_fingerprints: dict[
+                tuple[str, int], tuple[str, str, str, str, str]
+            ] = {}
             for bar in incoming:
                 key = (bar.symbol, _timestamp_ns(bar.timestamp))
                 fingerprint = (
@@ -79,26 +91,26 @@ class NativeMarketDataBridge:
                     str(bar.close),
                     "0" if bar.volume.is_zero() else str(bar.volume),
                 )
-                if self._recent_bars.get(key) == fingerprint:
+                previous = pending_fingerprints.get(key, self._recent_bars.get(key))
+                if previous == fingerprint:
                     continue
-                self._recent_bars[key] = fingerprint
-                fresh.append(bar)
-                if len(self._recent_bars) > 4096:
-                    self._recent_bars.pop(next(iter(self._recent_bars)))
-            bars = tuple(fresh)
-            if not bars:
+                pending_fingerprints[key] = fingerprint
+                fresh.append((bar, key, fingerprint))
+            if not fresh:
                 continue
 
+            bars = tuple(item[0] for item in fresh)
             first_sequence = self._sequence + 1
-            self._sequence += len(bars)
 
             if self._processor is None:
-                for offset, bar in enumerate(bars):
+                self._sequence += len(bars)
+                for offset, (bar, key, fingerprint) in enumerate(fresh):
                     yield self._to_event(
                         bar,
                         first_sequence + offset,
                         source="ccxt.python-fallback",
                     )
+                    self._remember_bar(key, fingerprint)
                 continue
 
             native_bars = [
@@ -129,6 +141,7 @@ class NativeMarketDataBridge:
             drained = self._processor.drain()
             if len(drained) != len(bars):
                 raise RuntimeError("native market queue returned an incomplete batch")
+            self._sequence += len(bars)
             for offset, item in enumerate(drained):
                 expected_sequence = first_sequence + offset
                 if item["type"] != "bar" or item["sequence"] != expected_sequence:
@@ -142,6 +155,8 @@ class NativeMarketDataBridge:
                     source="ccxt.native",
                     values=item,
                 )
+                _, key, fingerprint = fresh[offset]
+                self._remember_bar(key, fingerprint)
 
     def _to_event(
         self,

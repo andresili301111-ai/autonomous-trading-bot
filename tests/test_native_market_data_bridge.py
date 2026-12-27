@@ -130,3 +130,25 @@ async def test_bridge_deduplicates_unchanged_ccxt_candle_cache_but_keeps_updates
     assert [event.payload["sequence"] for event in events] == [1, 2]
     assert events[0].payload["close"] == "1.00000000000000000002"
     assert events[1].payload["close"] == "1.00000000000000000004"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not available(), reason="native extension is not built")
+async def test_native_overflow_does_not_mark_undelivered_bars_as_seen():
+    bridge = NativeMarketDataBridge("okx", capacity=1)
+    with pytest.raises(NativeStreamOverflow):
+        _ = [
+            event
+            async for event in bridge.stream(_batches((_bar(), _bar(1))))
+        ]
+
+    recovered = [
+        event
+        async for event in bridge.stream(_batches((_bar(1),), (_bar(),)))
+    ]
+    assert len(recovered) == 2
+    assert [event.payload["sequence"] for event in recovered] == [1, 2]
+    assert [event.payload["timestamp"] for event in recovered] == [
+        _bar(1).timestamp.isoformat(),
+        _bar().timestamp.isoformat(),
+    ]
