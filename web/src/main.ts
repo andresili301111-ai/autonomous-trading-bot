@@ -41,6 +41,10 @@ function renderWorkspace(email: string) {
           </select>
         </div>
         <div class="field">
+          <label for="symbol">SPOT SYMBOL</label>
+          <input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled>
+        </div>
+        <div class="field">
           <label for="budget">BUDGET (USDT)</label>
           <input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled>
         </div>
