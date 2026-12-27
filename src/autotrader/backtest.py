@@ -25,12 +25,19 @@ class BacktestConfig:
     max_participation_rate: Decimal | None = None
 
     def __post_init__(self) -> None:
+        decimal_fields = ("initial_cash", "fee_rate", "slippage_rate")
+        if any(not isinstance(getattr(self, name), Decimal) for name in decimal_fields):
+            raise TypeError("initial_cash, fee_rate and slippage_rate must be Decimal values")
         if not self.initial_cash.is_finite() or self.initial_cash <= ZERO:
             raise ValueError("initial_cash must be finite and positive")
         if not self.fee_rate.is_finite() or not ZERO <= self.fee_rate < ONE:
             raise ValueError("fee_rate must be finite and in [0, 1)")
         if not self.slippage_rate.is_finite() or not ZERO <= self.slippage_rate < ONE:
             raise ValueError("slippage_rate must be finite and in [0, 1)")
+        if self.max_participation_rate is not None and not isinstance(
+            self.max_participation_rate, Decimal
+        ):
+            raise TypeError("max_participation_rate must be a Decimal value")
         if self.max_participation_rate is not None and (
             not self.max_participation_rate.is_finite()
             or not ZERO < self.max_participation_rate <= ONE
@@ -179,7 +186,10 @@ class BacktestEngine:
                 else:
                     available = sum((lot.quantity for lot in lots), ZERO)
                     if intent.quantity > available:
-                        continue
+                        raise ValueError(
+                            "sell intent exceeds available long position; "
+                            "the backtest will not silently discard an invalid exit"
+                        )
                     if fill_quantity > ZERO:
                         fee = fill_price * fill_quantity * self.config.fee_rate
                         cash += fill_price * fill_quantity - fee
