@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -29,7 +30,17 @@ API_BASES = (
     "https://api.bytick.com",
 )
 API_BASE_USED: str | None = None
+BINANCE_API_BASES = (
+    "https://data-api.binance.vision",
+    "https://api.binance.com",
+    "https://api1.binance.com",
+)
+BINANCE_API_BASE_USED: str | None = None
 INTERVAL_MS = {"15": 15 * 60 * 1000, "60": 60 * 60 * 1000}
+
+
+class BybitEndpointUnavailable(RuntimeError):
+    """Raised when every configured public Bybit REST host is unreachable."""
 
 
 def request_json(path: str, params: dict[str, str]) -> dict:
@@ -49,7 +60,7 @@ def request_json(path: str, params: dict[str, str]) -> dict:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             failures.append(f"{base}: HTTP {error.code}")
-            if error.code not in {403, 429, 451, 500, 502, 503, 504}:
+            if error.code not in {403, 404, 429, 451, 500, 502, 503, 504}:
                 raise
             continue
         except URLError as error:
@@ -61,7 +72,7 @@ def request_json(path: str, params: dict[str, str]) -> dict:
             )
         API_BASE_USED = base
         return payload
-    raise RuntimeError(
+    raise BybitEndpointUnavailable(
         "All configured Bybit public API endpoints failed: " + "; ".join(failures)
     )
 
@@ -158,6 +169,154 @@ def fetch_klines(
     return bars
 
 
+def binance_request_json(path: str, params: dict[str, str]) -> Any:
+    global BINANCE_API_BASE_USED
+    override = os.getenv("BINANCE_API_BASE", "").strip().rstrip("/")
+    preferred = [override] if override else []
+    if BINANCE_API_BASE_USED and BINANCE_API_BASE_USED not in preferred:
+        preferred.append(BINANCE_API_BASE_USED)
+    bases = tuple(dict.fromkeys(preferred + list(BINANCE_API_BASES)))
+    failures: list[str] = []
+    query = urlencode(params)
+    for base in bases:
+        url = f"{base}{path}?{query}"
+        request = Request(url, headers={"User-Agent": "autonomous-trading-bot-research/1.0"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            failures.append(f"{base}: HTTP {error.code}")
+            if error.code not in {403, 429, 451, 500, 502, 503, 504}:
+                raise
+            continue
+        except URLError as error:
+            failures.append(f"{base}: {error.reason}")
+            continue
+        if isinstance(payload, dict) and payload.get("code", 0) not in (0, None):
+            raise RuntimeError(
+                f"Binance API error {payload.get('code')}: {payload.get('msg', 'unknown')}"
+            )
+        BINANCE_API_BASE_USED = base
+        return payload
+    raise RuntimeError(
+        "All configured Binance public API endpoints failed: " + "; ".join(failures)
+    )
+
+
+def fetch_binance_server_time_ms() -> int:
+    # GitHub-hosted runners use synchronized UTC clocks; the market-data-only
+    # Binance host does not need to expose the general server-time endpoint.
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
+
+
+def fetch_binance_instrument(
+    symbol: str,
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    payload = binance_request_json("/api/v3/exchangeInfo", {"symbol": symbol})
+    symbols = payload.get("symbols", [])
+    instrument = next((item for item in symbols if item.get("symbol") == symbol), None)
+    if not instrument or instrument.get("status") != "TRADING":
+        raise RuntimeError(f"{symbol} is not trading on Binance Spot")
+    filters = {item["filterType"]: item for item in instrument.get("filters", [])}
+    try:
+        tick_size = Decimal(str(filters["PRICE_FILTER"]["tickSize"]))
+        lot_filter = filters["LOT_SIZE"]
+        quantity_step = Decimal(str(lot_filter["stepSize"]))
+        minimum_quantity = Decimal(str(lot_filter["minQty"]))
+        notional_filter = filters.get("NOTIONAL") or filters.get("MIN_NOTIONAL") or {}
+        minimum_notional = Decimal(str(notional_filter.get("minNotional", "5")))
+    except (KeyError, ArithmeticError, ValueError) as error:
+        raise RuntimeError(f"Incomplete Binance Spot filters for {symbol}") from error
+    return tick_size, quantity_step, minimum_quantity, minimum_notional
+
+
+def fetch_binance_klines(
+    symbol: str,
+    interval: str,
+    start_ms: int,
+    end_ms: int,
+    *,
+    now_ms: int,
+) -> list[Bar]:
+    interval_ms = INTERVAL_MS[interval]
+    api_interval = {"15": "15m", "60": "1h"}[interval]
+    rows_by_open: dict[int, list[Any]] = {}
+    cursor = start_ms
+    while cursor < end_ms:
+        page_end = min(end_ms - 1, cursor + interval_ms * 999)
+        rows = binance_request_json(
+            "/api/v3/klines",
+            {
+                "symbol": symbol,
+                "interval": api_interval,
+                "startTime": str(cursor),
+                "endTime": str(page_end),
+                "limit": "1000",
+            },
+        )
+        if not isinstance(rows, list):
+            raise TypeError("Binance kline endpoint returned an unexpected payload")
+        if not rows:
+            break
+        page_open_times: list[int] = []
+        for row in rows:
+            open_ms = int(row[0])
+            close_ms = int(row[6])
+            page_open_times.append(open_ms)
+            if start_ms <= open_ms < end_ms and close_ms <= min(end_ms, now_ms):
+                rows_by_open[open_ms] = row
+        if not page_open_times:
+            break
+        next_cursor = max(page_open_times) + interval_ms
+        if next_cursor <= cursor:
+            raise RuntimeError("Binance kline pagination did not advance")
+        cursor = next_cursor
+        time.sleep(0.12)
+
+    return [
+        Bar(
+            symbol=symbol,
+            timestamp=datetime.fromtimestamp(int(row[6]) / 1000, tz=timezone.utc),
+            open=Decimal(str(row[1])),
+            high=Decimal(str(row[2])),
+            low=Decimal(str(row[3])),
+            close=Decimal(str(row[4])),
+            volume=Decimal(str(row[5])),
+        )
+        for _, row in sorted(rows_by_open.items())
+    ]
+
+
+def fetch_binance_data(
+    symbol: str, days: int
+) -> tuple[int, Decimal, Decimal, Decimal, Decimal, list[Bar], list[Bar]]:
+    now_ms = fetch_binance_server_time_ms()
+    start_ms = now_ms - days * 24 * 60 * 60 * 1000
+    tick_size, quantity_step, minimum_quantity, minimum_notional = (
+        fetch_binance_instrument(symbol)
+    )
+    bars_15m = fetch_binance_klines(symbol, "15", start_ms, now_ms, now_ms=now_ms)
+    bars_1h = fetch_binance_klines(symbol, "60", start_ms, now_ms, now_ms=now_ms)
+    return (
+        now_ms, tick_size, quantity_step, minimum_quantity, minimum_notional,
+        bars_15m, bars_1h,
+    )
+
+
+def fetch_bybit_data(
+    symbol: str, days: int
+) -> tuple[int, Decimal, Decimal, Decimal, Decimal, list[Bar], list[Bar]]:
+    now_ms = fetch_server_time_ms()
+    start_ms = now_ms - days * 24 * 60 * 60 * 1000
+    tick_size, quantity_step, minimum_quantity, minimum_notional = fetch_instrument(symbol)
+    bars_15m = fetch_klines(symbol, "15", start_ms, now_ms, now_ms=now_ms)
+    bars_1h = fetch_klines(symbol, "60", start_ms, now_ms, now_ms=now_ms)
+    return (
+        now_ms, tick_size, quantity_step, minimum_quantity, minimum_notional,
+        bars_15m, bars_1h,
+    )
+
+
 def validate_contiguous(bars: list[Bar], interval: str) -> None:
     expected_ms = INTERVAL_MS[interval]
     for previous, current in pairwise(bars):
@@ -176,15 +335,35 @@ def decimal_text(value: Decimal | None) -> str | None:
 def run(args: argparse.Namespace) -> dict:
     symbol = args.symbol.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{5,20}", symbol) or not symbol.endswith("USDT"):
-        raise ValueError("symbol must be a valid USDT-quoted Bybit Spot pair")
+        raise ValueError("symbol must be a valid USDT-quoted Spot pair")
     if args.days < 30 or args.days > 730:
         raise ValueError("days must be between 30 and 730")
 
-    now_ms = fetch_server_time_ms()
-    start_ms = now_ms - args.days * 24 * 60 * 60 * 1000
-    tick_size, quantity_step, minimum_quantity, minimum_notional = fetch_instrument(symbol)
-    bars_15m = fetch_klines(symbol, "15", start_ms, now_ms, now_ms=now_ms)
-    bars_1h = fetch_klines(symbol, "60", start_ms, now_ms, now_ms=now_ms)
+    source = args.source
+    fallback_reason = None
+    if source == "binance":
+        data = fetch_binance_data(symbol, args.days)
+        market = "Binance Spot (research proxy)"
+        api_base = BINANCE_API_BASE_USED
+    else:
+        try:
+            data = fetch_bybit_data(symbol, args.days)
+            market = "Bybit Spot"
+            api_base = API_BASE_USED
+            source = "bybit"
+        except BybitEndpointUnavailable as error:
+            if source == "bybit":
+                raise
+            fallback_reason = str(error)
+            data = fetch_binance_data(symbol, args.days)
+            market = "Binance Spot (research proxy; Bybit endpoints blocked)"
+            api_base = BINANCE_API_BASE_USED
+            source = "binance"
+
+    (
+        _, tick_size, quantity_step, minimum_quantity, minimum_notional,
+        bars_15m, bars_1h,
+    ) = data
     if len(bars_15m) < 500 or len(bars_1h) < 54:
         raise RuntimeError(
             f"Not enough completed candles: 15m={len(bars_15m)}, 1h={len(bars_1h)}"
@@ -251,10 +430,11 @@ def run(args: argparse.Namespace) -> dict:
                 Decimal(bucket["gross_wins"]) / gross_losses if gross_losses > 0 else None
             ),
         }
-    return {
+    report = {
         "symbol": symbol,
-        "market": "Bybit Spot",
-        "api_base": API_BASE_USED,
+        "market": market,
+        "data_source": source,
+        "api_base": api_base,
         "period_days_requested": args.days,
         "first_15m_close_utc": bars_15m[0].timestamp.isoformat(),
         "last_15m_close_utc": bars_15m[-1].timestamp.isoformat(),
@@ -299,11 +479,20 @@ def run(args: argparse.Namespace) -> dict:
             "Historical performance is not a forecast or guarantee of future returns.",
         ],
     }
+    if source == "binance":
+        report["data_source_note"] = (
+            "Binance Spot candles are a proxy for Bybit strategy research, not a "
+            "Bybit execution test. Validate shortlisted strategies on Bybit Demo."
+        )
+    if fallback_reason:
+        report["bybit_fallback_reason"] = fallback_reason
+    return report
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbol", default="BTCUSDT")
+    parser.add_argument("--source", choices=("auto", "bybit", "binance"), default="auto")
     parser.add_argument("--days", type=int, default=180)
     parser.add_argument("--initial-equity", default="1000")
     parser.add_argument("--order-budget", default="25")
