@@ -60,6 +60,18 @@ class IndependentRiskGate:
                 return False, Decimal(0), "market type is missing or unclassified"
             contract_multiplier = Decimal(1)
             if is_derivative:
+                if proposal.leverage is None:
+                    return False, Decimal(0), "derivative orders require an explicit leverage setting"
+                if proposal.side.value == "sell" and not proposal.reduce_only:
+                    return False, Decimal(0), "derivative sell orders must be explicitly reduce-only"
+                if (
+                    proposal.side.value == "sell"
+                    and proposal.position_mode == "hedged"
+                    and proposal.position_side != "LONG"
+                ):
+                    return False, Decimal(0), "hedged sell reductions must target the LONG position"
+                if proposal.side.value == "buy" and proposal.reduce_only:
+                    return False, Decimal(0), "buy reduce-only orders are not supported by the current long-only policy"
                 if market.get("inverse") is True or market.get("linear") is not True:
                     return False, Decimal(0), (
                         "inverse or unclassified derivative contract requires a venue-specific notional model"
@@ -83,13 +95,17 @@ class IndependentRiskGate:
                     return False, Decimal(0), (
                         "risk snapshot contract multiplier does not match exchange market metadata"
                     )
-            elif snapshot.contract_multiplier != Decimal(1):
-                return False, Decimal(0), "Spot market must use a contract multiplier of one"
+            else:
+                if snapshot.contract_multiplier != Decimal(1):
+                    return False, Decimal(0), "Spot market must use a contract multiplier of one"
+                if proposal.leverage is not None or proposal.reduce_only:
+                    return False, Decimal(0), "Spot orders cannot specify leverage or reduce-only"
 
+            order_price = proposal.limit_price or snapshot.mark_price
             constraints = check_order_constraints(
                 market,
                 amount=proposal.proposed_quantity,
-                price=snapshot.mark_price,
+                price=order_price,
                 contract_multiplier=contract_multiplier,
             )
             if not constraints.accepted:
@@ -116,7 +132,31 @@ class IndependentRiskGate:
                 return GateResult(False, None, reason or "risk policy rejected proposal")
             if not isinstance(quantity, Decimal) or not quantity.is_finite() or quantity <= 0 or quantity > proposal.proposed_quantity:
                 return GateResult(False, None, "risk evaluator returned invalid quantity")
-            authorization = ExecutionAuthorization.issue(proposal, quantity, self._policy_version)
+            raw_reference_price = (
+                snapshot.get("mark_price")
+                if isinstance(snapshot, Mapping)
+                else getattr(snapshot, "mark_price", None)
+            )
+            reference_price = None
+            if raw_reference_price is not None:
+                if isinstance(raw_reference_price, (bool, float)):
+                    return GateResult(False, None, "risk reference price is not Decimal-safe")
+                try:
+                    reference_price = (
+                        raw_reference_price
+                        if isinstance(raw_reference_price, Decimal)
+                        else Decimal(str(raw_reference_price))
+                    )
+                except (InvalidOperation, TypeError, ValueError):
+                    return GateResult(False, None, "risk reference price is invalid")
+                if not reference_price.is_finite() or reference_price <= 0:
+                    return GateResult(False, None, "risk reference price is invalid")
+            authorization = ExecutionAuthorization.issue(
+                proposal,
+                quantity,
+                self._policy_version,
+                reference_price=reference_price,
+            )
             return GateResult(True, authorization, reason or "approved")
         except Exception:  # noqa: BLE001 - safety boundary must fail closed on any evaluator error.
             return GateResult(False, None, "risk evaluation failed closed")

@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy import DateTime, Index, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.types import JSON
+from sqlalchemy.types import JSON, TypeDecorator
 
 
 class Base(DeclarativeBase):
@@ -19,6 +19,40 @@ class Base(DeclarativeBase):
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class ExactDecimal(TypeDecorator[Decimal]):
+    """Preserve Decimal text exactly on SQLite; use NUMERIC on decimal-native databases."""
+
+    impl = Numeric
+    cache_ok = True
+
+    def __init__(self, precision: int = 38, scale: int = 18) -> None:
+        self.precision = precision
+        self.scale = scale
+        super().__init__()
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "sqlite":
+            return dialect.type_descriptor(String(96))
+        return dialect.type_descriptor(
+            Numeric(self.precision, self.scale, asdecimal=True)
+        )
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        decimal_value = value if isinstance(value, Decimal) else Decimal(str(value))
+        if not decimal_value.is_finite():
+            raise ValueError("persisted Decimal values must be finite")
+        if dialect.name == "sqlite":
+            return format(decimal_value, "f")
+        return decimal_value
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
 class StoredEvent(Base):
@@ -47,9 +81,9 @@ class OrderRecord(Base):
     side: Mapped[str] = mapped_column(String(8), nullable=False)
     order_type: Mapped[str] = mapped_column(String(24), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    filled_quantity: Mapped[Decimal] = mapped_column(Numeric(38, 18), default=Decimal(0), nullable=False)
-    average_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    quantity: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    filled_quantity: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), default=Decimal(0), nullable=False)
+    average_price: Mapped[Decimal | None] = mapped_column(ExactDecimal(38, 18))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     __table_args__ = (UniqueConstraint("venue", "client_order_id", name="uq_order_client_id"),)
 
@@ -61,9 +95,9 @@ class FillRecord(Base):
     venue_fill_id: Mapped[str] = mapped_column(String(128), nullable=False)
     order_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     instrument_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    price: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    fee: Mapped[Decimal] = mapped_column(Numeric(38, 18), default=Decimal(0), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    price: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    fee: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), default=Decimal(0), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     __table_args__ = (UniqueConstraint("venue", "venue_fill_id", name="uq_fill_venue_id"),)
 
@@ -76,10 +110,10 @@ class PositionRecord(Base):
     instrument_id: Mapped[str] = mapped_column(String(128), nullable=False)
     market_type: Mapped[str] = mapped_column(String(16), nullable=False)
     side: Mapped[str] = mapped_column(String(8), nullable=False)
-    quantity: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    entry_price: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    mark_price: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    leverage: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    entry_price: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    mark_price: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
+    leverage: Mapped[Decimal] = mapped_column(ExactDecimal(12, 4), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     __table_args__ = (UniqueConstraint("venue", "account_id", "instrument_id", "side",
                           name="uq_position_account_instrument_side"),)

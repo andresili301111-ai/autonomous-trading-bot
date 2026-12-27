@@ -8,10 +8,10 @@ from uuid import UUID
 
 from autotrader.engine.event_bus import EventBus
 from autotrader.engine.events import EventEnvelope, EventType
-from autotrader.engine.ports import EventStorePort, StrategyPort
+from autotrader.engine.ports import DemoExecutionPort, EventStorePort, StrategyPort
 from autotrader.engine.risk_gate import IndependentRiskGate
 from autotrader.engine.signals import ExecutionAuthorization
-from autotrader.execution.coordinator import ExecutionCoordinator
+from autotrader.execution.errors import ExecutionRejected
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,27 +37,153 @@ class TradingPipeline:
     """Coordinates strategy, mandatory risk gate, execution and durable events."""
 
     def __init__(self, *, strategy: StrategyPort, risk_gate: IndependentRiskGate,
-                 execution: ExecutionCoordinator, events: EventBus,
-                 event_store: EventStorePort | None = None) -> None:
+                 execution: DemoExecutionPort, events: EventBus,
+                 event_store: EventStorePort | None = None,
+                 require_startup_reconciliation: bool = True) -> None:
         self._strategy = strategy
         self._risk_gate = risk_gate
         self._execution = execution
         self._events = events
         self._event_store = event_store
-        self._reconciliation_required = False
+        if not isinstance(require_startup_reconciliation, bool):
+            raise TypeError("require_startup_reconciliation must be a boolean")
+        self._reconciliation_required = require_startup_reconciliation
         self._reconciliation_proposal_id: UUID | None = None
         self._reconciliation_venue_order_id: str | None = None
 
-    def confirm_reconciled(self) -> None:
-        """Release the trading hold only after venue/local state is reconciled.
-
-        The caller is responsible for fetching venue state, resolving unknown
-        orders, persisting the resulting orders/fills/positions, and verifying
-        that no unresolved execution remains before calling this method.
-        """
+    def _confirm_reconciled(self, report: Mapping[str, object]) -> None:
+        """Release the hold only for an explicitly complete reconciliation report."""
+        if report.get("complete") is not True or report.get("history_complete") is not True:
+            raise PermissionError("incomplete venue history cannot release the trading hold")
         self._reconciliation_required = False
         self._reconciliation_proposal_id = None
         self._reconciliation_venue_order_id = None
+
+    async def cancel_order(self, venue_order_id: str, instrument_id: str):
+        """Cancel an order and hold trading if the venue outcome is ambiguous."""
+        if self._reconciliation_required:
+            raise ReconciliationRequiredError(
+                "cannot cancel through the pipeline while reconciliation is required"
+            )
+        try:
+            result = await self._execution.cancel_order(venue_order_id, instrument_id)
+        except Exception as error:
+            self._reconciliation_required = True
+            self._reconciliation_proposal_id = None
+            self._reconciliation_venue_order_id = venue_order_id
+            try:
+                await self._publish(EventEnvelope(
+                    EventType.ORDER_CANCEL_UNKNOWN,
+                    "execution",
+                    {
+                        "venue_order_id": venue_order_id,
+                        "instrument_id": instrument_id,
+                        "error_type": type(error).__name__,
+                        "reconciliation_required": True,
+                    },
+                    instrument_id=instrument_id,
+                ))
+            except Exception as persist_error:
+                raise ReconciliationRequiredError(
+                    "cancel outcome is unknown and the failure event could not be persisted"
+                ) from persist_error
+            raise ReconciliationRequiredError(
+                "cancel outcome is unknown; trading remains halted"
+            ) from error
+
+        status = getattr(result, "status", "unknown")
+        if status not in {"canceled", "cancelled", "closed", "expired", "rejected"}:
+            self._reconciliation_required = True
+            self._reconciliation_venue_order_id = venue_order_id
+            await self._publish(EventEnvelope(
+                EventType.ORDER_CANCEL_UNKNOWN,
+                "execution",
+                {
+                    "venue_order_id": venue_order_id,
+                    "instrument_id": instrument_id,
+                    "status": status,
+                    "reconciliation_required": True,
+                },
+                instrument_id=instrument_id,
+            ))
+            raise ReconciliationRequiredError(
+                "venue has not confirmed a terminal cancel state; trading remains halted"
+            )
+
+        try:
+            await self._publish(EventEnvelope(
+                EventType.ORDER_CANCELLED,
+                "execution",
+                {
+                    "venue_order_id": venue_order_id,
+                    "instrument_id": instrument_id,
+                    "status": status,
+                    "filled": getattr(result, "filled", None),
+                    "remaining": getattr(result, "remaining", None),
+                },
+                instrument_id=instrument_id,
+            ))
+        except Exception as error:
+            self._reconciliation_required = True
+            self._reconciliation_venue_order_id = venue_order_id
+            raise ReconciliationRequiredError(
+                "cancel response was received but could not be durably recorded; trading remains halted"
+            ) from error
+        return result
+
+    async def reconcile(self) -> Mapping[str, object]:
+        """Fetch venue state and release the trading hold only on complete coverage."""
+        self._reconciliation_required = True
+        await self._publish(EventEnvelope(
+            EventType.RECONCILIATION_STARTED,
+            "execution",
+            {"reconciliation_required": self._reconciliation_required},
+        ))
+        try:
+            report = await self._execution.reconcile()
+        except Exception as error:
+            await self._publish(EventEnvelope(
+                EventType.RECONCILIATION_FAILED,
+                "execution",
+                {"error_type": type(error).__name__, "reason": str(error)},
+            ))
+            raise ReconciliationRequiredError(
+                "venue reconciliation failed; trading remains halted"
+            ) from error
+
+        if not isinstance(report, Mapping):
+            raise ReconciliationRequiredError(
+                "venue reconciliation returned an invalid report; trading remains halted"
+            )
+        complete = report.get("complete") is True and report.get("history_complete") is True
+        if not complete:
+            reason = str(report.get("reason") or "venue history coverage is incomplete")
+            await self._publish(EventEnvelope(
+                EventType.RECONCILIATION_FAILED,
+                "execution",
+                {
+                    "reason": reason,
+                    "open_orders": len(report.get("open_orders") or ()),
+                    "positions": len(report.get("positions") or ()),
+                    "history_complete": False,
+                },
+            ))
+            raise ReconciliationRequiredError(
+                f"{reason}; trading remains halted"
+            )
+
+        await self._publish(EventEnvelope(
+            EventType.RECONCILIATION_COMPLETED,
+            "execution",
+            {
+                "open_orders": len(report.get("open_orders", ())),
+                "positions": len(report.get("positions", ())),
+                "recent_fills": len(report.get("recent_fills") or ()),
+                "history_complete": True,
+            },
+        ))
+        self._confirm_reconciled(report)
+        return report
 
     async def _publish(self, event: EventEnvelope) -> None:
         # Persist before exposing the event or proceeding to a subsequent side effect.
@@ -116,6 +242,23 @@ class TradingPipeline:
             try:
                 venue_order_id = await self._execution.submit(authorization)
                 snapshot_consumed = True
+            except ExecutionRejected as error:
+                self._execution.release_definitive_rejection(proposal.proposal_id)
+                await self._publish(EventEnvelope(
+                    EventType.ORDER_REJECTED, "execution",
+                    {
+                        "proposal_id": str(proposal.proposal_id),
+                        "error_type": type(error).__name__,
+                        "reason": str(error),
+                        "reconciliation_required": False,
+                    },
+                    causation_id=authorization.authorization_id,
+                    instrument_id=proposal.instrument_id,
+                ))
+                outcomes.append(PipelineOutcome(
+                    proposal.proposal_id, False, str(error)
+                ))
+                continue
             except Exception as error:
                 self._reconciliation_required = True
                 self._reconciliation_proposal_id = proposal.proposal_id
