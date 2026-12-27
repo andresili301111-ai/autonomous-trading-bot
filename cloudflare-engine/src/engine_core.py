@@ -176,7 +176,8 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
     step = _decimal(market.get("qty_step"), "market.qty_step", positive=True)
     quantity = min(position_qty, _floor_step(order_notional / mark, step))
     min_qty = _decimal(market.get("min_qty"), "market.min_qty", positive=True)
-    if quantity < min_qty:
+    min_notional = _decimal(market.get("min_notional", "0"), "market.min_notional")
+    if quantity < min_qty or quantity * mark < min_notional:
         return _result(None, "exit size is below the exchange minimum")
     return {"engine": "python-cloudflare-v1", "strategy": "sma-cross-5-20",
             "symbol": symbol, "signal": "sell", "allowed": True,
