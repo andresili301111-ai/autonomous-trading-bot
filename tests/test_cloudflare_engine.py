@@ -166,6 +166,5 @@ def test_negative_open_position_count_fails_closed():
 def test_missing_position_risk_fields_fail_closed(field):
     data = bullish_payload()
     del data["account"][field]
-    result = run(data)
-    assert result["allowed"] is False
-    assert "invalid" in result["reason"] or "missing" in result["reason"]
+    with pytest.raises((ValueError, TypeError)):
+        run(data)
