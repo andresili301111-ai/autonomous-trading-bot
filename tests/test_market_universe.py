@@ -105,6 +105,65 @@ async def test_orderbook_depth_filter_requires_both_sides_and_records_depth():
 
 
 @pytest.mark.asyncio
+async def test_linear_derivative_depth_converts_contracts_to_base_before_quote_notional():
+    class LinearContracts(FakeExchange):
+        async def load_markets(self):
+            return {
+                "BTC/USDT:USDT": {
+                    "swap": True, "spot": False, "linear": True, "inverse": False,
+                    "contractSize": "0.001", "active": True, "base": "BTC", "quote": "USDT",
+                }
+            }
+
+        async def fetch_tickers(self, symbols=None):
+            return {"BTC/USDT:USDT": {"bid": "100", "ask": "101", "last": "100", "quoteVolume": "100000"}}
+
+        async def fetch_order_book(self, symbol, limit=None):
+            return {"bids": [[100, 10]], "asks": [[101, 10]]}
+
+    found = await MarketUniverseScanner(LinearContracts()).scan(UniverseFilters(
+        market_types=("swap",), min_orderbook_depth_quote=Decimal("100")
+    ))
+    assert found == ()
+
+
+@pytest.mark.asyncio
+async def test_inverse_derivative_depth_uses_quote_contract_value_not_price_times_contracts():
+    class InverseContracts(FakeExchange):
+        async def load_markets(self):
+            return {
+                "BTC/USD:BTC": {
+                    "swap": True, "spot": False, "linear": False, "inverse": True,
+                    "contractSize": "100", "active": True, "base": "BTC", "quote": "USD",
+                }
+            }
+
+        async def fetch_tickers(self, symbols=None):
+            return {"BTC/USD:BTC": {"bid": "50000", "ask": "50001", "last": "50000", "quoteVolume": "100000"}}
+
+        async def fetch_order_book(self, symbol, limit=None):
+            return {"bids": [[50000, 2]], "asks": [[50001, 2]]}
+
+    found = await MarketUniverseScanner(InverseContracts()).scan(UniverseFilters(
+        market_types=("swap",), min_orderbook_depth_quote=Decimal("150")
+    ))
+    assert len(found) == 1
+    assert found[0].symbol == "BTC/USD:BTC"
+
+
+@pytest.mark.asyncio
+async def test_derivative_depth_is_rejected_when_contract_size_is_missing():
+    class MissingContractSize(FakeExchange):
+        async def fetch_order_book(self, symbol, limit=None):
+            return {"bids": [[100, 100]], "asks": [[101, 100]]}
+
+    found = await MarketUniverseScanner(MissingContractSize()).scan(UniverseFilters(
+        market_types=("swap",), min_orderbook_depth_quote=Decimal(1)
+    ))
+    assert found == ()
+
+
+@pytest.mark.asyncio
 async def test_orderbook_depth_filter_fails_explicitly_when_unsupported():
     with pytest.raises(NotImplementedError, match="fetch_order_book"):
         await MarketUniverseScanner(FakeExchange()).scan(UniverseFilters(
