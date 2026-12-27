@@ -597,7 +597,17 @@ export class BotController extends DurableObject<Env> {
     const quoteRow = coins.find((coin:any) => coin.coin === quoteCoin) ?? {};
     const totalBase = Math.max(0, Number(baseRow.walletBalance ?? 0));
     const availableQuote = Math.max(0, Number(quoteRow.walletBalance ?? 0) - Number(quoteRow.locked ?? 0));
-    const grossExposure = coins.filter((coin:any) => coin.coin !== "USDT").reduce((sum:number, coin:any) => { const value = Number(coin.usdValue ?? 0); return sum + (Number.isFinite(value) ? Math.max(0, value) : 0); }, 0);
+    let exposureIncomplete = false;
+    const grossExposure = coins.filter((coin:any) => coin.coin !== "USDT").reduce((sum:number, coin:any) => {
+      const balance = Number(coin.walletBalance ?? 0);
+      const value = Number(coin.usdValue ?? 0);
+      if (balance > 0 && (!Number.isFinite(value) || value <= 0)) exposureIncomplete = true;
+      return sum + (Number.isFinite(value) ? Math.max(0, value) : 0);
+    }, 0);
+    if (exposureIncomplete) {
+      this.hold("A non-cash wallet asset has no reliable USD value; portfolio exposure cannot be validated");
+      return;
+    }
     const accounting = this.accounting();
     const botQtyValue = Number(accounting.net_qty);
     if (!Number.isFinite(botQtyValue) || botQtyValue < 0) { this.hold("Persisted bot inventory is invalid"); return; }
