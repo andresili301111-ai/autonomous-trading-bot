@@ -7,6 +7,7 @@ from autotrader.exchanges.ccxt_base import ReadOnlyDemoCCXTAdapter
 class OKXDemoAdapter(ReadOnlyDemoCCXTAdapter):
     exchange_id = "okx"
     demo_switch = "set_sandbox_mode"
+    requires_password = True
 
 
 class OKXSpotDemoAdapter(OKXDemoAdapter):
