@@ -46,3 +46,30 @@ async def test_scan_rejects_missing_spread_when_spread_limit_is_set():
         market_types=("spot",), max_spread_pct=Decimal("1")
     ))
     assert found == ()
+
+
+
+@pytest.mark.asyncio
+async def test_fetch_tickers_type_error_is_not_retried_without_symbols():
+    class BrokenTicker(FakeExchange):
+        def __init__(self):
+            self.calls = 0
+
+        async def fetch_tickers(self, symbols=None):
+            self.calls += 1
+            raise TypeError("internal adapter bug")
+
+    exchange = BrokenTicker()
+    with pytest.raises(TypeError, match="internal adapter bug"):
+        await MarketUniverseScanner(exchange).scan(UniverseFilters(
+            market_types=("spot",)
+        ))
+    assert exchange.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_require_bid_ask_checks_ticker_fields_not_orderbook_depth():
+    found = await MarketUniverseScanner(FakeExchange()).scan(UniverseFilters(
+        market_types=("spot",), require_bid_ask=True
+    ))
+    assert [item.symbol for item in found] == ["BTC/USDT"]
