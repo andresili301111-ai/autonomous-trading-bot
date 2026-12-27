@@ -921,18 +921,21 @@ export class BotController extends DurableObject<Env> {
     const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? 0);
     const positionQty = Number(this.accounting().net_qty);
     if (!Number.isFinite(filledQty) || filledQty <= 0 || !Number.isFinite(positionQty) || positionQty < 0) return;
-    const [tpslRealtime, ocoRealtime, tpslHistory, ocoHistory, tpslTerminal, ocoTerminal, market] = await Promise.all([
+    const [tpslRealtime, ocoRealtime, stopRealtime, tpslHistory, ocoHistory, stopHistory, tpslTerminal, ocoTerminal, stopTerminal, market] = await Promise.all([
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"StopOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"StopOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"StopOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
       bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol:parent.symbol})
     ]);
     if (this.runtime().run_generation !== generation) return;
     const all = new Map<string,any>();
-    for (const item of [...tpslRealtime,...ocoRealtime,...tpslHistory,...ocoHistory,...tpslTerminal,...ocoTerminal]) {
+    for (const item of [...tpslRealtime,...ocoRealtime,...stopRealtime,...tpslHistory,...ocoHistory,...stopHistory,...tpslTerminal,...ocoTerminal,...stopTerminal]) {
       const id = String(item.orderId ?? "");
       if (id) all.set(id,item);
     }
