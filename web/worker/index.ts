@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders } from "./order_safety.ts";
 import { hasSpotTradePermission } from "./demo_capabilities.ts";
 import { hasUnmanagedBaseBalance } from "./demo_capabilities.ts";
+import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
 
 interface Env {
@@ -558,6 +559,9 @@ export class BotController extends DurableObject<Env> {
       const managedBaseUnits = decimalUnits(this.accounting().net_qty);
       if (hasUnmanagedBaseBalance(exchangeBaseUnits, managedBaseUnits)) {
         throw new Error("demo_external_base_balance");
+      }
+      if (hasBaseInventoryShortfall(exchangeBaseUnits, managedBaseUnits)) {
+        throw new Error("demo_base_inventory_shortfall");
       }
       const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
       if (active > 0) throw new Error("An existing bot order or fill must be reconciled before Start");
