@@ -151,7 +151,7 @@ def make_proposal(**changes):
         "model_id": "unit-test",
         "feature_timestamp": datetime.now(timezone.utc),
         "rationale": "test order",
-        "stop_loss_price": Decimal("90"),
+        "stop_loss_price": Decimal(90),
     }
     values.update(changes)
     return SignalProposal(**values)
