@@ -59,6 +59,59 @@ class TradingPipeline:
         self._reconciliation_proposal_id = None
         self._reconciliation_venue_order_id = None
 
+    async def cancel_order(self, venue_order_id: str, instrument_id: str):
+        """Cancel an order and hold trading if the venue outcome is ambiguous."""
+        if self._reconciliation_required:
+            raise ReconciliationRequiredError(
+                "cannot cancel through the pipeline while reconciliation is required"
+            )
+        try:
+            result = await self._execution.cancel_order(venue_order_id, instrument_id)
+        except Exception as error:  # noqa: BLE001 - cancellation may have succeeded despite timeout.
+            self._reconciliation_required = True
+            self._reconciliation_proposal_id = None
+            self._reconciliation_venue_order_id = venue_order_id
+            try:
+                await self._publish(EventEnvelope(
+                    EventType.ORDER_CANCEL_UNKNOWN,
+                    "execution",
+                    {
+                        "venue_order_id": venue_order_id,
+                        "instrument_id": instrument_id,
+                        "error_type": type(error).__name__,
+                        "reconciliation_required": True,
+                    },
+                    instrument_id=instrument_id,
+                ))
+            except Exception as persist_error:
+                raise ReconciliationRequiredError(
+                    "cancel outcome is unknown and the failure event could not be persisted"
+                ) from persist_error
+            raise ReconciliationRequiredError(
+                "cancel outcome is unknown; trading remains halted"
+            ) from error
+
+        try:
+            await self._publish(EventEnvelope(
+                EventType.ORDER_CANCELLED,
+                "execution",
+                {
+                    "venue_order_id": venue_order_id,
+                    "instrument_id": instrument_id,
+                    "status": getattr(result, "status", "unknown"),
+                    "filled": getattr(result, "filled", None),
+                    "remaining": getattr(result, "remaining", None),
+                },
+                instrument_id=instrument_id,
+            ))
+        except Exception as error:
+            self._reconciliation_required = True
+            self._reconciliation_venue_order_id = venue_order_id
+            raise ReconciliationRequiredError(
+                "cancel response was received but could not be durably recorded; trading remains halted"
+            ) from error
+        return result
+
     async def reconcile(self) -> Mapping[str, object]:
         """Fetch venue state and release the trading hold only on complete coverage."""
         self._reconciliation_required = True
