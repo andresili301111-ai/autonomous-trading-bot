@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders, hasProtectionShortfall } from "./order_safety.ts";
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
 import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
-import { sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
+import { maxSpotEntryQtyWithMarketProtection, sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
 
 interface Env {
@@ -921,11 +921,15 @@ export class BotController extends DurableObject<Env> {
     const qtyStepUnits = decimalUnits(lot.basePrecision ?? lot.qtyStep ?? "0");
     const minQtyUnits = qtyStepUnits;
     const minNotionalUnits = decimalUnits(lot.minOrderAmt ?? "0");
-    const maxQtyUnits = decimalUnits(lot.maxLimitOrderQty ?? lot.maxOrderQty ?? "0");
+    // The entry is a limit order, but its attached TP/SL exits are market
+    // orders. Bybit rejects the parent if it exceeds the market-order cap.
+    const maxLimitQtyUnits = decimalUnits(lot.maxLimitOrderQty ?? "0");
+    const maxMarketQtyUnits = decimalUnits(lot.maxMarketOrderQty ?? "0");
+    const maxQtyUnits = maxSpotEntryQtyWithMarketProtection(maxLimitQtyUnits, maxMarketQtyUnits);
     const maximumNotionalUnits = [decimalUnits("25"), configuredNotionalUnits, approvedQuoteUnits,
       equityBudgetUnits, freshAvailableQuoteUnits]
       .reduce((minimum, value) => value < minimum ? value : minimum);
-    if (configuredNotionalUnits <= 0n || approvedQuoteUnits <= 0n || qtyStepUnits <= 0n) {
+    if (configuredNotionalUnits <= 0n || approvedQuoteUnits <= 0n || qtyStepUnits <= 0n || maxQtyUnits <= 0n) {
       this.hold("Final Spot order sizing inputs are unavailable");
       return;
     }
