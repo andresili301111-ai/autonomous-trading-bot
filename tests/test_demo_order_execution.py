@@ -650,3 +650,20 @@ async def test_reconciliation_updates_known_order_fill_totals_when_order_is_not_
     assert order.average_price == Decimal(99)
     assert len(store.list_fills()) == 1
     store.close()
+
+
+@pytest.mark.asyncio
+async def test_limit_long_stop_loss_above_current_market_reference_is_rejected(tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    authorization = make_authorization(
+        order_type="limit",
+        limit_price=Decimal(110),
+        stop_loss_price=Decimal(105),
+    )
+    with pytest.raises(OrderNotSubmitted, match="current market reference"):
+        await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert exchange.created == []
