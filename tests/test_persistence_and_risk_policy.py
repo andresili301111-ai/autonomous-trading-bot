@@ -1,11 +1,13 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 
 from autotrader.contracts import Side
 from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.signals import SignalProposal
+from autotrader.persistence.models import FillRecord, OrderRecord, PositionRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.risk_policy import AccountRiskSnapshot, PortfolioRiskLimits, PortfolioRiskPolicy
 
@@ -36,6 +38,38 @@ def test_event_store_is_durable_and_idempotent(tmp_path):
     assert len(store.read_after()) == 1
 
 
+def test_transactional_order_fill_position_repository(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'state.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+    order = OrderRecord(id=str(uuid4()), venue="bybit", venue_order_id="v-1",
+                        client_order_id="c-1", instrument_id="BTC/USDT", side="buy",
+                        order_type="limit", status="open", quantity=Decimal("0.1"))
+    store.upsert_order(order)
+    updated = OrderRecord(id=str(uuid4()), venue="bybit", venue_order_id="v-1",
+                          client_order_id="c-1", instrument_id="BTC/USDT", side="buy",
+                          order_type="limit", status="filled", quantity=Decimal("0.1"),
+                          filled_quantity=Decimal("0.1"), updated_at=now)
+    store.upsert_order(updated)
+    assert store.list_orders()[0].status == "filled"
+    fill = FillRecord(id=str(uuid4()), venue="bybit", venue_fill_id="fill-1",
+                      order_id=order.id, instrument_id="BTC/USDT", quantity=Decimal("0.1"),
+                      price=Decimal("50000"), occurred_at=now)
+    assert store.record_fill(fill)
+    assert not store.record_fill(FillRecord(
+        id=str(uuid4()), venue="bybit", venue_fill_id="fill-1", order_id=order.id,
+        instrument_id="BTC/USDT", quantity=Decimal("0.1"), price=Decimal("50000"),
+        occurred_at=now))
+    position = PositionRecord(id=str(uuid4()), venue="bybit", account_id="demo-1",
+                              instrument_id="BTC/USDT", market_type="spot", side="long",
+                              quantity=Decimal("0.1"), entry_price=Decimal("50000"),
+                              mark_price=Decimal("50000"), leverage=Decimal(1))
+    store.upsert_position(position)
+    assert len(store.list_positions()) == 1
+    assert store.delete_position(venue="bybit", account_id="demo-1", instrument_id="BTC/USDT")
+    assert store.list_positions() == []
+
+
 def test_risk_policy_approves_within_caps():
     decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(proposal(), snapshot())
     assert decision.allowed
@@ -58,9 +92,10 @@ def test_risk_policy_enforces_exposure_and_daily_loss():
 
 
 def test_policy_requires_stop_and_enforces_position_risk():
-    policy = PortfolioRiskPolicy(PortfolioRiskLimits())
+    limits = PortfolioRiskLimits(max_position_risk_fraction=Decimal("0.0001"))
+    policy = PortfolioRiskPolicy(limits)
     assert not policy.evaluate(proposal(), snapshot(stop_loss_price=None)).allowed
-    assert not policy.evaluate(proposal(qty="0.02"), snapshot()).allowed
+    assert not policy.evaluate(proposal(qty="0.0015"), snapshot()).allowed
 
 
 def test_risk_gate_uses_concrete_portfolio_policy():
