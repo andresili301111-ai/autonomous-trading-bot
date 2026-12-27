@@ -26,7 +26,7 @@ class PipelineOutcome:
 class ReconciliationRequiredError(RuntimeError):
     """The venue may have accepted an order; do not submit more until reconciled."""
 
-    def __init__(self, message: str, *, proposal_id: UUID,
+    def __init__(self, message: str, *, proposal_id: UUID | None = None,
                  venue_order_id: str | None = None) -> None:
         super().__init__(message)
         self.proposal_id = proposal_id
@@ -45,6 +45,8 @@ class TradingPipeline:
         self._events = events
         self._event_store = event_store
         self._reconciliation_required = False
+        self._reconciliation_proposal_id: UUID | None = None
+        self._reconciliation_venue_order_id: str | None = None
 
     def confirm_reconciled(self) -> None:
         """Release the trading hold only after venue/local state is reconciled.
@@ -54,6 +56,8 @@ class TradingPipeline:
         that no unresolved execution remains before calling this method.
         """
         self._reconciliation_required = False
+        self._reconciliation_proposal_id = None
+        self._reconciliation_venue_order_id = None
 
     async def _publish(self, event: EventEnvelope) -> None:
         # Persist before exposing the event or proceeding to a subsequent side effect.
@@ -66,7 +70,8 @@ class TradingPipeline:
         if self._reconciliation_required:
             raise ReconciliationRequiredError(
                 "trading is halted until venue state reconciliation is confirmed",
-                proposal_id=UUID(int=0),
+                proposal_id=self._reconciliation_proposal_id,
+                venue_order_id=self._reconciliation_venue_order_id,
             )
         proposals = await self._strategy.propose(market_snapshot)
         outcomes: list[PipelineOutcome] = []
@@ -113,6 +118,7 @@ class TradingPipeline:
                 snapshot_consumed = True
             except Exception as error:
                 self._reconciliation_required = True
+                self._reconciliation_proposal_id = proposal.proposal_id
                 try:
                     await self._publish(EventEnvelope(
                         EventType.ORDER_UNKNOWN, "execution",
@@ -140,6 +146,8 @@ class TradingPipeline:
                 ))
             except Exception as error:
                 self._reconciliation_required = True
+                self._reconciliation_proposal_id = proposal.proposal_id
+                self._reconciliation_venue_order_id = venue_order_id
                 raise ReconciliationRequiredError(
                     "order was submitted but acknowledgement was not fully published; "
                     "reconcile venue state before any further submission",
