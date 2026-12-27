@@ -647,3 +647,32 @@ def test_pipeline_rejects_nonterminal_cancel_confirmation():
         bus.close()
 
     asyncio.run(scenario())
+
+
+def test_lifecycle_startup_cancellation_rolls_back_completed_hooks():
+    calls: list[str] = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def start_a(): calls.append("start-a")
+
+    async def start_b():
+        calls.append("start-b")
+        entered.set()
+        await release.wait()
+
+    async def stop_a(): calls.append("stop-a")
+    async def stop_b(): calls.append("stop-b")
+
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a, stop_b])
+
+    async def scenario() -> None:
+        task = asyncio.create_task(lifecycle.start())
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert lifecycle.state is EngineState.FAILED
+
+    asyncio.run(scenario())
+    assert calls == ["start-a", "start-b", "stop-a"]
