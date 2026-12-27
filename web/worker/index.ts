@@ -641,19 +641,22 @@ export class BotController extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.ready;
     if (this.runtime().enabled !== 1) {
-      const credentials = await loadStoredDemo(this.env);
-      if (!credentials) return;
-      try { await this.reconcileOrders(credentials); }
-      catch (error) {
-        this.log("stopped_reconciliation_error", error instanceof Error ? error.message : "unknown_reconciliation_error");
-      }
-      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
-      const protectedCount = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-      if (active > 0 || protectedCount > 0 || Number(this.accounting().net_qty) > 1e-10) {
-        await this.ctx.storage.setAlarm(Date.now() + 60_000);
-      } else {
-        await this.ctx.storage.deleteAlarm();
-      }
+      await this.withExecutionLock(async () => {
+        if (this.runtime().enabled === 1) return;
+        const credentials = await loadStoredDemo(this.env);
+        if (!credentials) return;
+        try { await this.reconcileOrders(credentials); }
+        catch (error) {
+          this.log("stopped_reconciliation_error", error instanceof Error ? error.message : "unknown_reconciliation_error");
+        }
+        const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+        const protectedCount = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+        if (active > 0 || protectedCount > 0 || Number(this.accounting().net_qty) > 1e-10) {
+          await this.ctx.storage.setAlarm(Date.now() + 60_000);
+        } else {
+          await this.ctx.storage.deleteAlarm();
+        }
+      });
       return;
     }
     try {
