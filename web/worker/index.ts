@@ -796,10 +796,12 @@ export class BotController extends DurableObject<Env> {
     let known: string[] = [];
     try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
     if (known.length) return;
-    const response = await bybitGet(credentials, "/v5/order/realtime", {
-      category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
-    });
-    const candidates = Array.isArray(response.result?.list) ? response.result.list.filter((item:any) => {
+    const [tpsl, oco] = await Promise.all([
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"})
+    ]);
+    const protectionList = [...(tpsl.result?.list ?? []), ...(oco.result?.list ?? [])];
+    const candidates = protectionList.filter((item:any) => {
       const created = Number(item.createdTime ?? item.updatedTime ?? 0);
       const qty = Number(item.qty ?? 0);
       return item.side === "Sell" && qty > 0 &&
@@ -852,23 +854,7 @@ export class BotController extends DurableObject<Env> {
       if (!ids.length) continue;
       let allTerminal = true;
       for (const id of ids) {
-        const realtime = await bybitGet(credentials, "/v5/order/realtime", {
-          category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder"
-        });
-        let child = realtime.result?.list?.[0] ?? null;
-        if (!child) {
-          const history = await bybitGet(credentials, "/v5/order/history", {
-            category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder", limit:"10"
-          });
-          child = history.result?.list?.[0] ?? null;
-          if (!child) {
-            const terminal = await bybitGet(credentials, "/v5/order/history", {
-              category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder",
-              orderStatus:"Cancelled,Deactivated,Rejected", limit:"10"
-            });
-            child = terminal.result?.list?.[0] ?? null;
-          }
-        }
+        const child = await bybitFindProtectionOrder(credentials, parent.symbol, id);
         if (!child) {
           this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
           return;
