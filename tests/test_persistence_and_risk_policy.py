@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -109,3 +109,14 @@ def test_signal_rejects_untyped_side():
     with pytest.raises(ValueError, match="side"):
         SignalProposal("BTC/USDT", "sell", Decimal("0.1"), Decimal("0.5"),
                        "m1", datetime.now(timezone.utc), "bad side")
+
+
+
+def test_risk_policy_rejects_stale_signal_features():
+    stale_proposal = SignalProposal(
+        "BTC/USDT", Side.BUY, Decimal("0.001"), Decimal("0.8"), "candidate-1",
+        datetime.now(timezone.utc) - timedelta(seconds=11), "stale test proposal",
+    )
+    decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(stale_proposal, snapshot())
+    assert not decision.allowed
+    assert "signal features are stale" in decision.reason
