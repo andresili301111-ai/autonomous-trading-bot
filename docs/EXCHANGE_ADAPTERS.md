@@ -98,3 +98,13 @@ are embedded in configuration or tests.
 - Bybit Demo service and supported private endpoints: https://bybit-exchange.github.io/docs/v5/demo
 - Bybit public/private WebSocket endpoints: https://bybit-exchange.github.io/docs/v5/ws/connect
 - OKX API v5 Demo services and simulated-trading requirements: https://my.okx.com/docs-v5/en/
+
+
+## Decimal-safe market constraints
+
+The adapter normalizes CCXT amount, price, cost and contract-size metadata to
+decimal strings before exposing it to the engine. This is the boundary between
+CCXT's float-shaped market metadata and the engine's Decimal-only risk checks.
+A zero-valued limit is represented as unknown, not as a valid positive minimum;
+the pre-trade gate therefore remains fail-closed when an exchange does not
+publish a usable minimum.
