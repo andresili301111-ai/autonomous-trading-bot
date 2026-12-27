@@ -1489,6 +1489,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         await telegramCall(env,"setMyCommands",{commands:[
           {command:"start",description:"Открыть панель команд"},
           {command:"status",description:"Состояние торгового бота"},
+          {command:"activity",description:"Активность и последний цикл"},
           {command:"connect",description:"Подключить Bybit Demo"},
           {command:"balance",description:"Баланс аккаунта"},
           {command:"positions",description:"Открытые позиции"},
@@ -1527,7 +1528,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "Открой защищённую страницу подключения, войди в личную панель и добавь Demo API Key и Secret:\n" +
         "<a href=\"" + htmlEscape(url.origin + "/") + "\">Открыть защищённую страницу</a>\n\n" +
         "⚠️ Не отправляй API-ключи сообщением в Telegram. Нужен отдельный ключ Bybit Demo с минимальными разрешениями.";
-    } else if (command === "/status") {
+    } else if (command === "/status" || command === "/activity") {
       const [state, credentials] = await Promise.all([controller.status(),loadStoredDemo(env)]);
       const lastTick = Number(state.last_tick_at ?? 0);
       const age = lastTick > 0 ? Math.max(0,Math.floor((Date.now()-lastTick)/1000)) : null;
@@ -1567,11 +1568,12 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "Кошелёк: <b>" + telegramMoney(a.totalWalletBalance) + " USDT</b>\n\n" +
         (coins.length ? coins.map((c:any)=>"• "+htmlEscape(c.coin)+": <b>"+telegramMoney(c.walletBalance,8)+"</b>").join("\n") : "Нет ненулевых остатков.");
     } else if (command === "/positions") {
-      const account = await telegramAccount(env);
+      const [account,state] = await Promise.all([telegramAccount(env),controller.status()]);
       const positions = account.positions ?? [];
-      reply = "<b>◈ ПОЗИЦИИ</b>\n\n" + (positions.length ?
-        positions.map((p:any)=>"• <b>"+htmlEscape(p.symbol)+"</b> "+htmlEscape(p.side)+"\n  Объём: "+htmlEscape(p.size)+"\n  Нереализованный P&amp;L: <b>"+telegramMoney(p.unrealisedPnl)+" USDT</b>").join("\n\n") :
-        "Открытых деривативных позиций нет.");
+      const botQty = Number(state.trading?.position_qty ?? 0);
+      const items = positions.map((p:any)=>"• <b>"+htmlEscape(p.symbol)+"</b> "+htmlEscape(p.side)+"\n  Объём: "+htmlEscape(p.size)+"\n  Нереализованный P&amp;L: <b>"+telegramMoney(p.unrealisedPnl)+" USDT</b>");
+      if (botQty > 0) items.unshift("• <b>"+htmlEscape(state.symbol)+"</b> Spot · позиция бота\n  Объём: "+htmlEscape(state.trading.position_qty)+"\n  Нереализованный P&amp;L: <b>"+telegramMoney(state.trading.unrealized_pnl_quote)+" USDT</b>");
+      reply = "<b>◈ ПОЗИЦИИ</b>\n\n" + (items.length ? items.join("\n\n") : "Открытых позиций нет.");
     } else if (command === "/orders") {
       const account = await telegramAccount(env);
       const orders = account.openOrders ?? [];
