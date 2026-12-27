@@ -10,7 +10,7 @@ from autotrader.engine.event_bus import EventBus
 from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.ports import StrategyPort
 from autotrader.engine.risk_gate import IndependentRiskGate
-from autotrader.engine.signals import ExecutionAuthorization, SignalProposal
+from autotrader.engine.signals import ExecutionAuthorization
 from autotrader.execution.coordinator import ExecutionCoordinator
 
 
@@ -64,7 +64,7 @@ class TradingPipeline:
             ))
             try:
                 venue_order_id = await self._execution.submit(authorization)
-            except Exception as error:  # noqa: BLE001 - order outcome is unknown; never blind retry.
+            except Exception as error:
                 await self._events.publish(EventEnvelope(
                     EventType.ORDER_UNKNOWN, "execution",
                     {"proposal_id": str(proposal.proposal_id),
