@@ -51,8 +51,8 @@ function renderWorkspace(email: string) {
         </div>
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
         <div class="controls">
-          <button class="primary" id="connect" type="button">Connect demo account</button>
-          <form id="demo-form" class="demo-form" hidden>
+          <button class="quiet" id="connect" type="button">Hide connection form</button>
+          <form id="demo-form" class="demo-form">
             <label for="demo-api-key">BYBIT DEMO API KEY</label>
             <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
             <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
@@ -139,7 +139,9 @@ function renderWorkspace(email: string) {
       startButton.disabled = !demoReady || !engineReady || running || botHold;
       stopButton.disabled = !running;
       reconcileButton.disabled = !botHold;
-      connectButton.textContent = demoReady ? "Demo account connected" : "Connect demo account";
+      connectButton.hidden = demoReady;
+      if (demoReady) demoForm.hidden = true;
+      connectButton.textContent = demoForm.hidden ? "Show connection form" : "Hide connection form";
       accountPanel.hidden = !demoReady;
       botStatus.textContent = botHold ? "Safety hold" : health.bot_status === "degraded" ? "Degraded" : running ? "Running" : "Stopped";
       dot.classList.toggle("online", running);
@@ -278,7 +280,7 @@ function renderWorkspace(email: string) {
       reconcileButton.disabled=false;
     }
   });
-  connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
+  connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;connectButton.textContent=demoForm.hidden?"Show connection form":"Hide connection form";});
   demoForm.addEventListener("submit",async event=>{
     event.preventDefault();
     demoSubmit.disabled=true; demoSubmit.textContent="Verifying";
