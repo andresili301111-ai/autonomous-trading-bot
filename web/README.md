@@ -49,3 +49,8 @@ The Worker calls Bybit's Demo REST endpoint `https://api-demo.bybit.com`. It doe
 ### Demo Spot symbol preflight
 
 Before enabling the strategy, the Worker compares the selected market's exchange base-coin wallet balance with the bot's own persisted inventory. Any difference blocks Start with a clear message. This is intentional: Bybit Demo accounts may be initialized with BTC and ETH balances, so the default `BTCUSDT` market can be blocked until that BTC is removed from the Demo wallet or a different symbol with no pre-existing base balance is selected. The bot does not adopt or sell manually held assets.
+
+
+### Supported Bybit API environment
+
+The current website integration is specifically for **Bybit Global Demo** and sends authenticated and public REST requests to `https://api-demo.bybit.com`. It does not currently support Bybit EU API credentials or the separate Bybit EU Demo environment. Bybit's API integration guidance identifies a separate `api.bybit.eu` mainnet host for EEA users, and the Bybit EU API documentation is separate from the Global V5 Demo guide. Do not assume a Global Demo API key will authenticate against a Bybit EU account. EU Demo API endpoint and account-balance endpoint compatibility must be implemented and verified separately before enabling it.
