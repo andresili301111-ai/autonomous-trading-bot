@@ -70,12 +70,29 @@ class EngineLifecycle:
             # Every cleanup hook gets a chance, even if an earlier one fails.
             self._completed_startups = 0
             first_error: Exception | None = None
+            cancellation: asyncio.CancelledError | None = None
             for hook in hooks:
+                cleanup_task = asyncio.create_task(hook())
                 try:
-                    await hook()
+                    await asyncio.shield(cleanup_task)
+                except asyncio.CancelledError as error:
+                    if cancellation is None:
+                        cancellation = error
+                    # Let the current cleanup finish even though its caller was cancelled.
+                    try:
+                        await cleanup_task
+                    except asyncio.CancelledError as cleanup_error:
+                        if cancellation is None:
+                            cancellation = cleanup_error
+                    except Exception as cleanup_error:  # noqa: BLE001 - continue remaining cleanup hooks.
+                        if first_error is None:
+                            first_error = cleanup_error
                 except Exception as error:  # noqa: BLE001 - attempt every cleanup hook.
                     if first_error is None:
                         first_error = error
+            if cancellation is not None:
+                self._state = EngineState.FAILED
+                raise cancellation
             if first_error is not None:
                 self._state = EngineState.FAILED
                 raise first_error
