@@ -237,6 +237,7 @@ function renderWorkspace(email: string) {
       const state = await responses[0].json() as any;
       const journal = await responses[1].json() as any;
       const trading = state.trading ?? {};
+      const strategyReason = typeof state.account?.strategy_reason === "string" ? state.account.strategy_reason : "";
       document.querySelector<HTMLElement>("#realized-pnl")!.textContent = trading.realized_pnl_quote == null ? "—" : String(trading.realized_pnl_quote) + " USDT";
       document.querySelector<HTMLElement>("#unrealized-pnl")!.textContent = trading.unrealized_pnl_quote == null ? "—" : String(trading.unrealized_pnl_quote) + " USDT";
       document.querySelector<HTMLElement>("#total-pnl")!.textContent = trading.total_pnl_quote == null ? "—" : String(trading.total_pnl_quote) + " USDT";
@@ -254,6 +255,10 @@ function renderWorkspace(email: string) {
       });
       const fillRows = fills.slice(0,8).map((fill:any) => '<div class="journal-fill"><span>' + escapeHtml(String(fill.side)) + ' ' + escapeHtml(String(fill.quantity)) + ' @ ' + escapeHtml(String(fill.price)) + '</span><span>fee ' + escapeHtml(String(fill.fee)) + ' ' + escapeHtml(String(fill.fee_currency)) + '</span></div>');
       journalRoot.innerHTML = orderRows.concat(fillRows).join("") || "No Demo trades yet.";
+      const hasActiveOrder = orders.some((order:any) => ["submitting","unknown","accepted","open","partially_filled","cancel_requested"].includes(String(order.status)));
+      if (state.status === "running" && !state.reconciliation_hold && strategyReason && !hasActiveOrder) {
+        notice.textContent = "Demo strategy is running; no entry on the latest tick: " + strategyReason;
+      }
       journalRoot.querySelectorAll<HTMLButtonElement>("[data-cancel]").forEach(button => button.addEventListener("click", async () => {
         button.disabled = true;
         try {
