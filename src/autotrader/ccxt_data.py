@@ -4,6 +4,7 @@ No API credentials are accepted and this module never submits orders.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -133,10 +134,8 @@ class CCXTMarketDataProvider:
     def _close_exchange(self) -> None:
         close = getattr(self.exchange, "close", None)
         if callable(close):
-            try:
+            with suppress(Exception):
                 close()
-            except Exception:  # noqa: BLE001 - preserve the original setup failure.
-                pass
 
     def close(self) -> None:
         """Release the CCXT client if it exposes a close method."""
