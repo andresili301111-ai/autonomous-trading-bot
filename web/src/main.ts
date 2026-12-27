@@ -118,7 +118,6 @@ function renderWorkspace(email: string) {
   let botHold = false;
   let polling = false;
   let disposed = false;
-  let accountLoaded = false;
   let accountLoading = false;
 
   async function checkStatus() {
@@ -163,7 +162,7 @@ function renderWorkspace(email: string) {
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
-      if (demoReady && !accountLoaded) void loadDemoAccount();
+      if (demoReady) void loadDemoAccount();
     } catch {
       botStatus.textContent = "Status unavailable";
       dot.classList.remove("online");
@@ -183,7 +182,7 @@ function renderWorkspace(email: string) {
   }
 
   async function loadDemoAccount() {
-    if (accountLoaded || accountLoading) return;
+    if (accountLoading) return;
     accountLoading = true;
     try {
       const response = await fetch("/api/demo/account",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
@@ -196,8 +195,7 @@ function renderWorkspace(email: string) {
       document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
       document.querySelector<HTMLElement>("#demo-permissions")!.textContent = [data.permissions?.spotTrade ? "Spot" : "", data.permissions?.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "None";
       accountPanel.hidden = false;
-      accountLoaded = true;
-    } catch { accountLoaded = false; notice.textContent = "Demo account connected, but account details could not be refreshed."; }
+    } catch { notice.textContent = "Demo account connected, but account details could not be refreshed."; }
     finally { accountLoading = false; }
   }
 
