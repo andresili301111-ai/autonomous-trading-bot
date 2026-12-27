@@ -95,7 +95,7 @@ async def test_orderbook_depth_filter_requires_both_sides_and_records_depth():
     exchange = WithOrderBook()
     found = await MarketUniverseScanner(exchange, concurrency=1).scan(UniverseFilters(
         market_types=("spot", "swap"),
-        min_orderbook_depth_quote=Decimal("150"),
+        min_orderbook_depth_quote=Decimal(150),
         orderbook_limit=10,
     ))
     assert [item.symbol for item in found] == ["BTC/USDT"]
@@ -113,7 +113,7 @@ async def test_orderbook_depth_filter_fails_explicitly_when_unsupported():
         ))
 
 
-@pytest.mark.parametrize("value", [Decimal("-1"), Decimal("NaN"), 1.0, True])
+@pytest.mark.parametrize("value", [Decimal(-1), Decimal("NaN"), 1.0, True])
 def test_universe_filters_reject_invalid_depth_threshold(value):
     with pytest.raises(ValueError, match="min_orderbook_depth_quote"):
         UniverseFilters(min_orderbook_depth_quote=value)
