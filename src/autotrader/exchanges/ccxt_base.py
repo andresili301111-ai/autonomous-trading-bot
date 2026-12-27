@@ -49,7 +49,7 @@ class ReadOnlyDemoCCXTAdapter:
         self._authenticated = credentials is not None
         if exchange is None:
             try:
-                import ccxt.async_support as ccxt
+                import ccxt.pro as ccxt
             except ImportError as error:
                 raise RuntimeError('Install with pip install -e ".[exchange-data]"') from error
             config: dict[str, Any] = {
