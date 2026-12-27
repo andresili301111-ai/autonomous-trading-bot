@@ -8,6 +8,18 @@ compatibility_flags = ["nodejs_compat"]
 # Add APP_ACCESS_PASSWORD as an encrypted Worker secret in Cloudflare.
 # OWNER_EMAIL is optional and is used only as the workspace label.
 
+[[durable_objects.bindings]]
+name = "BOT_CONTROLLER"
+class_name = "BotController"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BotController"]
+
+[[services]]
+binding = "PYTHON_ENGINE"
+service = "autonomous-trading-bot-python-engine"
+
 [[d1_databases]]
 binding = "AUTH_DB"
 database_name = "autonomous-trading-bot-auth"
