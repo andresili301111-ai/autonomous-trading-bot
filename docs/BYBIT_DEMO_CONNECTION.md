@@ -10,9 +10,9 @@ All exchange requests are pinned to `https://api-demo.bybit.com`. A Live API key
 
 The current Cloudflare execution slice is documented in [CLOUDFLARE_DEMO_ENGINE.md](CLOUDFLARE_DEMO_ENGINE.md). It adds a private Python strategy/risk Worker, a Durable Object execution controller, Start/Stop, Bybit Demo Spot order submission, exchange-side TP/SL OCO protection, fill/fee reconciliation and a trade journal.
 
-Current limits: Spot only, one USDT-quoted symbol, one-minute SMA(5/20) entry, 25 USDT maximum per order, 100 USDT per position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown, 2% stop-loss and 4% take-profit. Futures and trained ML are not enabled.
+Current limits: Spot only, one USDT-quoted symbol, one-minute SMA(5/20) entry, 0.25% maximum ask deviation, 25 USDT maximum per order, 100 USDT per position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown, 2% stop-loss and 4% take-profit measured from executable ask. Futures and trained ML are not enabled.
 
-Start is a user action in the PWA. Stop prevents new entries and cancels pending entry orders, but deliberately leaves protective OCO orders active for an existing position. If the exchange state cannot be reconciled, the controller enters a safety hold and will not submit another order.
+Start is a user action in the PWA. Stop prevents new entries and cancels pending entry orders, but deliberately leaves protective OCO orders active for an existing position. Unmanaged open Spot orders on any symbol trigger a safety hold. Parent fills, partial fills and OCO child legs are reconciled from exchange history; partial-exit remaining quantities must match the bot's remaining inventory within venue precision. If the exchange state cannot be reconciled, the controller enters a safety hold and will not submit another order.
 
 ## Permissions and credentials
 
