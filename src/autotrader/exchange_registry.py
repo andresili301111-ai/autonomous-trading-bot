@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -30,8 +31,12 @@ class ExchangeRegistry:
 
     async def scan_all(self, filters: UniverseFilters = UniverseFilters()) -> Mapping[str, tuple]:
         async def scan(key: tuple[str, str], adapter: Any):
-            scanner = MarketUniverseScanner(adapter, exchange_id=key[0])
-            return f"{key[0]}:{key[1]}", await scanner.scan(filters)
+            exchange_id, market_type = key
+            # Each adapter is bound to exactly one market type. Passing the full
+            # multi-type filter could classify a swap market as Spot (or vice versa).
+            scoped_filters = replace(filters, market_types=(market_type,))
+            scanner = MarketUniverseScanner(adapter, exchange_id=exchange_id)
+            return f"{exchange_id}:{market_type}", await scanner.scan(scoped_filters)
         results = await asyncio.gather(*(
             scan(key, adapter) for key, adapter in self._exchanges.items()
             if key[1] in filters.market_types
