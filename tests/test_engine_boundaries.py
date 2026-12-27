@@ -293,3 +293,37 @@ def test_event_bus_close_releases_publishers_waiting_on_full_queue() -> None:
         await consumer.aclose()
 
     asyncio.run(scenario())
+
+
+
+def test_execution_rejects_new_authorization_for_already_submitted_proposal() -> None:
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        async def submit(self, authorization):
+            return "demo-order"
+
+    signal = make_proposal()
+    coordinator = ExecutionCoordinator(DemoAdapter())
+    first = ExecutionAuthorization.issue(signal, Decimal("0.05"), "risk-1")
+    second = ExecutionAuthorization.issue(signal, Decimal("0.04"), "risk-1")
+
+    assert asyncio.run(coordinator.submit(first)) == "demo-order"
+    with pytest.raises(ValueError, match="proposal has already been submitted"):
+        asyncio.run(coordinator.submit(second))
+
+
+def test_execution_keeps_proposal_reserved_after_ambiguous_adapter_failure() -> None:
+    class UncertainDemoAdapter:
+        account_mode = AccountMode.DEMO
+        async def submit(self, authorization):
+            raise TimeoutError("venue response timed out")
+
+    signal = make_proposal()
+    coordinator = ExecutionCoordinator(UncertainDemoAdapter())
+    first = ExecutionAuthorization.issue(signal, Decimal("0.05"), "risk-1")
+    second = ExecutionAuthorization.issue(signal, Decimal("0.05"), "risk-1")
+
+    with pytest.raises(TimeoutError, match="timed out"):
+        asyncio.run(coordinator.submit(first))
+    with pytest.raises(ValueError, match="unknown outcome"):
+        asyncio.run(coordinator.submit(second))
