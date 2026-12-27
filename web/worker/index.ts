@@ -313,7 +313,7 @@ async function bybitGetAll(credentials: DemoCredentials, path: string, params: R
   throw new Error("Bybit execution history exceeded the safe pagination limit");
 }
 async function bybitFindProtectionOrder(credentials: DemoCredentials, symbol: string, orderId: string): Promise<any | null> {
-  for (const filter of ["OcoOrder", "tpslOrder", "StopOrder"]) {
+  for (const filter of ["OcoOrder", "tpslOrder", "StopOrder", "BidirectionalTpslOrder"]) {
     const realtime = await bybitGet(credentials, "/v5/order/realtime", {
       category:"spot", symbol, orderId, orderFilter:filter
     });
@@ -1049,17 +1049,20 @@ export class BotController extends DurableObject<Env> {
     const requestedProtectionQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? parent.quantity);
     const netQty = Number(this.accounting().net_qty);
     const targetQty = Number.isFinite(netQty) && netQty > 0 ? netQty : requestedProtectionQty;
-    const [tpslRealtime, ocoRealtime, stopRealtime, tpslHistory, ocoHistory, stopHistory,
-      tpslTerminal, ocoTerminal, stopTerminal, market] = await Promise.all([
+    const [tpslRealtime, ocoRealtime, stopRealtime, biRealtime, tpslHistory, ocoHistory, stopHistory, biHistory,
+      tpslTerminal, ocoTerminal, stopTerminal, biTerminal, market] = await Promise.all([
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"StopOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"BidirectionalTpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"StopOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"BidirectionalTpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"StopOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"BidirectionalTpslOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
       bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol:parent.symbol})
     ]);
     const lot = market.result?.list?.[0]?.lotSizeFilter ?? {};
@@ -1074,7 +1077,7 @@ export class BotController extends DurableObject<Env> {
       return;
     }
     const all = new Map<string,any>();
-    for (const item of [...tpslRealtime,...ocoRealtime,...stopRealtime,...tpslHistory,...ocoHistory,...stopHistory,...tpslTerminal,...ocoTerminal,...stopTerminal]) {
+    for (const item of [...tpslRealtime,...ocoRealtime,...stopRealtime,...biRealtime,...tpslHistory,...ocoHistory,...stopHistory,...biHistory,...tpslTerminal,...ocoTerminal,...stopTerminal,...biTerminal]) {
       const id = String(item.orderId ?? "");
       if (id) all.set(id,item);
     }
