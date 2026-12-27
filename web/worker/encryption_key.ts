@@ -10,12 +10,13 @@ export function decodeEncryptionKeyBytes(encoded: string): Uint8Array {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
     throw new Error("demo_credentials_encryption_key_encoding_invalid");
   }
+  let binary: string;
   try {
-    const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
-    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
-    if (bytes.length !== 32) throw new Error("demo_credentials_encryption_key_length_invalid");
-    return bytes;
+    binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
   } catch {
-    throw new Error("demo_credentials_encryption_key_invalid");
+    throw new Error("demo_credentials_encryption_key_encoding_invalid");
   }
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  if (bytes.length !== 32) throw new Error("demo_credentials_encryption_key_length_invalid");
+  return bytes;
 }
