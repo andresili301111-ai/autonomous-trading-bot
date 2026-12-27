@@ -1003,7 +1003,11 @@ export class BotController extends DurableObject<Env> {
       this.hold("Bybit Spot quantity precision is unavailable; TP/SL coverage cannot be validated");
       return;
     }
-    if (known.length && protectionMatchesQuantity(Number(current?.protection_qty ?? 0), targetQty, step)) return;
+    if (known.length && protectionMatchesQuantity(Number(current?.protection_qty ?? 0), targetQty, step)) {
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_step=?,protection_state='active' WHERE client_order_id=?",
+        String(step),parent.client_order_id);
+      return;
+    }
     const all = new Map<string,any>();
     for (const item of [...tpslRealtime,...ocoRealtime,...stopRealtime,...tpslHistory,...ocoHistory,...stopHistory,...tpslTerminal,...ocoTerminal,...stopTerminal]) {
       const id = String(item.orderId ?? "");
