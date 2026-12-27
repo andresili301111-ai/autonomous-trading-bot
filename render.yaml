@@ -1,28 +1,20 @@
-databases:
-  - name: python-trading-engine-db
-    databaseName: trading_engine
-    user: trading_engine
-    plan: basic-256mb
-    region: frankfurt
-    postgresMajorVersion: 18
-    diskSizeGB: 1
-
 services:
   - type: web
-    name: python-trading-engine
+    name: autonomous-trading-bot-engine
     runtime: python
-    plan: starter
+    plan: free
     region: frankfurt
-    buildCommand: python -m pip install -e ".[server]"
-    startCommand: alembic upgrade head && uvicorn autotrader.runtime.app:app --host 0.0.0.0 --port $PORT --workers 1
+    buildCommand: python -m pip install --no-cache-dir -e ".[server]"
+    startCommand: alembic upgrade head && exec uvicorn autotrader.runtime.app:app --host 0.0.0.0 --port "$PORT" --workers 1
     healthCheckPath: /healthz
     autoDeploy: true
     maxShutdownDelaySeconds: 120
     envVars:
+      # Reuse the existing Neon PostgreSQL database; enter both URLs in Render.
       - key: DATABASE_URL
-        fromDatabase:
-          name: python-trading-engine-db
-          property: connectionString
+        sync: false
+      - key: MIGRATION_DATABASE_URL
+        sync: false
       - key: ENGINE_API_TOKEN
         generateValue: true
       - key: TRADING_MODE
