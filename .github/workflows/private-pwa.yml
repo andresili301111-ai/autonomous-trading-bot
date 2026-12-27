@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     concurrency:
-      group: private-pwa-production
+      group: private-pwa-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'production' }}
       cancel-in-progress: false
     defaults:
       run:
