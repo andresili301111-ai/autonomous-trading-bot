@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from enum import Enum
 
 from autotrader.contracts import Bar
@@ -16,6 +16,14 @@ from autotrader.contracts import Bar
 ZERO = Decimal(0)
 ONE = Decimal(1)
 HUNDRED = Decimal(100)
+MAX_RISK_PER_TRADE = Decimal("0.005")
+MAX_DAILY_LOSS = Decimal("0.01")
+MAX_DRAWDOWN = Decimal("0.05")
+MAX_MARGIN_ALLOCATION = Decimal("0.25")
+MAX_FUTURES_LEVERAGE = Decimal(2)
+MAX_TRADES_PER_DAY = 4
+MAX_OPEN_POSITIONS = 2
+MAX_HOLDING_BARS = 12
 
 
 class MarketType(str, Enum):
@@ -61,6 +69,8 @@ class IntradayParameters:
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value < 2:
                 raise ValueError(f"{name} must be an integer >= 2")
+        if self.max_holding_bars > MAX_HOLDING_BARS:
+            raise ValueError("max_holding_bars cannot exceed 12")
         if self.trend_fast_period >= self.trend_slow_period:
             raise ValueError("trend_fast_period must be smaller than trend_slow_period")
         if (
@@ -129,16 +139,31 @@ class IntradayRiskPolicy:
                 or not ZERO < value < ONE
             ):
                 raise ValueError(f"{name} must be a finite fraction between 0 and 1")
+        if self.risk_fraction > MAX_RISK_PER_TRADE:
+            raise ValueError("risk_fraction cannot exceed 0.5% per trade")
+        if self.max_daily_loss_fraction > MAX_DAILY_LOSS:
+            raise ValueError("max_daily_loss_fraction cannot exceed 1%")
+        if self.max_drawdown_fraction > MAX_DRAWDOWN:
+            raise ValueError("max_drawdown_fraction cannot exceed 5%")
+        if self.max_margin_allocation_fraction > MAX_MARGIN_ALLOCATION:
+            raise ValueError("max_margin_allocation_fraction cannot exceed 25%")
         if (
             not isinstance(self.max_leverage, Decimal)
             or not self.max_leverage.is_finite()
             or self.max_leverage < ONE
+            or self.max_leverage > MAX_FUTURES_LEVERAGE
         ):
-            raise ValueError("max_leverage must be a finite Decimal >= 1")
+            raise ValueError("max_leverage must be between 1x and 2x")
         for name in ("max_trades_per_day", "max_open_positions", "max_holding_bars"):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if self.max_trades_per_day > MAX_TRADES_PER_DAY:
+            raise ValueError("max_trades_per_day cannot exceed 4")
+        if self.max_open_positions > MAX_OPEN_POSITIONS:
+            raise ValueError("max_open_positions cannot exceed 2")
+        if self.max_holding_bars > MAX_HOLDING_BARS:
+            raise ValueError("max_holding_bars cannot exceed 12")
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +248,14 @@ def _rsi(values: Sequence[Decimal], period: int = 14) -> Decimal:
         return HUNDRED if average_gain > ZERO else Decimal(50)
     relative_strength = average_gain / average_loss
     return HUNDRED - HUNDRED / (ONE + relative_strength)
+
+
+def _floor_step(value: Decimal, step: Decimal) -> Decimal:
+    return (value / step).to_integral_value(rounding=ROUND_FLOOR) * step
+
+
+def _ceil_step(value: Decimal, step: Decimal) -> Decimal:
+    return (value / step).to_integral_value(rounding=ROUND_CEILING) * step
 
 
 def _mean(values: Sequence[Decimal]) -> Decimal:
@@ -516,6 +549,7 @@ def build_trade_plan(
     fee_rate: Decimal,
     slippage_rate: Decimal,
     lot_step: Decimal,
+    tick_size: Decimal,
     current_daily_loss_fraction: Decimal = ZERO,
     current_drawdown_fraction: Decimal = ZERO,
     trades_today: int = 0,
@@ -537,6 +571,7 @@ def build_trade_plan(
         ("equity", equity),
         ("contract_multiplier", contract_multiplier),
         ("lot_step", lot_step),
+        ("tick_size", tick_size),
     ):
         if not isinstance(value, Decimal) or not value.is_finite() or value <= ZERO:
             raise ValueError(f"{name} must be a finite positive Decimal")
@@ -568,13 +603,15 @@ def build_trade_plan(
 
     stop_distance = signal.atr * signal.stop_atr_multiple
     if signal.side is PositionSide.LONG:
-        stop_loss = entry_price - stop_distance
-        take_profit = entry_price + stop_distance * signal.reward_risk
+        stop_loss = _floor_step(entry_price - stop_distance, tick_size)
+        take_profit = _ceil_step(entry_price + stop_distance * signal.reward_risk, tick_size)
+        if stop_loss <= ZERO or stop_loss >= entry_price or take_profit <= entry_price:
+            raise ValueError("computed long stop or target failed tick validation")
     else:
-        stop_loss = entry_price + stop_distance
-        take_profit = entry_price - stop_distance * signal.reward_risk
-    if stop_loss <= ZERO or take_profit <= ZERO:
-        raise ValueError("computed stop or target is not a positive price")
+        stop_loss = _ceil_step(entry_price + stop_distance, tick_size)
+        take_profit = _floor_step(entry_price - stop_distance * signal.reward_risk, tick_size)
+        if take_profit <= ZERO or stop_loss <= entry_price or take_profit >= entry_price:
+            raise ValueError("computed short stop or target failed tick validation")
 
     # Round-trip fees and adverse slippage are budgeted once per unit.
     estimated_cost_per_unit = (
