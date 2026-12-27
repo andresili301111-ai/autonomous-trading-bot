@@ -789,3 +789,38 @@ def test_pipeline_halts_when_cancel_task_is_cancelled_mid_request():
         bus.close()
 
     asyncio.run(scenario())
+
+
+def test_lifecycle_shutdown_finishes_all_hooks_when_cancelled():
+    calls: list[str] = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def start_a(): calls.append("start-a")
+    async def start_b(): calls.append("start-b")
+
+    async def stop_a(): calls.append("stop-a")
+
+    async def stop_b():
+        calls.append("stop-b-start")
+        entered.set()
+        await release.wait()
+        calls.append("stop-b-finished")
+
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a, stop_b])
+
+    async def scenario() -> None:
+        await lifecycle.start()
+        task = asyncio.create_task(lifecycle.stop())
+        await entered.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert lifecycle.state is EngineState.FAILED
+
+    asyncio.run(scenario())
+    assert calls == [
+        "start-a", "start-b", "stop-b-start", "stop-b-finished", "stop-a"
+    ]
