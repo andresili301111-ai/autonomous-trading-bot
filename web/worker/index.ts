@@ -298,6 +298,22 @@ async function bybitPost(
   if (data.retCode !== 0) throw new BybitApiRejection(Number(data.retCode ?? -1), String(data.retMsg ?? "Bybit rejected request"));
   return data;
 }
+async function bybitGetAll(credentials: DemoCredentials, path: string, params: Record<string,string>): Promise<any[]> {
+  const all: any[] = [];
+  let cursor = "";
+  for (let page = 0; page < 10; page++) {
+    const query = {...params};
+    if (cursor) query.cursor = cursor;
+    const response = await bybitGet(credentials, path, query);
+    const list = Array.isArray(response.result?.list) ? response.result.list : [];
+    all.push(...list);
+    const next = String(response.result?.nextPageCursor ?? "");
+    if (!next) return all;
+    if (next === cursor) throw new Error("Bybit execution pagination cursor did not advance");
+    cursor = next;
+  }
+  throw new Error("Bybit execution history exceeded the safe pagination limit");
+}
 async function bybitPublicGet(path: string, params: Record<string, string>): Promise<BybitEnvelope> {
   const query = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a.localeCompare(b))).toString();
   const response = await fetch("https://api-demo.bybit.com" + path + (query ? "?" + query : ""), {
@@ -318,7 +334,7 @@ type BotRuntimeRow = {
 type BotOrderRow = {
   client_order_id: string; order_id: string | null; symbol: string; side: string;
   quantity: string; status: string; created_at: number; updated_at: number;
-  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; protection_state: string; filled_quantity: string; average_price: string | null; error: string | null;
+  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; protection_state: string; fills_synced: number; filled_quantity: string; average_price: string | null; error: string | null;
 };
 type BotAccountingRow = {
   net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
@@ -332,8 +348,9 @@ export class BotController extends DurableObject<Env> {
       const sql = ctx.storage.sql;
       sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', run_generation INTEGER NOT NULL DEFAULT 0, symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
       try { sql.exec("ALTER TABLE bot_runtime ADD COLUMN run_generation INTEGER NOT NULL DEFAULT 0"); } catch {}
-      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', protection_state TEXT NOT NULL DEFAULT 'pending', filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', protection_state TEXT NOT NULL DEFAULT 'pending', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_state TEXT NOT NULL DEFAULT 'pending'"); } catch {}
+      try { sql.exec("ALTER TABLE bot_orders ADD COLUMN fills_synced INTEGER NOT NULL DEFAULT 0"); } catch {}
       sql.exec("CREATE TABLE IF NOT EXISTS bot_fills (exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, value TEXT NOT NULL, fee TEXT NOT NULL, fee_currency TEXT NOT NULL, exec_time INTEGER NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS bot_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, message TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS bot_accounting (id INTEGER PRIMARY KEY CHECK(id=1), net_qty TEXT NOT NULL DEFAULT '0', cost_basis TEXT NOT NULL DEFAULT '0', realized_pnl TEXT NOT NULL DEFAULT '0', fees_json TEXT NOT NULL DEFAULT '{}', pnl_complete INTEGER NOT NULL DEFAULT 1)");
@@ -434,7 +451,7 @@ export class BotController extends DurableObject<Env> {
     const account = wallet.result?.list?.[0] ?? {};
     const equity = Number(account.totalEquity ?? 0);
     if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
     const latest = this.runtime();
     if (latest.enabled === 1 || latest.status === "stopping" || latest.run_generation !== state.run_generation) {
@@ -482,7 +499,7 @@ export class BotController extends DurableObject<Env> {
     if (credentials) {
       try { await this.reconcileOrders(credentials); } catch { failures++; }
     }
-    const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     if (failures || remaining > 0) this.hold("Managed orders are not all confirmed terminal after Stop; reconcile before restarting");
     else {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
@@ -510,7 +527,7 @@ export class BotController extends DurableObject<Env> {
     if (!credentials) throw new Error("Bybit Demo account is not connected");
     await this.reconcileOrders(credentials);
     const state = this.runtime();
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
       String(state.last_error ?? "").includes("did not return the submitted order") ||
       String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
@@ -552,7 +569,7 @@ export class BotController extends DurableObject<Env> {
     if (!(await this.assertNoForeignOrders(credentials, state.symbol))) return;
     if (!this.isCurrentRun(generation)) return;
     state = this.runtime();
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     if (active > 0) return;
 
     const symbol = state.symbol;
@@ -760,12 +777,19 @@ export class BotController extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,stop_loss=?,take_profit=? WHERE client_order_id=?",
       String(order.orderId ?? local.order_id ?? ""), localStatus, String(order.cumExecQty ?? "0"),
       String(order.avgPrice ?? ""), Date.now(), String(order.stopLoss ?? local.stop_loss ?? ""), String(order.takeProfit ?? local.take_profit ?? ""), clientOrderId);
-    const executions = await bybitGet(credentials, "/v5/execution/list", {
-      category:"spot", orderLinkId:clientOrderId, limit:"100"
+    const fills = await bybitGetAll(credentials, "/v5/execution/list", {
+      category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"100"
     });
-    const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
     for (const fill of fills) this.persistFill(local, fill);
     const filled = Number(order.cumExecQty ?? 0);
+    const recordedFills = this.rows<{quantity:string}>("SELECT quantity FROM bot_fills WHERE client_order_id=?", clientOrderId);
+    const recordedQty = recordedFills.reduce((sum:number, fill) => sum + Number(fill.quantity), 0);
+    const fillsSynced = filled <= 1e-10 || recordedQty + 1e-8 >= filled;
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET fills_synced=? WHERE client_order_id=?", fillsSynced ? 1 : 0, clientOrderId);
+    if (!fillsSynced && Date.now() - local.created_at > 20_000) {
+      this.hold("Bybit execution history does not yet account for all reported filled quantity");
+      return;
+    }
     if (local.side === "Buy" && filled > 0) {
       if (Number(order.stopLoss ?? local.stop_loss ?? 0) <= 0 || Number(order.takeProfit ?? local.take_profit ?? 0) <= 0) {
         this.hold("A filled Spot entry has no exchange-confirmed attached TP/SL bracket");
@@ -896,12 +920,19 @@ export class BotController extends DurableObject<Env> {
           this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
           return;
         }
-        const executions = await bybitGet(credentials, "/v5/execution/list", {
+        const fills = await bybitGetAll(credentials, "/v5/execution/list", {
           category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
         });
-        const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
         for (const fill of fills) this.persistFill(parent, fill);
         const status = String(child.orderStatus ?? "unknown");
+        const childCumQty = Number(child.cumExecQty ?? 0);
+        const childRecordedQty = fills.reduce((sum:number, fill:any) => sum + Number(fill.execQty ?? 0), 0);
+        const childFillsSynced = childCumQty <= 1e-10 || childRecordedQty + 1e-8 >= childCumQty;
+        if (!childFillsSynced) {
+          const created = Number(child.createdTime ?? parent.created_at);
+          if (Date.now() - created > 20_000) this.hold("Bybit TP/SL execution history is incomplete; position accounting is held");
+          allTerminal = false;
+        }
         if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
       }
       if (allTerminal) {
