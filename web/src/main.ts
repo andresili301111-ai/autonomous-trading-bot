@@ -37,8 +37,8 @@ function renderWorkspace(email: string) {
           <label for="exchange">EXCHANGE</label>
           <select id="exchange" disabled>
             <option value="bybit-demo">Bybit Demo</option>
-            <option value="binance-testnet">Binance Testnet</option>
-            <option value="okx-demo">OKX Demo Trading</option>
+            <option value="binance-testnet" disabled>Binance Testnet — not connected</option>
+            <option value="okx-demo" disabled>OKX Demo Trading — not connected</option>
           </select>
         </div>
         <div class="field">
