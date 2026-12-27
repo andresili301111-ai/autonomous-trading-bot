@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./workspace.css";
 
 type Session = { authenticated: true; email: string };
 type Health = {
@@ -57,7 +58,7 @@ function renderWorkspace(email: string) {
           </section>
           <section class="control-card">
             <div class="card-heading"><div><span class="eyebrow-label">02 / EXECUTION</span><h1>Strategy controls</h1></div><span class="demo-tag">SPOT</span></div>
-            <div class="field"><label for="exchange">EXCHANGE</label><select id="exchange" disabled><option value="bybit-demo">Bybit Demo</option><option value="binance-testnet">Binance Testnet</option><option value="okx-demo">OKX Demo Trading</option></select></div>
+            <div class="field"><label>VENUE</label><div class="venue-value">Bybit Demo <span>· Spot</span></div></div>
             <div class="field"><label for="symbol">MARKET</label><div class="input-shell"><span class="field-prefix">◈</span><input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled></div></div>
             <div class="field"><label for="budget">ORDER SIZE <span>USDT</span></label><div class="input-shell"><input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled><span class="input-suffix">USDT</span></div></div>
             <div class="execution-note" id="notice" role="status">Demo exchange connection is not configured. No orders can be placed.</div>
@@ -74,7 +75,7 @@ function renderWorkspace(email: string) {
             </form>
           </section>
           <section class="service-card">
-            <div class="service-heading"><span class="eyebrow-label">SYSTEM STATUS</span><span class="service-live"><i></i> STATUS</span></div>
+            <div class="service-heading"><span class="eyebrow-label">SYSTEM STATUS</span><span class="service-live">3 checks</span></div>
             <div class="service-row"><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
             <div class="service-row"><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div>
             <div class="service-row"><span>Execution</span><strong id="execution-status">Disabled</strong></div>
@@ -87,20 +88,19 @@ function renderWorkspace(email: string) {
           </section>
           <section class="status-banner">
             <div class="status-indicator"><i class="dot" id="status-dot"></i><div><small>STRATEGY STATUS</small><strong id="bot-status" aria-live="polite">Checking status</strong></div></div>
-            <div class="banner-divider"></div><div class="banner-detail"><small>TRADING VENUE</small><strong>BYBIT <i>DEMO SPOT</i></strong></div><div class="banner-detail"><small>RISK LIMIT</small><strong>25 USDT <i>/ ORDER</i></strong></div><div class="banner-end"><span>PRIVATE INSTANCE</span><b>TEST MODE</b></div>
+            <div class="banner-divider"></div><div class="banner-detail"><small>CONFIGURED VENUE</small><strong>BYBIT <i>DEMO SPOT</i></strong></div><div class="banner-detail"><small>RISK LIMIT</small><strong>25 USDT <i>/ ORDER</i></strong></div><div class="banner-end"><span>PRIVATE INSTANCE</span><b>TEST MODE</b></div>
           </section>
           <section class="overview-empty" aria-live="polite">
-            <div class="empty-visual" aria-hidden="true"><div class="visual-orbit orbit-a"></div><div class="visual-orbit orbit-b"></div><div class="visual-orbit orbit-c"></div><div class="visual-core"><i></i></div><span class="visual-point point-a"></span><span class="visual-point point-b"></span><div class="visual-coordinate">MARKET SIGNAL / STANDBY</div></div>
             <div class="empty-copy"><span class="eyebrow-label">AWAITING VERIFIED DATA</span><h3>Your trading workspace,<br><em>ready when you are.</em></h3><p>Connect the Bybit Demo account and confirm the trading engine. Verified balances, performance and order activity will populate this view automatically.</p><div class="empty-tags"><span><i></i> NO MOCK DATA</span><span>DEMO ONLY</span><span>LIVE ROUTING DISABLED</span></div></div>
           </section>
           <section class="trading-data" id="trading-data" hidden aria-live="polite">
             <div class="performance-header"><div><span class="eyebrow-label">01 / PERFORMANCE</span><h3>Strategy performance</h3></div><span class="verified-source"><i></i> VERIFIED ENGINE DATA</span></div>
             <div class="performance-layout">
-              <article class="pnl-feature"><div class="pnl-feature-top"><span>NET PROFIT &amp; LOSS</span><span class="pnl-period">ALL TIME</span></div><strong id="total-pnl">—</strong><div class="pnl-feature-bottom"><span>Realized + unrealized</span><span class="pnl-unit">USDT</span></div><div class="pnl-decoration" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+              <article class="pnl-feature"><div class="pnl-feature-top"><span>NET PROFIT &amp; LOSS</span><span class="pnl-period">ALL TIME</span></div><strong id="total-pnl">—</strong><div class="pnl-feature-bottom"><span>Realized + unrealized</span><span class="pnl-unit">USDT</span></div></article>
               <div class="performance-stats"><article class="stat-tile"><span>Realized PnL</span><strong id="realized-pnl">—</strong><small>Closed positions</small></article><article class="stat-tile"><span>Unrealized PnL</span><strong id="unrealized-pnl">—</strong><small>Open exposure</small></article><article class="stat-tile"><span>Bot position</span><strong id="bot-position">—</strong><small>Managed base quantity</small></article><article class="stat-tile"><span>Trading fees</span><strong id="trading-fees">—</strong><small>Recorded by currency</small></article></div>
             </div>
             <div class="integrity-line"><span>ACCOUNTING INTEGRITY</span><strong id="pnl-quality">—</strong><i></i><span>Bot ledger completeness</span></div>
-            <section class="journal-panel" id="execution-history"><div class="journal-heading"><div><span class="eyebrow-label">02 / ORDER LIFECYCLE</span><h3>Recent activity</h3></div><span class="journal-live"><i></i> DEMO EXECUTION</span></div><div class="journal-columns"><span>ORDER / FILL</span><span>STATUS / DETAILS</span><span>ACTION</span></div><div id="trade-journal" class="trade-journal">No Demo trades yet.</div></section>
+            <section class="journal-panel" id="execution-history"><div class="journal-heading"><div><span class="eyebrow-label">02 / ORDER LIFECYCLE</span><h3>Recent activity</h3></div><span class="journal-live">ORDER JOURNAL</span></div><div class="journal-columns"><span>ORDER / FILL</span><span>STATUS / DETAILS</span><span>ACTION</span></div><div id="trade-journal" class="trade-journal">No Demo trades yet.</div></section>
           </section>
           <footer class="page-footer"><span>${escapeHtml(email)}</span><span>PRIVATE INSTANCE <i>·</i> DEMO ENVIRONMENT</span></footer>
         </main>
@@ -237,11 +237,11 @@ function renderWorkspace(email: string) {
       const state = await responses[0].json() as any;
       const journal = await responses[1].json() as any;
       const trading = state.trading ?? {};
-      document.querySelector<HTMLElement>("#realized-pnl")!.textContent = String(trading.realized_pnl_quote ?? "0") + " USDT";
-      document.querySelector<HTMLElement>("#unrealized-pnl")!.textContent = String(trading.unrealized_pnl_quote ?? "0") + " USDT";
-      document.querySelector<HTMLElement>("#total-pnl")!.textContent = String(trading.total_pnl_quote ?? "0") + " USDT";
-      document.querySelector<HTMLElement>("#bot-position")!.textContent = String(trading.position_qty ?? "0");
-      document.querySelector<HTMLElement>("#trading-fees")!.textContent = Object.entries(trading.fees_by_currency ?? {}).map(([currency,amount]) => String(amount) + " " + currency).join(" / ") || "0";
+      document.querySelector<HTMLElement>("#realized-pnl")!.textContent = trading.realized_pnl_quote == null ? "—" : String(trading.realized_pnl_quote) + " USDT";
+      document.querySelector<HTMLElement>("#unrealized-pnl")!.textContent = trading.unrealized_pnl_quote == null ? "—" : String(trading.unrealized_pnl_quote) + " USDT";
+      document.querySelector<HTMLElement>("#total-pnl")!.textContent = trading.total_pnl_quote == null ? "—" : String(trading.total_pnl_quote) + " USDT";
+      document.querySelector<HTMLElement>("#bot-position")!.textContent = trading.position_qty == null ? "—" : String(trading.position_qty);
+      document.querySelector<HTMLElement>("#trading-fees")!.textContent = Object.entries(trading.fees_by_currency ?? {}).map(([currency,amount]) => String(amount) + " " + currency).join(" / ") || "—";
       document.querySelector<HTMLElement>("#pnl-quality")!.textContent = trading.pnl_complete === true ? "Complete" : "Partial";
       const orders = Array.isArray(journal.orders) ? journal.orders : [];
       const fills = Array.isArray(journal.fills) ? journal.fills : [];
@@ -336,7 +336,7 @@ function renderWorkspace(email: string) {
         : reason === "bybit_api_spot_trade_permission_missing" ? "This website currently trades Bybit Demo Spot only. Enable Spot Trade on the Demo API key; Derivatives-only permission is not sufficient."
         : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
         : reason === "bybit_rejected_credentials_or_permissions" ? "Bybit rejected the Demo key or it lacks account-read permissions. Confirm this is a Bybit Demo key, not a Live key."
-        : reason.startsWith("bybit_http_403") ? "Bybit Demo refused the request from the Cloudflare server (HTTP 403). " + (reason.includes(": ") ? "Exchange diagnostics: " + reason.slice(reason.indexOf(": ") + 2) : "The exchange did not return diagnostic details.")
+        : reason.startsWith("bybit_http_403") ? (reason.includes("Amazon CloudFront distribution is configured to block access from your country") ? "Bybit Global Demo blocked the Cloudflare server at its country-access filter. This is not an API-key error. The app will not route around regional restrictions. Bybit EU uses a separate API environment; its Demo API compatibility must be confirmed by Bybit before switching. Details: " : "Bybit Demo refused the request (HTTP 403). Exchange diagnostics: ") + (reason.includes(": ") ? reason.slice(reason.indexOf(": ") + 2) : "No additional diagnostics returned.")
         : reason.startsWith("bybit_http_404") ? "The configured Global Demo API endpoint returned 404. This build uses api-demo.bybit.com and does not support the separate Bybit EU API environment."
         : reason.startsWith("bybit_http_451") ? "Bybit Demo is unavailable to this server location (HTTP 451). The app cannot complete the connection from the current region."
         : reason.startsWith("bybit_http_429") ? "Bybit Demo rate-limited the connection attempt. Wait briefly and try again."

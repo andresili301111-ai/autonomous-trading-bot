@@ -27,3 +27,7 @@ Start is a user action in the PWA. Stop prevents new entries and cancels pending
 GitHub Actions deploys the Python Worker first and then the private PWA Worker after changes are merged to main. The deployment is not considered complete until both workflows pass and the Cloudflare deployment is verified.
 
 Venue-level Demo validation is still required for attached Spot OCO behavior, child order history, partial fills and fee currencies before unattended trading is considered fully validated.
+
+## Regional API availability
+
+The configured adapter targets **Bybit Global Demo** at `https://api-demo.bybit.com`. It must not be treated as interchangeable with Bybit EU. A CloudFront country-block response is an upstream access restriction, not an API-key or signature failure. Do not bypass it with a proxy, VPN, or a foreign egress IP. Bybit EU publishes a separate API environment; the supported EU API functions and any Demo-specific endpoint/key compatibility must be confirmed against Bybit's current documentation or support before this application switches endpoints. Until that is confirmed, the Global Demo connection remains unavailable from a blocked egress location and order submission must stay disabled.
