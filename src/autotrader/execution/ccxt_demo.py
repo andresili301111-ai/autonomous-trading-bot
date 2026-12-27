@@ -137,7 +137,7 @@ class CCXTDemoExecutionAdapter:
         markets = await self.exchange.load_markets()
         raw = markets.get(symbol)
         if not isinstance(raw, Mapping):
-            raise LookupError(f"market metadata is unavailable for {symbol}")
+            raise TypeError(f"market metadata is unavailable for {symbol}")
         market_flag = raw.get(self.market_type)
         if not isinstance(market_flag, bool):
             raise TypeError(f"{symbol} has no boolean {self.market_type} market flag")
