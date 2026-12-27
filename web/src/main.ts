@@ -311,7 +311,7 @@ function renderWorkspace(email: string) {
         : reason === "bybit_network_timeout" ? "The request to Bybit Demo timed out. The server could not reach the Demo API in time."
         : reason === "bybit_network_unreachable" ? "The Cloudflare server could not reach the Bybit Demo API."
         : reason === "bybit_api_10003" ? "Bybit says the API key is invalid for this environment. Make sure both credentials were created inside Bybit Demo, not Live Trading."
-        : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key."
+        : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key and that it is an HMAC key (RSA keys are not supported)."
         : reason === "bybit_api_10005" ? "Bybit denied the API permissions. Enable account read access and the required Demo Spot trade permission."
         : reason === "bybit_api_10010" ? "Bybit rejected the request because the server IP is not allowed by the API key's IP restrictions."
         : reason.startsWith("bybit_api_") ? "Bybit rejected the request (code " + reason.slice("bybit_api_".length) + "). Check the Demo key, permissions, and API restrictions."
