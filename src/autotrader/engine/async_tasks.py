@@ -66,7 +66,7 @@ class AsyncTaskQueue:
                     if not work.result.done():
                         work.result.cancel()
                     raise
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - worker failures must reach the submitter
                     if not work.result.done():
                         work.result.set_exception(error)
                 else:
@@ -89,7 +89,7 @@ class AsyncTaskQueue:
         self._tasks.clear()
         self._started = False
 
-    async def __aenter__(self) -> "AsyncTaskQueue":
+    async def __aenter__(self) -> AsyncTaskQueue:  # noqa: PYI034
         await self.start()
         return self
 
