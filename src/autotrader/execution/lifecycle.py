@@ -118,14 +118,21 @@ class DemoOrderLifecycle:
                 raise TypeError("trade timestamp must be an integer millisecond value")
             occurred_at = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
             fee = _decimal(trade.get("fee") or "0", "trade.fee")
+            quantity = _decimal(trade["amount"], "trade.amount")
+            price = _decimal(trade["price"], "trade.price")
+            if quantity <= 0 or price <= 0:
+                raise ValueError("trade amount and price must be greater than zero")
+            symbol = trade.get("symbol")
+            if not isinstance(symbol, str) or not symbol:
+                raise ValueError("trade symbol is required")
             record = FillRecord(
                 id=str(uuid4()),
                 venue=self._venue,
                 venue_fill_id=trade_id,
                 order_id=local_order.id,
-                instrument_id=str(trade["symbol"]),
-                quantity=_decimal(trade["amount"], "trade.amount"),
-                price=_decimal(trade["price"], "trade.price"),
+                instrument_id=symbol,
+                quantity=quantity,
+                price=price,
                 fee=fee,
                 occurred_at=occurred_at,
             )
@@ -187,16 +194,19 @@ class DemoOrderLifecycle:
 
         persisted = 0
         for group_id, group in groups.items():
+            normalized_group = []
+            for trade in group:
+                quantity = _decimal(trade["amount"], "trade.amount")
+                price = _decimal(trade["price"], "trade.price")
+                if quantity <= 0 or price <= 0:
+                    raise ValueError("reconciliation trade amount and price must be greater than zero")
+                normalized_group.append((trade, quantity, price))
             total_quantity = sum(
-                (_decimal(trade["amount"], "trade.amount") for trade in group),
+                (quantity for _, quantity, _ in normalized_group),
                 start=Decimal(0),
             )
             total_cost = sum(
-                (
-                    _decimal(trade["amount"], "trade.amount")
-                    * _decimal(trade["price"], "trade.price")
-                    for trade in group
-                ),
+                (quantity * price for _, quantity, price in normalized_group),
                 start=Decimal(0),
             )
             if total_quantity <= 0:
