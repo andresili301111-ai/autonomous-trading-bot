@@ -15,9 +15,9 @@ class BinanceSpotDemoAdapter(BinanceDemoAdapter):
 
 
 class BinanceFuturesDemoAdapter(BinanceDemoAdapter):
-    """USD-M perpetuals are CCXT swap markets; dated contracts use future."""
+    """USD-M perpetual and delivery markets use CCXT's future product selector."""
 
-    def __init__(self, *, market_type: str = "swap", **kwargs):
+    def __init__(self, *, market_type: str = "future", **kwargs):
         if market_type not in {"swap", "future"}:
-            raise ValueError("Binance derivatives market_type must be swap or future")
+            raise ValueError("Binance derivatives market_type must be future")
         super().__init__(market_type=market_type, **kwargs)
