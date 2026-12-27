@@ -59,7 +59,7 @@ class EventEnvelope:
         if not isinstance(self.source, str) or not self.source.strip():
             raise ValueError("source must not be empty")
         if not isinstance(self.event_type, EventType):
-            raise ValueError("event_type must be an EventType")
+            raise TypeError("event_type must be an EventType")
         if not isinstance(self.payload, Mapping):
             raise TypeError("payload must be a mapping")
         for name in ("occurred_at", "received_at"):
