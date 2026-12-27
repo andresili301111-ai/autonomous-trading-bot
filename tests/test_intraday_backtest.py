@@ -91,6 +91,7 @@ def config() -> IntradayBacktestConfig:
         slippage_rate=Decimal("0.0005"),
         lot_step=Decimal("0.001"),
         tick_size=Decimal("0.1"),
+        max_order_notional=Decimal(25),
         min_quantity=Decimal("0.001"),
         min_notional=Decimal(5),
         risk_policy=IntradayRiskPolicy(
