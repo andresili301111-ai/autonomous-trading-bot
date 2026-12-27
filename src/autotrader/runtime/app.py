@@ -139,7 +139,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             try:
                 await lifecycle.refresh_order(local_order.venue_order_id, local_order.instrument_id)
                 checked_orders += 1
-            except Exception:
+            except Exception:  # noqa: BLE001 - any order lookup failure keeps recovery blocked.
                 unresolved_orders += 1
         report["local_orders_checked"] = checked_orders
         report["unresolved_local_orders"] = unresolved_orders
