@@ -310,7 +310,7 @@ type BotRuntimeRow = {
 type BotOrderRow = {
   client_order_id: string; order_id: string | null; symbol: string; side: string;
   quantity: string; status: string; created_at: number; updated_at: number;
-  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; filled_quantity: string; average_price: string | null; error: string | null;
+  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; fills_synced: number; filled_quantity: string; average_price: string | null; error: string | null;
 };
 type BotAccountingRow = {
   net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
@@ -323,7 +323,7 @@ export class BotController extends DurableObject<Env> {
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
       sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
-      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
       sql.exec("CREATE TABLE IF NOT EXISTS bot_fills (exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, value TEXT NOT NULL, fee TEXT NOT NULL, fee_currency TEXT NOT NULL, exec_time INTEGER NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS bot_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, message TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL)");
       sql.exec("CREATE TABLE IF NOT EXISTS bot_accounting (id INTEGER PRIMARY KEY CHECK(id=1), net_qty TEXT NOT NULL DEFAULT '0', cost_basis TEXT NOT NULL DEFAULT '0', realized_pnl TEXT NOT NULL DEFAULT '0', fees_json TEXT NOT NULL DEFAULT '{}', pnl_complete INTEGER NOT NULL DEFAULT 1)");
@@ -659,7 +659,7 @@ export class BotController extends DurableObject<Env> {
     }
   }
   private async reconcileOrders(credentials: DemoCredentials): Promise<void> {
-    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') ORDER BY created_at ASC");
+    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) ORDER BY created_at ASC LIMIT 50");
     for (const order of active) await this.reconcileOrder(credentials, order.client_order_id);
     await this.reconcileProtectionOrders(credentials);
   }
@@ -705,6 +705,9 @@ export class BotController extends DurableObject<Env> {
     const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
     for (const fill of fills) this.persistFill(local, fill);
     const filled = Number(order.cumExecQty ?? 0);
+    const recordedQty = fills.reduce((sum:number, fill:any) => sum + Number(fill.execQty ?? 0), 0);
+    const fillsSynced = filled <= 1e-10 || recordedQty + 1e-8 >= filled;
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET fills_synced=? WHERE client_order_id=?", fillsSynced ? 1 : 0, clientOrderId);
     if (local.side === "Buy" && filled > 0) {
       if (Number(order.stopLoss ?? local.stop_loss ?? 0) <= 0 || Number(order.takeProfit ?? local.take_profit ?? 0) <= 0) {
         this.hold("A filled Spot entry has no exchange-confirmed attached TP/SL bracket");
