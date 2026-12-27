@@ -63,4 +63,4 @@ class EngineLifecycle:
                     errors.append(error)
             self._state = EngineState.FAILED if errors else EngineState.STOPPED
             if errors:
-                raise ExceptionGroup("engine shutdown failed", errors)
+                raise RuntimeError(f"engine shutdown failed in {len(errors)} hook(s)") from errors[0]
