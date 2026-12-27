@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -107,3 +108,25 @@ def test_bridge_rejects_invalid_capacity_and_venue():
         NativeMarketDataBridge("")
     with pytest.raises(ValueError, match="capacity"):
         NativeMarketDataBridge("bybit", capacity=True)
+
+
+@pytest.mark.asyncio
+async def test_bridge_deduplicates_unchanged_ccxt_candle_cache_but_keeps_updates():
+    initial = _bar()
+    revised = replace(
+        initial,
+        high=Decimal("1.00000000000000000005"),
+        close=Decimal("1.00000000000000000004"),
+    )
+    bridge = NativeMarketDataBridge("bybit", use_native=False)
+    events = [
+        event
+        async for event in bridge.stream(
+            _batches((initial,), (initial,), (revised,), (revised,))
+        )
+    ]
+
+    assert len(events) == 2
+    assert [event.payload["sequence"] for event in events] == [1, 2]
+    assert events[0].payload["close"] == "1.00000000000000000002"
+    assert events[1].payload["close"] == "1.00000000000000000004"
