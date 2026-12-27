@@ -81,4 +81,5 @@ class PositionRecord(Base):
     mark_price: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
     leverage: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    __table_args__ = (UniqueConstraint("venue", "account_id", "instrument_id", name="uq_position_account_instrument"),)
+    __table_args__ = (UniqueConstraint("venue", "account_id", "instrument_id", "side",
+                          name="uq_position_account_instrument_side"),)
