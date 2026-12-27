@@ -104,7 +104,7 @@ def inspect_capabilities(
     if market_type not in {"spot", "swap", "future"}:
         raise ValueError("market_type must be spot, swap, or future")
     if not isinstance(environment, TradingEnvironment):
-        raise ValueError("environment must be TESTNET or DEMO")
+        raise TypeError("environment must be a TradingEnvironment value")
 
     raw_has = getattr(exchange, "has", {}) or {}
     operations = (
