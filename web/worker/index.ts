@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { isCurrentRun, withinAskDeviation, withinNotionalCap, protectionMatchesQuantity, hasForeignOpenOrders } from "./execution-guards.mjs";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -763,7 +764,8 @@ export class BotController extends DurableObject<Env> {
       qty_step: String(lot.basePrecision ?? lot.qtyStep ?? ""),
       min_qty: String(lot.minOrderQty ?? ""),
       min_notional: String(lot.minOrderAmt ?? "0"),
-      tick_size: String(priceFilter.tickSize ?? "")
+      tick_size: String(priceFilter.tickSize ?? ""),
+      ask_price: String(ask)
     };
     const decision = await this.env.PYTHON_ENGINE.evaluate({
       account_mode:"demo", market_type:"spot", symbol,
@@ -771,7 +773,7 @@ export class BotController extends DurableObject<Env> {
       bars, account:accountSnapshot, config:{order_notional_usdt:state.order_notional}
     });
     const latestAfterEvaluation = this.runtime();
-    if (latestAfterEvaluation.enabled !== 1 || latestAfterEvaluation.reconciliation_hold === 1 || latestAfterEvaluation.generation !== generation) return;
+    if (!isCurrentRun(latestAfterEvaluation, generation)) return;
     const accountJson = {
       equity:String(equity), available_usdt:String(availableQuote), mark_price:String(mark),
       base_coin:baseCoin, base_balance:String(totalBase), bot_position_qty:accounting.net_qty,
@@ -799,7 +801,7 @@ export class BotController extends DurableObject<Env> {
     if (!Number.isFinite(barTimestamp) || barTimestamp <= 0) return;
     await this.withExecutionLock(async () => {
       const latestBeforeSubmit = this.runtime();
-      if (latestBeforeSubmit.enabled !== 1 || latestBeforeSubmit.reconciliation_hold === 1 || latestBeforeSubmit.generation !== generation) return;
+      if (!isCurrentRun(latestBeforeSubmit, generation)) return;
       const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
       const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
       if (pending > 0 || protectedNow > 0 || decimalUnits(this.accounting().net_qty) > 0n) return;
@@ -824,9 +826,15 @@ export class BotController extends DurableObject<Env> {
     const clientOrderId = "ATB" + symbol.slice(0,8) + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
     if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
+    if (!withinAskDeviation(mark, ask, 0.0025)) {
+      this.log("strategy_hold", "Entry skipped because the best ask deviates more than 0.25% from the latest traded price", {
+        mark:String(mark), ask:String(ask)
+      });
+      return;
+    }
     const configuredNotional = Number(latestBeforeSubmit.order_notional);
-    if (!Number.isFinite(configuredNotional) || qtyNumber * ask > Math.min(25, configuredNotional, freshEquity * 0.20, freshAvailableQuote) + 1e-8) {
-      this.hold("Final limit price would exceed the configured Demo order budget or available balance");
+    if (!withinNotionalCap(qtyNumber, ask, configuredNotional, freshEquity, freshAvailableQuote, 25)) {
+      this.hold("Final limit price would exceed the configured Demo order budget, equity cap or available balance");
       return;
     }
     const stopLoss = String(decision.stop_loss_price ?? "");
@@ -835,8 +843,16 @@ export class BotController extends DurableObject<Env> {
       return;
     }
     const takeProfit = String(decision.take_profit_price ?? "");
-    if (!Number.isFinite(Number(takeProfit)) || Number(takeProfit) <= ask || Number(takeProfit) <= mark) {
+    const stopPrice = Number(stopLoss);
+    const takePrice = Number(takeProfit);
+    if (!Number.isFinite(takePrice) || takePrice <= ask || takePrice <= mark) {
       this.hold("Protective Take Profit failed pre-trade validation");
+      return;
+    }
+    const stopDistance = (ask - stopPrice) / ask;
+    const takeDistance = (takePrice - ask) / ask;
+    if (stopDistance < 0.015 || stopDistance > 0.025 || takeDistance < 0.03 || takeDistance > 0.05) {
+      this.hold("TP/SL distances do not preserve the approved 2% stop and 4% take-profit from the executable entry price");
       return;
     }
     const orderBody: Record<string, unknown> = {
