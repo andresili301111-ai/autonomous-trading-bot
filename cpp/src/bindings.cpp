@@ -1,5 +1,4 @@
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -28,7 +27,7 @@ double book_imbalance(const std::vector<std::uint64_t>& bids,
 }  // namespace
 
 PYBIND11_MODULE(_native, module) {
-    module.doc() = "NERITH ALGO native numerical primitives";
+    module.doc() = "Autotrader native numerical primitives";
     module.def("version", [] { return std::string("0.1.0"); });
     module.def("book_imbalance", &book_imbalance,
                py::arg("bid_sizes"), py::arg("ask_sizes"),
