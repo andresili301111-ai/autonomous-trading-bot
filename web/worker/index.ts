@@ -517,17 +517,17 @@ export class BotController extends DurableObject<Env> {
         throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
       }
       const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
-        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
       ]);
       const knownProtection = new Set<string>();
       for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
         try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) knownProtection.add(id); } catch {}
       }
-      const protectionOrders = [...(tpslOrders.result?.list ?? []), ...(ocoOrders.result?.list ?? [])];
+      const protectionOrders = [...tpslOrders, ...ocoOrders];
       const foreignTpsl = protectionOrders.some((item:any) => !knownProtection.has(String(item.orderId ?? "")));
-      if ((normalOrders.result?.list ?? []).length > 0 || foreignTpsl) {
+      if (normalOrders.length > 0 || foreignTpsl) {
         throw new Error("Close unrelated open Spot orders on this symbol before starting the bot");
       }
       const market = await bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol});
@@ -969,11 +969,11 @@ export class BotController extends DurableObject<Env> {
   }
   private async assertNoForeignOrders(credentials: DemoCredentials, symbol: string): Promise<boolean> {
     const [normal, tpsl, oco] = await Promise.all([
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
     ]);
-    const protection = [...(tpsl.result?.list ?? []), ...(oco.result?.list ?? [])];
+    const protection = [...tpsl, ...oco];
     const managedOrderIds = new Set<string>();
     for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE symbol=? AND status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')", symbol)) {
       managedOrderIds.add(order.client_order_id);
@@ -983,7 +983,7 @@ export class BotController extends DurableObject<Env> {
     for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
       try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
-    const foreignNormal = (normal.result?.list ?? []).some((item:any) =>
+    const foreignNormal = normal.some((item:any) =>
       !managedOrderIds.has(String(item.orderId ?? "")) && !managedOrderIds.has(String(item.orderLinkId ?? "")));
     const foreignProtection = (protection.result?.list ?? []).some((item:any) =>
       !managedProtectionIds.has(String(item.orderId ?? "")));
