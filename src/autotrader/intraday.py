@@ -604,20 +604,30 @@ def build_trade_plan(
     stop_distance = signal.atr * signal.stop_atr_multiple
     if signal.side is PositionSide.LONG:
         stop_loss = _floor_step(entry_price - stop_distance, tick_size)
-        take_profit = _ceil_step(entry_price + stop_distance * signal.reward_risk, tick_size)
-        if stop_loss <= ZERO or stop_loss >= entry_price or take_profit <= entry_price:
-            raise ValueError("computed long stop or target failed tick validation")
+        if stop_loss <= ZERO or stop_loss >= entry_price:
+            raise ValueError("computed long stop failed tick validation")
+        effective_stop_distance = entry_price - stop_loss
+        take_profit = _ceil_step(
+            entry_price + effective_stop_distance * signal.reward_risk, tick_size
+        )
+        if take_profit <= entry_price:
+            raise ValueError("computed long target failed tick validation")
     else:
         stop_loss = _ceil_step(entry_price + stop_distance, tick_size)
-        take_profit = _floor_step(entry_price - stop_distance * signal.reward_risk, tick_size)
-        if take_profit <= ZERO or stop_loss <= entry_price or take_profit >= entry_price:
-            raise ValueError("computed short stop or target failed tick validation")
+        if stop_loss <= entry_price:
+            raise ValueError("computed short stop failed tick validation")
+        effective_stop_distance = stop_loss - entry_price
+        take_profit = _floor_step(
+            entry_price - effective_stop_distance * signal.reward_risk, tick_size
+        )
+        if take_profit <= ZERO or take_profit >= entry_price:
+            raise ValueError("computed short target failed tick validation")
 
     # Round-trip fees and adverse slippage are budgeted once per unit.
     estimated_cost_per_unit = (
         entry_price * contract_multiplier * (Decimal(2) * fee_rate + Decimal(2) * slippage_rate)
     )
-    risk_per_unit = stop_distance * contract_multiplier + estimated_cost_per_unit
+    risk_per_unit = effective_stop_distance * contract_multiplier + estimated_cost_per_unit
     risk_budget = equity * policy.risk_fraction
     raw_quantity = risk_budget / risk_per_unit
     effective_leverage = ONE if market_type is MarketType.SPOT else policy.max_leverage
