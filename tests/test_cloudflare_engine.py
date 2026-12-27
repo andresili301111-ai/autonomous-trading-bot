@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from decimal import Decimal
 
 from engine_core import evaluate
 
@@ -64,8 +65,8 @@ def test_bullish_cross_is_capped_and_includes_protective_stop():
     result = run(bullish_payload())
     assert result["signal"] == "buy"
     assert result["allowed"] is True
-    assert result["quantity"] == "0.10000"
-    assert result["quote_notional"] == "10.00000"
+    assert Decimal(result["quantity"]) == Decimal("0.1")
+    assert Decimal(result["quote_notional"]) == Decimal("10")
     assert result["stop_loss_price"] == "98.0"
     assert result["risk_policy"] == "spot-demo-v1"
 
