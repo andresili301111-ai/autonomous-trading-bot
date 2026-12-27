@@ -302,7 +302,34 @@ class DemoOrderLifecycle:
             updated_at=datetime.now(timezone.utc),
         )
         self._store.upsert_order(intent)
-        venue_order_id = await self._execution.submit(authorization)
+        try:
+            venue_order_id = await self._execution.submit(authorization)
+        except ExecutionRejected as error:
+            # These typed outcomes guarantee that no venue order was accepted.
+            # Persist the terminal result instead of leaving a misleading
+            # "submitting" intent behind. Ambiguous network/time-out failures
+            # deliberately remain "submitting" and continue to block retries.
+            status = (
+                "rejected"
+                if isinstance(error, DefinitiveDemoOrderRejection)
+                else "not_submitted"
+            )
+            self._store.upsert_order(OrderRecord(
+                id=intent.id,
+                venue=intent.venue,
+                venue_order_id=None,
+                client_order_id=intent.client_order_id,
+                instrument_id=intent.instrument_id,
+                side=intent.side,
+                order_type=intent.order_type,
+                status=status,
+                quantity=intent.quantity,
+                filled_quantity=Decimal(0),
+                average_price=None,
+                updated_at=datetime.now(timezone.utc),
+            ))
+            self._execution.release_definitive_rejection(authorization.proposal_id)
+            raise
         self._persist_authorized_order(authorization, venue_order_id)
         return venue_order_id
 
