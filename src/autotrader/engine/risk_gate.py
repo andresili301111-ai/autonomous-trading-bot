@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from autotrader.engine.signals import ExecutionAuthorization, SignalProposal
@@ -73,7 +73,7 @@ class IndependentRiskGate:
                         if isinstance(raw_contract_size, Decimal)
                         else Decimal(str(raw_contract_size))
                     )
-                except Exception:
+                except (InvalidOperation, TypeError, ValueError):
                     return False, Decimal(0), "linear derivative contractSize is invalid"
                 if (
                     not contract_multiplier.is_finite()
