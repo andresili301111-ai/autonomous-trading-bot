@@ -901,10 +901,12 @@ export class BotController extends DurableObject<Env> {
       this.hold("Final Spot order sizing inputs are unavailable");
       return;
     }
-    const finalQtyUnits = sizeSpotLimitQtyAtAsk(
+    const resizedQtyUnits = sizeSpotLimitQtyAtAsk(
       maximumNotionalUnits, finalAskUnits, qtyStepUnits, minQtyUnits, minNotionalUnits, maxQtyUnits
     );
-    if (finalQtyUnits <= 0n) {
+    const finalQtyUnits = resizedQtyUnits < qtyUnits ? resizedQtyUnits : qtyUnits;
+    if (finalQtyUnits <= 0n || finalQtyUnits < minQtyUnits ||
+        multiplyUnits(finalQtyUnits, finalAskUnits) < minNotionalUnits) {
       this.log("strategy_hold", "Final Ask price leaves no valid Spot quantity above exchange minimums", {
         symbol, ask:finalAskRaw, approved_quote_notional:formatUnits(maximumNotionalUnits)
       });
