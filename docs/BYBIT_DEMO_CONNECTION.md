@@ -1,6 +1,6 @@
 # Bybit Demo connection
 
-The private PWA accepts a read-write API key created specifically in Bybit Demo Trading. It verifies API-key metadata and account access, then encrypts the keypair with AES-256-GCM in D1 using the existing Cloudflare secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`.
+The private PWA accepts a read-write API key created specifically in Bybit Demo Trading. It verifies account access and, when the Demo API exposes it, API-key metadata, then encrypts the keypair with AES-256-GCM in D1 using the existing Cloudflare secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`.
 
 **No new encryption secret is required for the already configured Cloudflare Worker.** Do not rotate or delete that secret: previously stored credentials would become unreadable.
 
@@ -17,7 +17,7 @@ Start is a user action in the PWA. Stop prevents new entries and cancels pending
 ## Permissions and credentials
 
 - Use a key created inside Bybit Demo Trading, not a Live key.
-- Read access and Spot trade permission are required for the currently enabled strategy.
+- Read access and Spot trade permission are required for the currently enabled strategy. Bybit Demo may not expose the API-key metadata endpoint; in that case the PWA labels permissions as unverified instead of rejecting an otherwise valid account. Bybit itself still enforces Spot trade permission when an order is submitted.
 - Additional API permission groups are not used by this application; there are no transfer or withdrawal routes.
 - Never paste the API key or secret into ChatGPT or a source file. Enter them only into the authenticated PWA connection form.
 - Disconnect deletes the encrypted keypair from D1. Rotating the encryption secret makes previously stored credentials unreadable.
