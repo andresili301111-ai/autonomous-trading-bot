@@ -9,27 +9,32 @@ from autotrader.order_constraints import (
 
 
 def test_market_constraints_parse_ccxt_limits():
-    constraints = MarketOrderConstraints.from_ccxt_market({
-        "active": True,
-        "limits": {
-            "amount": {"min": "0.01", "max": "10"},
-            "cost": {"min": "5", "max": "1000"},
-        },
-    })
+    constraints = MarketOrderConstraints.from_ccxt_market(
+        {
+            "active": True,
+            "limits": {
+                "amount": {"min": "0.01", "max": "10"},
+                "cost": {"min": "5", "max": "1000"},
+            },
+        }
+    )
     assert constraints.min_amount == Decimal("0.01")
     assert constraints.max_amount == Decimal(10)
-    assert constraints.min_cost == Decimal("5")
-    assert constraints.max_cost == Decimal("1000")
+    assert constraints.min_cost == Decimal(5)
+    assert constraints.max_cost == Decimal(1000)
 
 
 def test_order_within_all_known_bounds_is_accepted():
     result = check_order_constraints(
-        {"active": True, "limits": {
-            "amount": {"min": "0.01", "max": "2"},
-            "cost": {"min": "5", "max": "500"},
-        }},
+        {
+            "active": True,
+            "limits": {
+                "amount": {"min": "0.01", "max": "2"},
+                "cost": {"min": "5", "max": "500"},
+            },
+        },
         amount=Decimal("0.1"),
-        price=Decimal("100"),
+        price=Decimal(100),
     )
     assert result.accepted
     assert result.violations == ()
@@ -47,10 +52,13 @@ def test_order_within_all_known_bounds_is_accepted():
 )
 def test_order_outside_known_bounds_is_rejected(amount, price, expected):
     result = check_order_constraints(
-        {"active": True, "limits": {
-            "amount": {"min": "0.01", "max": "2"},
-            "cost": {"min": "5", "max": "500"},
-        }},
+        {
+            "active": True,
+            "limits": {
+                "amount": {"min": "0.01", "max": "2"},
+                "cost": {"min": "5", "max": "500"},
+            },
+        },
         amount=Decimal(amount),
         price=Decimal(price),
     )
@@ -60,10 +68,13 @@ def test_order_outside_known_bounds_is_rejected(amount, price, expected):
 
 def test_inactive_market_is_rejected():
     result = check_order_constraints(
-        {"active": False, "limits": {
-            "amount": {"min": "0.01"},
-            "cost": {"min": "5"},
-        }},
+        {
+            "active": False,
+            "limits": {
+                "amount": {"min": "0.01"},
+                "cost": {"min": "5"},
+            },
+        },
         amount=Decimal(1),
         price=Decimal(10),
     )
@@ -97,23 +108,29 @@ def test_missing_minima_can_be_reported_without_rejecting():
 @pytest.mark.parametrize("value", [0, -1, "NaN", "Infinity", True, 1.5])
 def test_market_limit_values_reject_invalid_or_binary_float_values(value):
     with pytest.raises(ValueError):
-        MarketOrderConstraints.from_ccxt_market({
-            "limits": {"amount": {"min": value}},
-        })
+        MarketOrderConstraints.from_ccxt_market(
+            {"limits": {"amount": {"min": value}}}
+        )
 
 
-@pytest.mark.parametrize("amount,price", [
-    (Decimal(0), Decimal(1)),
-    (Decimal(1), Decimal(-1)),
-    (Decimal("NaN"), Decimal(1)),
-])
+@pytest.mark.parametrize(
+    ("amount", "price"),
+    [
+        (Decimal(0), Decimal(1)),
+        (Decimal(1), Decimal(-1)),
+        (Decimal("NaN"), Decimal(1)),
+    ],
+)
 def test_order_values_must_be_finite_and_positive(amount, price):
     with pytest.raises(ValueError):
         check_order_constraints(
-            {"active": True, "limits": {
-                "amount": {"min": "0.01"},
-                "cost": {"min": "1"},
-            }},
+            {
+                "active": True,
+                "limits": {
+                    "amount": {"min": "0.01"},
+                    "cost": {"min": "1"},
+                },
+            },
             amount=amount,
             price=price,
         )
