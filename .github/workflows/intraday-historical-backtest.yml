@@ -24,6 +24,7 @@ on:
       days:
         description: Historical lookback window
         required: true
+        default: "180"
         type: choice
         options:
           - "90"
@@ -37,6 +38,7 @@ on:
       order_budget:
         description: Maximum quote amount per simulated entry
         required: true
+        default: "25"
         type: choice
         options:
           - "5"
