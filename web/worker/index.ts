@@ -487,6 +487,7 @@ export class BotController extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), clientOrderId);
     this.log("order_cancel_requested", "Cancel requested for managed Demo order", {client_order_id:clientOrderId});
     await this.reconcileOrder(credentials, clientOrderId);
+    await this.reconcileProtectionOrders(credentials);
     return this.status();
   }
   async reconcile(): Promise<Record<string, unknown>> {
