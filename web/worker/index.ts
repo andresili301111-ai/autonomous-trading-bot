@@ -1509,6 +1509,35 @@ async function syncTelegramMenu(env: Env, chatId: number): Promise<Record<string
   return result;
 }
 
+const TELEGRAM_WEBHOOK_URL = "https://autonomous-trading-bot-private-pwa.fernjs44.workers.dev/telegram/webhook";
+
+async function ensureTelegramWebhook(env: Env): Promise<{configured:boolean;changed:boolean}|null> {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return null;
+  const before = await telegramCall(env,"getWebhookInfo",{});
+  const beforeUrl = typeof before?.url === "string" ? before.url : "";
+  const changed = beforeUrl !== TELEGRAM_WEBHOOK_URL;
+  if (changed) {
+    await telegramCall(env,"setWebhook",{
+      url:TELEGRAM_WEBHOOK_URL,
+      secret_token:env.TELEGRAM_WEBHOOK_SECRET,
+      allowed_updates:["message"],
+      drop_pending_updates:false
+    });
+  }
+  const verified = await telegramCall(env,"getWebhookInfo",{});
+  if (verified?.url !== TELEGRAM_WEBHOOK_URL) {
+    throw new Error("telegram_webhook_target_verification_failed");
+  }
+  return {configured:true,changed};
+}
+
+async function claimTelegramUpdate(env: Env, updateId: number): Promise<boolean> {
+  const row = await env.AUTH_DB.prepare(
+    "INSERT OR IGNORE INTO telegram_updates(update_id,processed_at) VALUES(?1,?2) RETURNING update_id"
+  ).bind(String(updateId),new Date().toISOString()).first<{update_id:string}>();
+  return row !== null;
+}
+
 async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<Response> {
   const secret = env.TELEGRAM_WEBHOOK_SECRET ?? "";
   if (!secret || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_USER_ID) {
@@ -1521,6 +1550,8 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   if (raw === null) return json({error:"request_too_large"},413);
   let update: any;
   try { update = JSON.parse(raw || "{}"); } catch { return json({error:"invalid_json"},400); }
+  const updateId = update?.update_id;
+  if (!Number.isSafeInteger(updateId) || updateId < 0) return json({error:"invalid_update_id"},400);
   const message = update?.message;
   if (!isTelegramOwnerPrivateMessage(message,env.TELEGRAM_ALLOWED_USER_ID) ||
       typeof message.text !== "string") {
@@ -1529,6 +1560,11 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   }
   const chatId = Number(message.chat?.id);
   if (!Number.isSafeInteger(chatId) || chatId <= 0) return json({ok:true});
+  try {
+    if (!(await claimTelegramUpdate(env,updateId))) return json({ok:true});
+  } catch {
+    return json({error:"telegram_storage_unavailable"},503);
+  }
   const parts = message.text.trim().split(/\s+/);
   const command = (parts.shift() ?? "").split("@")[0].toLowerCase();
   const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
@@ -1856,6 +1892,13 @@ export default {
     return secure(await env.ASSETS.fetch(req));
   },
   async scheduled(_event: unknown, env: Env): Promise<void> {
+    try {
+      const webhook = await ensureTelegramWebhook(env);
+      if (webhook) console.log("telegram_webhook_verified",JSON.stringify(webhook));
+      else console.warn("telegram_webhook_registration_skipped: required secrets are missing");
+    } catch (error) {
+      console.error("telegram_webhook_registration_failed",error instanceof Error ? error.message : "unknown_error");
+    }
     const chatId = Number(env.TELEGRAM_ALLOWED_USER_ID ?? "");
     if (!Number.isSafeInteger(chatId) || chatId <= 0) {
       console.error("telegram_menu_sync_skipped: invalid owner chat configuration");
