@@ -51,6 +51,7 @@ jobs:
           OWNER_EMAIL: ${{ secrets.ATB_OWNER_EMAIL }}
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing CLOUDFLARE_API_TOKEN repository secret" && exit 1)
-          test -n "$OWNER_EMAIL" || (echo "Missing ATB_OWNER_EMAIL repository secret" && exit 1)
-          printf '%s' "$OWNER_EMAIL" | npx wrangler secret put OWNER_EMAIL
+          if [ -n "$OWNER_EMAIL" ]; then
+            printf '%s' "$OWNER_EMAIL" | npx wrangler secret put OWNER_EMAIL
+          fi
           npx wrangler deploy
