@@ -205,3 +205,27 @@ def test_venue_minimum_notional_blocks_too_small_entry() -> None:
 
     assert result.trades == ()
     assert result.unfilled_entry_signals == 1
+
+
+
+def test_strategy_receives_bounded_rolling_windows() -> None:
+    start_15m = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    start_1h = start_15m - timedelta(hours=300)
+    bars_15m = make_bars("BTCUSDT", start=start_15m, count=300, minutes=15)
+    bars_1h = make_bars("BTCUSDT", start=start_1h, count=300, minutes=60)
+
+    class WindowGuard:
+        parameters = IntradayParameters()
+        max_15m = 0
+        max_1h = 0
+
+        def select_one(self, candles_15m, candles_1h, market_type):
+            self.max_15m = max(self.max_15m, len(candles_15m))
+            self.max_1h = max(self.max_1h, len(candles_1h))
+            return None
+
+    suite = WindowGuard()
+    IntradayBacktestEngine(config(), suite).run(bars_15m, bars_1h)
+
+    assert suite.max_15m == 250
+    assert suite.max_1h == 250
