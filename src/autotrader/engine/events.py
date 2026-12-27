@@ -1,4 +1,4 @@
-"""Versioned, immutable event envelope and canonical event types."""
+"""Versioned, deeply immutable event envelope and canonical event types."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -29,6 +29,16 @@ class EventType(str, Enum):
     EMERGENCY_STOP = "risk.emergency_stop"
 
 
+def _freeze(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze(item) for item in value)
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class EventEnvelope:
     event_type: EventType
@@ -46,10 +56,14 @@ class EventEnvelope:
     def __post_init__(self) -> None:
         if self.schema_version < 1:
             raise ValueError("schema_version must be positive")
-        if not self.source.strip():
+        if not isinstance(self.source, str) or not self.source.strip():
             raise ValueError("source must not be empty")
+        if not isinstance(self.event_type, EventType):
+            raise ValueError("event_type must be an EventType")
+        if not isinstance(self.payload, Mapping):
+            raise TypeError("payload must be a mapping")
         for name in ("occurred_at", "received_at"):
             value = getattr(self, name)
             if value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError(f"{name} must be timezone-aware")
-        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
+        object.__setattr__(self, "payload", _freeze(self.payload))
