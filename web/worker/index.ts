@@ -362,7 +362,14 @@ function decimalUnits(value: unknown): bigint {
   if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 30) throw new Error("Decimal exponent is out of range");
   const digits = BigInt(match[2] + fraction);
   const shift = 18 + exponent - fraction.length;
-  const magnitude = shift >= 0 ? digits * (10n ** BigInt(shift)) : digits / (10n ** BigInt(-shift));
+  let magnitude: bigint;
+  if (shift >= 0) {
+    magnitude = digits * (10n ** BigInt(shift));
+  } else {
+    const divisor = 10n ** BigInt(-shift);
+    if (digits % divisor !== 0n) throw new Error("Exchange decimal exceeds supported precision");
+    magnitude = digits / divisor;
+  }
   return match[1] === "-" ? -magnitude : magnitude;
 }
 function multiplyUnits(left: bigint, right: bigint): bigint {
