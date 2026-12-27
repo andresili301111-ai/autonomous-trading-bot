@@ -225,3 +225,49 @@ def test_pipeline_requires_fresh_risk_snapshot_after_successful_submission() -> 
         bus.close()
 
     asyncio.run(scenario())
+
+
+
+def test_lifecycle_attempts_every_shutdown_hook_after_failure() -> None:
+    calls: list[str] = []
+
+    async def start_a(): calls.append("start-a")
+    async def start_b(): calls.append("start-b")
+    async def stop_a(): calls.append("stop-a")
+    async def stop_b():
+        calls.append("stop-b")
+        raise RuntimeError("cleanup failed")
+
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a, stop_b])
+
+    async def scenario() -> None:
+        await lifecycle.start()
+        with pytest.raises(RuntimeError, match="cleanup failed"):
+            await lifecycle.stop()
+        assert lifecycle.state is EngineState.FAILED
+
+    asyncio.run(scenario())
+    assert calls == ["start-a", "start-b", "stop-b", "stop-a"]
+
+
+def test_lifecycle_startup_failure_rolls_back_only_completed_hooks_once() -> None:
+    calls: list[str] = []
+
+    async def start_a(): calls.append("start-a")
+    async def start_b():
+        calls.append("start-b")
+        raise RuntimeError("startup failed")
+    async def stop_a(): calls.append("stop-a")
+    async def stop_b(): calls.append("stop-b")
+
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a, stop_b])
+
+    async def scenario() -> None:
+        with pytest.raises(RuntimeError, match="startup failed"):
+            await lifecycle.start()
+        assert lifecycle.state is EngineState.FAILED
+        await lifecycle.stop()
+        assert lifecycle.state is EngineState.STOPPED
+
+    asyncio.run(scenario())
+    assert calls == ["start-a", "start-b", "stop-a"]
