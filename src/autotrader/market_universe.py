@@ -15,7 +15,7 @@ class MarketCandidate:
     market_type: str
     base: str
     quote: str
-    active: bool
+    active: bool | None
     bid: Decimal | None
     ask: Decimal | None
     last: Decimal | None
@@ -168,7 +168,7 @@ class MarketUniverseScanner:
         markets = await self.exchange.load_markets()
         selected: dict[str, Mapping[str, Any]] = {}
         for symbol, market in markets.items():
-            if filters.active_only and market.get("active") is False:
+            if filters.active_only and market.get("active") is not True:
                 continue
             if not any(bool(market.get(kind)) for kind in filters.market_types):
                 continue
@@ -211,7 +211,8 @@ class MarketUniverseScanner:
                 exchange=self.exchange_id, symbol=symbol,
                 market_type=next(kind for kind in filters.market_types if market.get(kind)),
                 base=str(market.get("base") or ""), quote=str(market.get("quote") or ""),
-                active=market.get("active") is not False, bid=bid, ask=ask, last=last,
+                active=market.get("active") if isinstance(market.get("active"), bool) else None,
+                bid=bid, ask=ask, last=last,
                 quote_volume=quote_volume, spread_pct=spread,
                 min_amount=_decimal(amount_limits.get("min")),
                 min_cost=_decimal(cost_limits.get("min")),

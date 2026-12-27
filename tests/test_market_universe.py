@@ -123,3 +123,34 @@ def test_universe_filters_reject_invalid_depth_threshold(value):
 def test_universe_filters_reject_invalid_orderbook_limit(limit):
     with pytest.raises(ValueError, match="orderbook_limit"):
         UniverseFilters(orderbook_limit=limit)
+
+
+@pytest.mark.asyncio
+async def test_active_only_excludes_markets_with_unknown_active_status():
+    class UnknownActive(FakeExchange):
+        async def load_markets(self):
+            markets = await super().load_markets()
+            markets["UNKNOWN/USDT"] = {
+                "spot": True, "active": None, "base": "UNKNOWN", "quote": "USDT"
+            }
+            markets["MISSING/USDT"] = {
+                "spot": True, "base": "MISSING", "quote": "USDT"
+            }
+            return markets
+
+        async def fetch_tickers(self, symbols=None):
+            tickers = await super().fetch_tickers(symbols)
+            tickers["UNKNOWN/USDT"] = {"last": 1, "quoteVolume": 10000}
+            tickers["MISSING/USDT"] = {"last": 1, "quoteVolume": 10000}
+            return tickers
+
+    scanner = MarketUniverseScanner(UnknownActive())
+    active = await scanner.scan(UniverseFilters(market_types=("spot",)))
+    assert [item.symbol for item in active] == ["BTC/USDT"]
+
+    include_unknown = await scanner.scan(UniverseFilters(
+        market_types=("spot",), active_only=False
+    ))
+    statuses = {item.symbol: item.active for item in include_unknown}
+    assert statuses["UNKNOWN/USDT"] is None
+    assert statuses["MISSING/USDT"] is None
