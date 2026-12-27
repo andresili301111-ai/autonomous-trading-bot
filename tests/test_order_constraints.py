@@ -94,9 +94,19 @@ def test_missing_minima_can_be_reported_without_rejecting():
     assert set(result.unknown_constraints) == {"min_amount", "min_cost"}
 
 
-@pytest.mark.parametrize("value", [0, -1, "NaN", "Infinity", True, 1.5])
-def test_market_limit_values_reject_invalid_or_binary_float_values(value):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        (0, ValueError),
+        (-1, ValueError),
+        ("NaN", ValueError),
+        ("Infinity", ValueError),
+        (True, TypeError),
+        (1.5, TypeError),
+    ],
+)
+def test_market_limit_values_reject_invalid_or_binary_float_values(value, error):
+    with pytest.raises(error):
         MarketOrderConstraints.from_ccxt_market({
             "limits": {"amount": {"min": value}},
         })
