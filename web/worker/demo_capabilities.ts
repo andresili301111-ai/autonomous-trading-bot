@@ -5,5 +5,9 @@ export function hasSpotTradePermission(permissions: unknown): boolean {
 }
 
 export function hasUnmanagedBaseBalance(exchangeBalance: bigint, botOwnedBalance: bigint): boolean {
-  return exchangeBalance !== botOwnedBalance;
+  return exchangeBalance > botOwnedBalance;
+}
+
+export function hasBaseInventoryShortfall(exchangeBalance: bigint, botOwnedBalance: bigint): boolean {
+  return exchangeBalance < botOwnedBalance;
 }
