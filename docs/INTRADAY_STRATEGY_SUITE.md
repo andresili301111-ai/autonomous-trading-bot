@@ -73,7 +73,7 @@ multiplier M, fee rate f, and slippage rate s:
 - Risk budget: B = E × r.
 - Risk-sized quantity: Qr = B/U.
 - Exposure cap: Nmax = E × min(e, leverage), where e is the configured
-  maximum position-notional fraction and leverage is the leverage ceiling.
+  maximum margin-allocation fraction and leverage is the leverage ceiling.
 - Final quantity is the smaller of risk-sized and exposure-sized quantity,
   rounded **down** to the venue lot step.
 
@@ -92,7 +92,7 @@ market impact are not yet modeled by this module.
 | Peak-to-current drawdown circuit breaker | 5.0% |
 | Maximum open positions | 2 |
 | Maximum entries per day | 4 |
-| Maximum position notional | 25% of equity |
+| Maximum margin allocation | 25% of equity |
 | Futures leverage ceiling | 2x |
 | Maximum hold | 12 x 15m bars (3 hours) |
 
