@@ -157,6 +157,7 @@ def test_trade_plan_calculates_stop_target_and_risk_sized_quantity() -> None:
         fee_rate=Decimal("0.001"),
         slippage_rate=Decimal("0.0005"),
         lot_step=Decimal("0.001"),
+        tick_size=Decimal("0.1"),
     )
 
     assert plan.side is PositionSide.LONG
@@ -178,6 +179,7 @@ def test_short_futures_plan_reverses_stop_and_target() -> None:
         fee_rate=Decimal("0.001"),
         slippage_rate=Decimal("0.0005"),
         lot_step=Decimal("0.001"),
+        tick_size=Decimal("0.1"),
     )
     assert plan.stop_loss == Decimal("101.5")
     assert plan.take_profit == Decimal("97.0")
@@ -283,3 +285,54 @@ def test_vwap_reclaim_uses_volume_weighted_cross_and_rsi_confirmation() -> None:
     proposals = IntradayStrategySuite().evaluate(bars_15m, bars_1h, MarketType.SPOT)
 
     assert any(item.strategy_id is StrategyId.VWAP_RECLAIM for item in proposals)
+
+
+
+def test_risk_policy_enforces_hard_ceiling_values() -> None:
+    with pytest.raises(ValueError, match="risk_fraction cannot exceed 0.5%"):
+        IntradayRiskPolicy(
+            risk_fraction=Decimal("0.006"),
+            max_daily_loss_fraction=Decimal("0.01"),
+            max_drawdown_fraction=Decimal("0.05"),
+            max_margin_allocation_fraction=Decimal("0.25"),
+            max_leverage=Decimal(2),
+            max_trades_per_day=4,
+            max_open_positions=2,
+            max_holding_bars=12,
+        )
+    with pytest.raises(ValueError, match="max_leverage must be between 1x and 2x"):
+        IntradayRiskPolicy(
+            risk_fraction=Decimal("0.0025"),
+            max_daily_loss_fraction=Decimal("0.01"),
+            max_drawdown_fraction=Decimal("0.05"),
+            max_margin_allocation_fraction=Decimal("0.25"),
+            max_leverage=Decimal(3),
+            max_trades_per_day=4,
+            max_open_positions=2,
+            max_holding_bars=12,
+        )
+
+
+def test_trade_plan_rounds_protective_prices_to_venue_tick() -> None:
+    plan = build_trade_plan(
+        signal(),
+        entry_price=Decimal("100.03"),
+        equity=Decimal(10000),
+        market_type=MarketType.SPOT,
+        policy=IntradayRiskPolicy(
+            risk_fraction=Decimal("0.0025"),
+            max_daily_loss_fraction=Decimal("0.01"),
+            max_drawdown_fraction=Decimal("0.05"),
+            max_margin_allocation_fraction=Decimal("0.25"),
+            max_leverage=Decimal(1),
+            max_trades_per_day=4,
+            max_open_positions=2,
+            max_holding_bars=12,
+        ),
+        fee_rate=Decimal("0.001"),
+        slippage_rate=Decimal("0.0005"),
+        lot_step=Decimal("0.001"),
+        tick_size=Decimal("0.1"),
+    )
+    assert plan.stop_loss == Decimal("98.5")
+    assert plan.take_profit == Decimal("103.1")
