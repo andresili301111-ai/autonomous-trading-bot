@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-import pytest
-
 from engine_core import evaluate
 
 
@@ -60,8 +56,8 @@ def test_bullish_cross_is_capped_and_includes_protective_stop():
     result = evaluate(bullish_payload())
     assert result["signal"] == "buy"
     assert result["allowed"] is True
-    assert result["quantity"] == "0.1"
-    assert result["quote_notional"] == "10.0"
+    assert result["quantity"] == "0.10000"
+    assert result["quote_notional"] == "10.00000"
     assert result["stop_loss_price"] == "98.0"
     assert result["risk_policy"] == "spot-demo-v1"
 
@@ -110,7 +106,7 @@ def test_entry_is_blocked_when_spot_inventory_exists():
 
 def test_bearish_cross_only_sells_existing_inventory():
     data = payload(
-        closes=[110] + [100] * 20,
+        closes=[110] * 20 + [90],
         account_overrides={
             "position_qty": "0.05",
             "open_positions": 1,
@@ -120,7 +116,7 @@ def test_bearish_cross_only_sells_existing_inventory():
     result = evaluate(data)
     assert result["signal"] == "sell"
     assert result["allowed"] is True
-    assert result["quantity"] == "0.05"
+    assert result["quantity"] == "0.05000"
 
 
 def test_bearish_cross_never_opens_a_short_position():
