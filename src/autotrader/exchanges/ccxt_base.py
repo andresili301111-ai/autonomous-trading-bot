@@ -6,6 +6,7 @@ Private account reads are allowed only after a Demo environment is configured.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from decimal import Decimal
 from collections.abc import Mapping
 from typing import Any
@@ -18,6 +19,18 @@ class DemoCredentials:
     api_key: str
     secret: str
     password: str | None = None
+
+    @classmethod
+    def from_env(cls, prefix: str) -> "DemoCredentials":
+        """Load a Demo keypair without logging or persisting its values."""
+        if not prefix or not prefix.replace("_", "").isalnum():
+            raise ValueError("credential environment prefix must be alphanumeric")
+        api_key = os.environ.get(f"{prefix}_API_KEY")
+        secret = os.environ.get(f"{prefix}_API_SECRET")
+        passphrase = os.environ.get(f"{prefix}_API_PASSPHRASE")
+        if not api_key or not secret:
+            raise ValueError(f"missing {prefix}_API_KEY or {prefix}_API_SECRET")
+        return cls(api_key=api_key, secret=secret, password=passphrase)
 
     def __post_init__(self) -> None:
         if not self.api_key or not self.secret:
