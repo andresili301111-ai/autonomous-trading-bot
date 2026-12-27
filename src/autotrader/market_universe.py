@@ -6,9 +6,10 @@ orders or requests private account information.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +37,7 @@ class MarketCandidate:
 class UniverseFilters:
     market_types: tuple[str, ...] = ("spot", "swap", "future")
     quote_currencies: tuple[str, ...] = ()
-    min_quote_volume: Decimal = Decimal("0")
+    min_quote_volume: Decimal = Decimal(0)
     max_spread_pct: Decimal | None = None
     active_only: bool = True
     # Requires ticker bid/ask fields; this does not fetch a depth order book.
@@ -130,9 +131,9 @@ class MarketUniverseScanner:
                 spread = ((ask - bid) / mid) * Decimal(100)
             if quote_volume is None or quote_volume < filters.min_quote_volume:
                 continue
-            if filters.max_spread_pct is not None:
-                if spread is None or spread > filters.max_spread_pct:
-                    continue
+            if (filters.max_spread_pct is not None
+                    and (spread is None or spread > filters.max_spread_pct)):
+                continue
             if filters.require_bid_ask and (bid is None or ask is None):
                 continue
             limits = market.get("limits") or {}
