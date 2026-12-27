@@ -163,3 +163,38 @@ def test_native_bar_validation_rejects_malformed_decimal_text() -> None:
     )
     with pytest.raises((ValueError, RuntimeError), match="decimal strings"):
         validate_bar(bar)
+
+
+@pytest.mark.parametrize(
+    ("open_price", "high_price", "low_price", "close_price"),
+    [
+        ("101", "100", "99", "100.5"),
+        ("100", "101", "99", "102"),
+        ("100", "102", "101", "100.5"),
+        ("100", "102", "99", "98"),
+        (
+            "1.00000000000000000002",
+            "1.00000000000000000001",
+            "1.0",
+            "1.00000000000000000000",
+        ),
+    ],
+)
+def test_native_bar_validation_rejects_inconsistent_ohlc(
+    open_price, high_price, low_price, close_price
+):
+    from autotrader.native import bar_event, validate_bar
+
+    bar = bar_event(
+        venue="bybit",
+        symbol="BTC/USDT",
+        timestamp_ns=1_800_000_000_000_000_000,
+        sequence=5,
+        open=open_price,
+        high=high_price,
+        low=low_price,
+        close=close_price,
+        volume="1",
+    )
+    with pytest.raises((ValueError, RuntimeError), match="bar high must be"):
+        validate_bar(bar)
