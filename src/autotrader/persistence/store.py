@@ -119,6 +119,7 @@ class SqlAlchemyEventStore:
                 PositionRecord.venue == record.venue,
                 PositionRecord.account_id == record.account_id,
                 PositionRecord.instrument_id == record.instrument_id,
+                PositionRecord.side == record.side,
             ))
             if current is None:
                 session.add(record)
@@ -132,12 +133,15 @@ class SqlAlchemyEventStore:
             session.expunge(result)
             return result
 
-    def delete_position(self, *, venue: str, account_id: str, instrument_id: str) -> bool:
+    def delete_position(
+        self, *, venue: str, account_id: str, instrument_id: str, side: str
+    ) -> bool:
         with self._sessions.begin() as session:
             current = session.scalar(select(PositionRecord).where(
                 PositionRecord.venue == venue,
                 PositionRecord.account_id == account_id,
                 PositionRecord.instrument_id == instrument_id,
+                PositionRecord.side == side,
             ))
             if current is None:
                 return False
