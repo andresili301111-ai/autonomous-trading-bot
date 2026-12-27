@@ -43,3 +43,27 @@ def test_order_intent_is_only_a_proposal():
 def test_order_intent_rejects_non_positive_quantity():
     with pytest.raises(ValueError, match="positive"):
         OrderIntent("TEST", Side.BUY, Decimal(0), "invalid")
+
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"symbol": None},
+        {"timestamp": "2026-01-01T00:00:00Z"},
+        {"open": 10.0},
+    ],
+)
+def test_bar_rejects_untyped_fields(changes):
+    expected = TypeError if "open" in changes else ValueError
+    with pytest.raises(expected):
+        make_bar(**changes)
+
+
+def test_order_intent_rejects_untyped_text_and_quantity():
+    with pytest.raises(ValueError, match="symbol"):
+        OrderIntent(None, Side.BUY, Decimal(1), "valid reason")
+    with pytest.raises(TypeError, match="Decimal"):
+        OrderIntent("TEST", Side.BUY, 1.0, "valid reason")
+    with pytest.raises(ValueError, match="reason"):
+        OrderIntent("TEST", Side.BUY, Decimal(1), None)
