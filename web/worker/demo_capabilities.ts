@@ -3,3 +3,7 @@ export function hasSpotTradePermission(permissions: unknown): boolean {
   const spot = (permissions as { Spot?: unknown }).Spot;
   return Array.isArray(spot) && spot.includes("SpotTrade");
 }
+
+export function hasUnmanagedBaseBalance(exchangeBalance: bigint, botOwnedBalance: bigint): boolean {
+  return exchangeBalance !== botOwnedBalance;
+}
