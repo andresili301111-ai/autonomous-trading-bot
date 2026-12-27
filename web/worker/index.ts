@@ -517,19 +517,24 @@ export class BotController extends DurableObject<Env> {
       if ((decimalUnits(this.accounting().net_qty) > 0n || pendingProtection > 0) && state.symbol !== symbol) {
         throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
       }
-      const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
-        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+      const [normalOrders, tpslOrders, ocoOrders, stopOrders] = await Promise.all([
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"}),
+        bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"StopOrder",limit:"50"})
       ]);
-      const knownProtection = new Set<string>();
-      for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
-        try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) knownProtection.add(id); } catch {}
+      const managedOrderIds = new Set<string>();
+      for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
+        managedOrderIds.add(order.client_order_id);
+        if (order.order_id) managedOrderIds.add(order.order_id);
       }
-      const protectionOrders = [...(tpslOrders.result?.list ?? []), ...(ocoOrders.result?.list ?? [])];
-      const foreignTpsl = protectionOrders.some((item:any) => !knownProtection.has(String(item.orderId ?? "")));
-      if ((normalOrders.result?.list ?? []).length > 0 || foreignTpsl) {
-        throw new Error("Close unrelated open Spot orders on this symbol before starting the bot");
+      const managedProtectionIds = new Set<string>();
+      for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
+        try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
+      }
+      const protectionOrders = [...tpslOrders,...ocoOrders,...stopOrders];
+      if (hasForeignOpenOrders(normalOrders, protectionOrders, managedOrderIds, managedProtectionIds)) {
+        throw new Error("Close unrelated open Spot orders across the Demo account before starting the bot");
       }
       const market = await bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol});
       const instrument = market.result?.list?.[0];
@@ -679,7 +684,7 @@ export class BotController extends DurableObject<Env> {
     const credentials = await loadStoredDemo(this.env);
     if (!credentials) { this.hold("Demo credentials are missing"); return; }
     await this.reconcileOrders(credentials);
-    if (!(await this.assertNoForeignOrders(credentials, state.symbol))) return;
+    if (!(await this.assertNoForeignOrders(credentials))) return;
     state = this.runtime();
     if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
@@ -805,7 +810,7 @@ export class BotController extends DurableObject<Env> {
       const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
       const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
       if (pending > 0 || protectedNow > 0 || decimalUnits(this.accounting().net_qty) > 0n) return;
-      if (!(await this.assertNoForeignOrders(credentials, symbol))) return;
+      if (!(await this.assertNoForeignOrders(credentials))) return;
       const freshWallet = await bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"});
       const freshAccount = freshWallet.result?.list?.[0] ?? {};
       const freshCoins = Array.isArray(freshAccount.coin) ? freshAccount.coin : [];
@@ -946,28 +951,24 @@ export class BotController extends DurableObject<Env> {
       client_order_id:clientOrderId, venue_status:venueStatus, filled:String(order.cumExecQty ?? "0")
     });
   }
-  private async assertNoForeignOrders(credentials: DemoCredentials, symbol: string): Promise<boolean> {
-    const [normal, tpsl, oco] = await Promise.all([
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+  private async assertNoForeignOrders(credentials: DemoCredentials): Promise<boolean> {
+    const [normal, tpsl, oco, stop] = await Promise.all([
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"StopOrder",limit:"50"})
     ]);
-    const protection = [...(tpsl.result?.list ?? []), ...(oco.result?.list ?? [])];
     const managedOrderIds = new Set<string>();
-    for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE symbol=? AND status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')", symbol)) {
+    for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
       managedOrderIds.add(order.client_order_id);
       if (order.order_id) managedOrderIds.add(order.order_id);
     }
     const managedProtectionIds = new Set<string>();
-    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
+    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
       try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
-    const foreignNormal = (normal.result?.list ?? []).some((item:any) =>
-      !managedOrderIds.has(String(item.orderId ?? "")) && !managedOrderIds.has(String(item.orderLinkId ?? "")));
-    const foreignProtection = (protection.result?.list ?? []).some((item:any) =>
-      !managedProtectionIds.has(String(item.orderId ?? "")));
-    if (foreignNormal || foreignProtection) {
-      this.hold("An unrelated Spot order appeared on the managed symbol; automatic trading paused");
+    if (hasForeignOpenOrders(normal, [...tpsl,...oco,...stop], managedOrderIds, managedProtectionIds)) {
+      this.hold("An unmanaged Spot order appeared on the Demo account, including another symbol; automatic trading paused");
       return false;
     }
     return true;
