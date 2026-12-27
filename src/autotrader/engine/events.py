@@ -1,0 +1,55 @@
+"""Versioned, immutable event envelope and canonical event types."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+from types import MappingProxyType
+from typing import Any
+from uuid import UUID, uuid4
+
+
+class EventType(str, Enum):
+    MARKET_DATA = "market.data"
+    SIGNAL_PROPOSED = "strategy.signal_proposed"
+    RISK_APPROVED = "risk.approved"
+    RISK_REJECTED = "risk.rejected"
+    ORDER_SUBMITTED = "execution.order_submitted"
+    ORDER_ACKNOWLEDGED = "execution.order_acknowledged"
+    ORDER_PARTIALLY_FILLED = "execution.order_partially_filled"
+    ORDER_FILLED = "execution.order_filled"
+    ORDER_REJECTED = "execution.order_rejected"
+    ORDER_UNKNOWN = "execution.order_unknown"
+    ORDER_CANCELLED = "execution.order_cancelled"
+    RECONCILIATION_STARTED = "portfolio.reconciliation_started"
+    RECONCILIATION_COMPLETED = "portfolio.reconciliation_completed"
+    RECONCILIATION_FAILED = "portfolio.reconciliation_failed"
+    ENGINE_HEALTH_CHANGED = "operations.engine_health_changed"
+    EMERGENCY_STOP = "risk.emergency_stop"
+
+
+@dataclass(frozen=True, slots=True)
+class EventEnvelope:
+    event_type: EventType
+    source: str
+    payload: Mapping[str, Any]
+    occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    event_id: UUID = field(default_factory=uuid4)
+    schema_version: int = 1
+    received_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    correlation_id: UUID | None = None
+    causation_id: UUID | None = None
+    venue: str | None = None
+    instrument_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.schema_version < 1:
+            raise ValueError("schema_version must be positive")
+        if not self.source.strip():
+            raise ValueError("source must not be empty")
+        for name in ("occurred_at", "received_at"):
+            value = getattr(self, name)
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{name} must be timezone-aware")
+        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))

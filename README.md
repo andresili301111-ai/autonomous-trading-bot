@@ -26,6 +26,11 @@ from optional external engines and broker gateways.
 - Funding-rate z-score analytics and OHLCV gap/order/duplicate diagnostics.
 - Tests and GitHub Actions CI for pytest and Ruff.
 
+- Modular async engine lifecycle, versioned event envelope and bounded event bus.
+- Separate strategy/ML proposal, independent fail-closed risk gate and short-lived Demo-only execution authorization.
+- Exchange adapter ports separated from strategy and execution orchestration.
+- Optional C++17 numerical extension via CMake + pybind11; CI compiles and tests the native module.
+
 ## Quick start
 
 Install:

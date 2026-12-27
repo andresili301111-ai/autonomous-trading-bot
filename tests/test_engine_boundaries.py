@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+
+from autotrader.application.lifecycle import EngineLifecycle, EngineState
+from autotrader.contracts import Side
+from autotrader.engine.event_bus import EventBus
+from autotrader.engine.events import EventEnvelope, EventType
+from autotrader.engine.risk_gate import IndependentRiskGate
+from autotrader.engine.signals import AccountMode, ExecutionAuthorization, SignalProposal
+from autotrader.execution.coordinator import ExecutionCoordinator
+
+
+def make_proposal() -> SignalProposal:
+    return SignalProposal("BTC/USDT", Side.BUY, Decimal("0.1"), Decimal("0.8"),
+                          "model-v1", datetime.now(timezone.utc), "unit test")
+
+
+def test_event_envelope_is_immutable_and_requires_aware_time() -> None:
+    event = EventEnvelope(EventType.MARKET_DATA, "unit-test", {"price": 10})
+    with pytest.raises(TypeError):
+        event.payload["price"] = 11
+    with pytest.raises(ValueError, match="timezone"):
+        EventEnvelope(EventType.MARKET_DATA, "unit-test", {}, occurred_at=datetime.now())
+
+
+def test_risk_gate_fails_closed_and_can_reduce_quantity() -> None:
+    gate = IndependentRiskGate(lambda signal, state: (True, Decimal("0.04"), "ok"),
+                               policy_version="risk-1")
+    result = gate.authorize(make_proposal(), {})
+    assert result.approved and result.authorization is not None
+    assert result.authorization.approved_quantity == Decimal("0.04")
+    gate.emergency_stop()
+    assert not gate.authorize(make_proposal(), {}).approved
+
+
+def test_risk_gate_rejects_quantity_expansion_and_exceptions() -> None:
+    expanding = IndependentRiskGate(lambda signal, state: (True, Decimal(1), "bad"),
+                                    policy_version="risk-1")
+    assert not expanding.authorize(make_proposal(), {}).approved
+    broken = IndependentRiskGate(lambda signal, state: 1 / 0, policy_version="risk-1")
+    assert not broken.authorize(make_proposal(), {}).approved
+
+
+def test_execution_requires_fresh_demo_authorization_and_is_one_shot() -> None:
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        async def submit(self, authorization):
+            return "demo-order-1"
+
+    signal = make_proposal()
+    now = datetime.now(timezone.utc)
+    auth = ExecutionAuthorization(signal.proposal_id, signal.instrument_id, signal.side,
+                                  Decimal("0.05"), AccountMode.DEMO, now,
+                                  now + timedelta(seconds=30), uuid4(), "risk-1")
+    coordinator = ExecutionCoordinator(DemoAdapter())
+    assert asyncio.run(coordinator.submit(auth)) == "demo-order-1"
+    with pytest.raises(ValueError, match="consumed"):
+        asyncio.run(coordinator.submit(auth))
+
+
+def test_execution_rejects_non_demo_adapter_and_expired_authorization() -> None:
+    class LiveAdapter:
+        account_mode = "live"
+    with pytest.raises(ValueError, match="Demo"):
+        ExecutionCoordinator(LiveAdapter())
+
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        async def submit(self, authorization):
+            raise AssertionError("expired authorization must not reach adapter")
+    now = datetime.now(timezone.utc)
+    signal = make_proposal()
+    expired = ExecutionAuthorization(signal.proposal_id, signal.instrument_id, signal.side,
+                                     Decimal("0.01"), AccountMode.DEMO,
+                                     now - timedelta(seconds=10), now - timedelta(seconds=1),
+                                     uuid4(), "risk-1")
+    with pytest.raises(ValueError, match="expired"):
+        asyncio.run(ExecutionCoordinator(DemoAdapter()).submit(expired))
+
+
+def test_event_bus_delivers_and_closes() -> None:
+    async def scenario() -> None:
+        bus = EventBus(maxsize=1)
+        event = EventEnvelope(EventType.MARKET_DATA, "test", {})
+        await bus.publish(event)
+        consumer = bus.consume()
+        received = await anext(consumer)
+        assert received.event_id == event.event_id
+        bus.close()
+        await consumer.aclose()
+        with pytest.raises(RuntimeError, match="closed"):
+            await bus.publish(event)
+    asyncio.run(scenario())
+
+
+def test_lifecycle_start_and_stop_are_ordered() -> None:
+    calls: list[str] = []
+    async def start_a(): calls.append("start-a")
+    async def start_b(): calls.append("start-b")
+    async def stop_a(): calls.append("stop-a")
+    async def stop_b(): calls.append("stop-b")
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a, stop_b])
+    async def scenario() -> None:
+        await lifecycle.start()
+        assert lifecycle.state is EngineState.RUNNING
+        await lifecycle.stop()
+        assert lifecycle.state is EngineState.STOPPED
+    asyncio.run(scenario())
+    assert calls == ["start-a", "start-b", "stop-b", "stop-a"]
+
+
+def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
+    from autotrader.engine.pipeline import TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        async def submit(self, authorization):
+            return "venue-demo-123"
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(DemoAdapter()),
+            events=bus,
+        )
+        outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert len(outcomes) == 1 and outcomes[0].approved
+        assert outcomes[0].venue_order_id == "venue-demo-123"
+        consumer = bus.consume()
+        emitted = [await anext(consumer) for _ in range(3)]
+        assert [event.event_type for event in emitted] == [
+            EventType.SIGNAL_PROPOSED, EventType.RISK_APPROVED,
+            EventType.ORDER_ACKNOWLEDGED,
+        ]
+        await consumer.aclose()
+        bus.close()
+
+    asyncio.run(scenario())

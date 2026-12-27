@@ -1,6 +1,6 @@
 # Target System Architecture — Python Engine + C++ Core
 
-Status: proposed architecture; no exchange execution is enabled by this document.
+Status: architecture plus initial executable boundaries implemented. The Python/C++ module skeleton, event contracts, risk gate, execution authorization boundary and native build are now present. Venue execution, durable persistence, model lifecycle and production runtime remain unimplemented; no exchange execution is enabled by this document.
 
 ## 1. Architecture decision
 
