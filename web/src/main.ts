@@ -62,7 +62,7 @@ function renderWorkspace(email: string) {
             <div class="field"><label for="symbol">MARKET</label><div class="input-shell"><span class="field-prefix">◈</span><input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled></div></div>
             <div class="field"><label for="budget">ORDER SIZE <span>USDT</span></label><div class="input-shell"><input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled><span class="input-suffix">USDT</span></div></div>
             <div class="execution-note" id="notice" role="status">Demo exchange connection is not configured. No orders can be placed.</div>
-            <div class="strategy-actions"><div class="run-actions"><button class="run-button" id="start" type="button" disabled><span class="run-icon">▶</span> Start strategy</button><button class="stop-button" id="stop" type="button" disabled aria-label="Stop strategy">Ⅱ</button></div><button class="reconcile-button" id="reconcile" type="button" disabled>Reconcile exchange state <span>↗</span></button></div>
+            <div class="strategy-actions"><div class="run-actions"><button class="run-button" id="start" type="button" disabled><span class="run-icon">▶</span> Start strategy</button><button class="stop-button" id="stop" type="button" disabled aria-label="Stop strategy">Ⅱ</button></div><button class="reconcile-button" id="test-order" type="button" disabled>Test one Demo order <span>↗</span></button><button class="reconcile-button" id="reconcile" type="button" disabled>Reconcile exchange state <span>↗</span></button></div>
           </section>
           <section class="connection-card">
             <div class="connection-heading"><div><span class="eyebrow-label">01 / EXCHANGE ACCESS</span><h2>Connect account</h2></div><span class="lock-mark">⌑</span></div>
@@ -121,6 +121,7 @@ function renderWorkspace(email: string) {
   const startButton = document.querySelector<HTMLButtonElement>("#start")!;
   const stopButton = document.querySelector<HTMLButtonElement>("#stop")!;
   const reconcileButton = document.querySelector<HTMLButtonElement>("#reconcile")!;
+  const testOrderButton = document.querySelector<HTMLButtonElement>("#test-order")!;
   const budgetInput = document.querySelector<HTMLInputElement>("#budget")!;
   const symbolInput = document.querySelector<HTMLInputElement>("#symbol")!;
   const tradingPanel = document.querySelector<HTMLElement>("#trading-data")!;
@@ -153,6 +154,7 @@ function renderWorkspace(email: string) {
       startButton.disabled = !demoReady || !engineReady || running || botHold;
       stopButton.disabled = !running;
       reconcileButton.disabled = !botHold;
+      testOrderButton.disabled = !demoReady || !engineReady || !running || botHold || health.bot_status === "degraded";
       connectButton.hidden = demoReady;
       if (demoReady) demoForm.hidden = true;
       connectButton.textContent = demoForm.hidden ? "Show connection form" : "Hide connection form";
@@ -189,6 +191,7 @@ function renderWorkspace(email: string) {
       startButton.disabled = true;
       stopButton.disabled = true;
       reconcileButton.disabled = true;
+      testOrderButton.disabled = true;
       connectButton.disabled = false;
       accountPanel.hidden = true;
       notice.textContent = "Cannot reach the service. Trading controls remain locked.";
@@ -270,6 +273,37 @@ function renderWorkspace(email: string) {
       }));
     } catch { /* Journal refresh is best-effort; status remains authoritative. */ }
   }
+  testOrderButton.addEventListener("click",async()=>{
+    const symbol = symbolInput.value.trim().toUpperCase();
+    const budget = budgetInput.value;
+    const confirmed = window.confirm(
+      "Submit ONE real Bybit Demo Spot test entry?\n\n" +
+      "Market: " + symbol + "\n" +
+      "Maximum configured budget: " + budget + " USDT (hard cap 25 USDT)\n" +
+      "Order: marketable Limit IOC Buy\n" +
+      "Attached exits: 2% stop-loss / 4% take-profit\n\n" +
+      "This bypasses only the SMA crossover condition. All balance, market, exposure and order-size checks remain active. The order may be accepted but not filled."
+    );
+    if (!confirmed) return;
+    testOrderButton.disabled = true;
+    notice.textContent = "Queueing one explicitly confirmed Bybit Demo test entry…";
+    try {
+      const response = await fetch("/api/bot/test-order",{
+        method:"POST",credentials:"same-origin",cache:"no-store",
+        headers:{"Content-Type":"application/json",Accept:"application/json"},body:"{}"
+      });
+      const result = await response.json() as {error?:string;queued?:boolean;symbol?:string;order_notional_usdt?:string};
+      if (!response.ok) throw new Error(result.error ?? "demo_test_order_failed");
+      notice.textContent = "One Demo test entry queued for " + String(result.symbol ?? symbol) +
+        " (configured cap " + String(result.order_notional_usdt ?? budget) +
+        " USDT). It will pass the normal risk gates on the next engine tick. Check Order Lifecycle for accepted/rejected/filled status.";
+      await loadBotData();
+    } catch(error) {
+      notice.textContent = error instanceof Error ? error.message : "Could not queue the Demo test order.";
+    } finally {
+      await checkStatus();
+    }
+  });
   startButton.addEventListener("click",async()=>{
     startButton.disabled=true;
     notice.textContent="Starting the Bybit Demo strategy…";
