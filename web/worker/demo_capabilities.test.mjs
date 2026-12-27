@@ -60,6 +60,7 @@ test("fails closed when exchange minimum metadata is missing", () => {
 
 test("recognizes only the Demo permission-metadata endpoint denial as unavailable", () => {
   assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10005")), true);
+  assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10005: Permission denied")), true);
   assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10003")), false);
   assert.equal(isDemoPermissionLookupUnavailable("bybit_api_10005"), false);
 });
