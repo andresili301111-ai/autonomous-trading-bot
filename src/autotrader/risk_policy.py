@@ -38,9 +38,14 @@ class PortfolioRiskLimits:
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite() or not ZERO < value < ONE:
                 raise ValueError(f"{name} must be a Decimal between zero and one")
-        if (self.max_open_positions < 1 or self.max_market_data_age_seconds < 1
-                or self.max_account_state_age_seconds < 1):
-            raise ValueError("position and market-data limits must be positive")
+        integer_limits = (
+            self.max_open_positions,
+            self.max_market_data_age_seconds,
+            self.max_account_state_age_seconds,
+        )
+        if any(not isinstance(value, int) or isinstance(value, bool) or value < 1
+               for value in integer_limits):
+            raise ValueError("position and market-data limits must be positive integers")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,12 +77,18 @@ class AccountRiskSnapshot:
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite() or value < ZERO:
                 raise ValueError(f"{name} must be a finite non-negative Decimal")
-        if self.open_positions < 0:
-            raise ValueError("open_positions cannot be negative")
+        if not isinstance(self.open_positions, int) or isinstance(self.open_positions, bool) or self.open_positions < 0:
+            raise ValueError("open_positions must be a non-negative integer")
+        if self.peak_equity < self.equity:
+            raise ValueError("peak_equity cannot be below current equity")
+        if self.current_instrument_exposure > self.gross_exposure:
+            raise ValueError("current instrument exposure cannot exceed gross portfolio exposure")
+        if not isinstance(self.trading_enabled, bool) or not isinstance(self.emergency_stop, bool):
+            raise TypeError("trading_enabled and emergency_stop must be booleans")
         for name in ("market_data_at", "account_state_at"):
             value = getattr(self, name)
-            if value.tzinfo is None or value.utcoffset() is None:
-                raise ValueError(f"{name} must be timezone-aware")
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{name} must be a timezone-aware datetime")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +103,9 @@ class PortfolioRiskPolicy:
     """No ML-controlled input can relax these operator-owned limits."""
 
     def __init__(self, limits: PortfolioRiskLimits, *, version: str = "risk-v1") -> None:
-        if not version.strip():
+        if not isinstance(limits, PortfolioRiskLimits):
+            raise TypeError("limits must be PortfolioRiskLimits")
+        if not isinstance(version, str) or not version.strip():
             raise ValueError("policy version is required")
         self.limits = limits
         self.version = version
