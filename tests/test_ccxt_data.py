@@ -41,7 +41,7 @@ def test_provider_normalizes_ohlcv_to_bar():
     provider = CCXTMarketDataProvider("fake", exchange=FakeExchange())
     bars = provider.get_bars("BTC/USDT", start, start + timedelta(minutes=5), "1m")
     assert bars[0].close == Decimal("100.5")
-    assert bars[0].volume == Decimal("12")
+    assert bars[0].volume == Decimal(12)
 
 
 def test_sandbox_and_close():
