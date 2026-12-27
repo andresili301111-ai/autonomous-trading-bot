@@ -138,7 +138,7 @@ async function handleLogin(req: Request, url: URL, env: Env): Promise<Response> 
 }
 
 type DemoCredentials = { apiKey: string; apiSecret: string };
-type BybitEnvelope = { retCode?: number; retMsg?: string; result?: any };
+type BybitEnvelope = { retCode?: number; retMsg?: string; retExtInfo?: unknown; result?: any };
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
 }
@@ -315,7 +315,14 @@ async function handleDemoAccount(env: Env): Promise<Response> {
 
 class BybitApiRejection extends Error {
   code: number;
-  constructor(code: number, message: string) { super(message); this.code = code; }
+  endpoint: string;
+  details: string;
+  constructor(code: number, message: string, endpoint: string, details = "") {
+    super(message);
+    this.code = code;
+    this.endpoint = endpoint;
+    this.details = details;
+  }
 }
 async function bybitPost(credentials: DemoCredentials, path: string, body: Record<string, unknown>): Promise<BybitEnvelope> {
   const timestamp = String(Date.now());
@@ -337,7 +344,15 @@ async function bybitPost(credentials: DemoCredentials, path: string, body: Recor
   });
   if (!response.ok) throw new Error("bybit_http_" + response.status);
   const data = await response.json() as BybitEnvelope;
-  if (data.retCode !== 0) throw new BybitApiRejection(Number(data.retCode ?? -1), String(data.retMsg ?? "Bybit rejected request"));
+  if (data.retCode !== 0) {
+    const details = data.retExtInfo == null ? "" : JSON.stringify(data.retExtInfo);
+    throw new BybitApiRejection(
+      Number(data.retCode ?? -1),
+      String(data.retMsg ?? "Bybit rejected request"),
+      path,
+      details
+    );
+  }
   return data;
 }
 async function bybitGetAll(credentials: DemoCredentials, path: string, params: Record<string,string>): Promise<any[]> {
@@ -978,7 +993,8 @@ export class BotController extends DurableObject<Env> {
     } catch (error) {
       if (error instanceof BybitApiRejection) {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='rejected',error=?,updated_at=? WHERE client_order_id=?",
-          ("Bybit API " + error.code + ": " + error.message).slice(0,300), Date.now(), clientOrderId);
+          ("Bybit API " + error.code + " at " + error.endpoint + ": " + error.message +
+            (error.details ? " (" + error.details + ")" : "")).slice(0,300), Date.now(), clientOrderId);
         this.log("order_rejected", error.message, {client_order_id:clientOrderId,code:error.code});
       } else {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='unknown',error=?,updated_at=? WHERE client_order_id=?",
