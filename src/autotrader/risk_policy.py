@@ -1,6 +1,7 @@
 """Independent, fail-closed portfolio risk policy for Demo order proposals."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -67,6 +68,7 @@ class AccountRiskSnapshot:
     account_mode: str = "demo"
     trading_enabled: bool = True
     emergency_stop: bool = False
+    market_metadata: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
@@ -95,6 +97,8 @@ class AccountRiskSnapshot:
             )
         if self.current_instrument_quantity > ZERO and self.open_positions < 1:
             raise ValueError("a non-zero current instrument quantity requires an open position")
+        if self.market_metadata is not None and not isinstance(self.market_metadata, Mapping):
+            raise TypeError("market_metadata must be a mapping when supplied")
         if not isinstance(self.trading_enabled, bool) or not isinstance(self.emergency_stop, bool):
             raise TypeError("trading_enabled and emergency_stop must be booleans")
         for name in ("market_data_at", "account_state_at"):

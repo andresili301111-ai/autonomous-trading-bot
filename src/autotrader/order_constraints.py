@@ -1,7 +1,7 @@
 """Read-only validation of proposed order values against CCXT market limits.
 
-This module does not submit orders. It checks only constraints present in the
-public market metadata and reports missing constraints separately.
+This module does not submit orders. It checks the public amount, price and
+quote-cost bounds, using contract-aware notional for linear derivatives.
 """
 from __future__ import annotations
 
@@ -27,11 +27,13 @@ def _positive_decimal(value: Any, field: str) -> Decimal | None:
 
 @dataclass(frozen=True, slots=True)
 class MarketOrderConstraints:
-    """Known amount and quote-cost bounds for one CCXT market."""
+    """Known amount, price and quote-cost bounds for one CCXT market."""
 
     active: bool | None
     min_amount: Decimal | None
     max_amount: Decimal | None
+    min_price: Decimal | None
+    max_price: Decimal | None
     min_cost: Decimal | None
     max_cost: Decimal | None
 
@@ -43,9 +45,10 @@ class MarketOrderConstraints:
         if not isinstance(limits, Mapping):
             raise TypeError("market.limits must be a mapping")
         amount = limits.get("amount") or {}
+        price = limits.get("price") or {}
         cost = limits.get("cost") or {}
-        if not isinstance(amount, Mapping) or not isinstance(cost, Mapping):
-            raise TypeError("amount and cost limits must be mappings")
+        if not all(isinstance(item, Mapping) for item in (amount, price, cost)):
+            raise TypeError("amount, price and cost limits must be mappings")
         active = market.get("active")
         if active is not None and not isinstance(active, bool):
             raise ValueError("market.active must be a boolean when supplied")
@@ -53,6 +56,8 @@ class MarketOrderConstraints:
             active=active,
             min_amount=_positive_decimal(amount.get("min"), "limits.amount.min"),
             max_amount=_positive_decimal(amount.get("max"), "limits.amount.max"),
+            min_price=_positive_decimal(price.get("min"), "limits.price.min"),
+            max_price=_positive_decimal(price.get("max"), "limits.price.max"),
             min_cost=_positive_decimal(cost.get("min"), "limits.cost.min"),
             max_cost=_positive_decimal(cost.get("max"), "limits.cost.max"),
         )
@@ -74,12 +79,13 @@ def check_order_constraints(
     amount: Decimal,
     price: Decimal,
     require_known_minima: bool = True,
+    contract_multiplier: Decimal = Decimal(1),
 ) -> OrderConstraintResult:
-    """Check a proposed amount/price against known CCXT amount and cost bounds.
+    """Check proposed values against known market bounds.
 
-    The caller must pass Decimal values. Cost is estimated as amount * price;
-    contract-specific notional rules require venue-specific validation and are
-    intentionally not guessed here.
+    For Spot, contract_multiplier is one. For linear derivatives, it is the
+    venue's base-asset contract size. Inverse derivatives require a separate
+    notional model and must not be passed to this linear calculation.
     """
     if not isinstance(amount, Decimal) or not amount.is_finite() or amount <= 0:
         raise ValueError("amount must be a finite positive Decimal")
@@ -87,9 +93,15 @@ def check_order_constraints(
         raise ValueError("price must be a finite positive Decimal")
     if not isinstance(require_known_minima, bool):
         raise TypeError("require_known_minima must be a boolean")
+    if (
+        not isinstance(contract_multiplier, Decimal)
+        or not contract_multiplier.is_finite()
+        or contract_multiplier <= 0
+    ):
+        raise ValueError("contract_multiplier must be a finite positive Decimal")
 
     constraints = MarketOrderConstraints.from_ccxt_market(market)
-    cost = amount * price
+    cost = amount * price * contract_multiplier
     violations: list[str] = []
     unknown: list[str] = []
 
@@ -103,6 +115,11 @@ def check_order_constraints(
         violations.append("amount_below_minimum")
     if constraints.max_amount is not None and amount > constraints.max_amount:
         violations.append("amount_above_maximum")
+
+    if constraints.min_price is not None and price < constraints.min_price:
+        violations.append("price_below_minimum")
+    if constraints.max_price is not None and price > constraints.max_price:
+        violations.append("price_above_maximum")
 
     if constraints.min_cost is None:
         unknown.append("min_cost")
