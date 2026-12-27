@@ -151,3 +151,97 @@ class NativeMarketDataBridge:
             venue=self.venue,
             instrument_id=bar.symbol,
         )
+
+class NativeCCXTMarketDataPort:
+    """MarketDataPort implementation over async CCXT OHLCV subscriptions.
+
+    Each instrument gets an independent reconnecting producer. The bounded
+    asyncio queue applies consumer backpressure; any producer failure is
+    propagated to the consumer and cancels sibling subscriptions.
+    """
+
+    def __init__(
+        self,
+        provider,
+        venue: str,
+        timeframe: str,
+        *,
+        capacity: int = 4096,
+        queue_capacity: int = 4096,
+        max_retries: int | None = 5,
+        initial_backoff: float = 0.25,
+        max_backoff: float = 10.0,
+    ) -> None:
+        import asyncio
+
+        if not isinstance(timeframe, str) or not timeframe.strip():
+            raise ValueError("timeframe must be a non-empty string")
+        if isinstance(queue_capacity, bool) or not isinstance(queue_capacity, int) or queue_capacity < 1:
+            raise ValueError("queue_capacity must be a positive integer")
+        if not callable(getattr(provider, "watch_ohlcv", None)):
+            raise TypeError("provider must expose watch_ohlcv")
+        self._asyncio = asyncio
+        self._provider = provider
+        self._venue = venue
+        self._timeframe = timeframe
+        self._capacity = capacity
+        self._queue_capacity = queue_capacity
+        self._max_retries = max_retries
+        self._initial_backoff = initial_backoff
+        self._max_backoff = max_backoff
+
+    async def stream(self, instruments: Sequence[str]) -> AsyncIterator[EventEnvelope]:
+        from autotrader.market_stream import ReconnectingStream
+
+        symbols = tuple(dict.fromkeys(instruments))
+        if not symbols:
+            return
+        if any(not isinstance(symbol, str) or not symbol.strip() for symbol in symbols):
+            raise ValueError("instruments must contain non-empty symbols")
+
+        queue = self._asyncio.Queue(maxsize=self._queue_capacity)
+        finished = object()
+
+        async def produce(symbol: str) -> None:
+            bridge = NativeMarketDataBridge(
+                self._venue,
+                capacity=self._capacity,
+            )
+            source = ReconnectingStream(
+                lambda: self._provider.watch_ohlcv(symbol, self._timeframe),
+                initial_backoff=self._initial_backoff,
+                max_backoff=self._max_backoff,
+                max_retries=self._max_retries,
+            )
+            try:
+                async for event in bridge.stream(source):
+                    await queue.put(event)
+            except self._asyncio.CancelledError:
+                raise
+            except Exception as error:
+                await queue.put(error)
+            finally:
+                await queue.put(finished)
+
+        tasks = [self._asyncio.create_task(produce(symbol)) for symbol in symbols]
+        completed = 0
+        try:
+            while completed < len(tasks):
+                item = await queue.get()
+                if item is finished:
+                    completed += 1
+                elif isinstance(item, BaseException):
+                    raise item
+                else:
+                    yield item
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await self._asyncio.gather(*tasks, return_exceptions=True)
+
+    async def close(self) -> None:
+        """Close the owned async CCXT provider."""
+        close = getattr(self._provider, "close", None)
+        if callable(close):
+            await close()
