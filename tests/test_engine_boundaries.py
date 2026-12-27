@@ -605,3 +605,45 @@ def test_pipeline_halts_after_ambiguous_cancel_response():
         bus.close()
 
     asyncio.run(scenario())
+
+
+
+def test_pipeline_rejects_nonterminal_cancel_confirmation():
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class NonterminalCancelAdapter:
+        account_mode = AccountMode.DEMO
+
+        async def submit(self, authorization):
+            return "demo-order"
+
+        async def cancel_order(self, venue_order_id, instrument_id):
+            return SimpleNamespace(status="open", filled=Decimal(0), remaining=Decimal(1))
+
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(NonterminalCancelAdapter()),
+            events=bus,
+        )
+        await pipeline.reconcile()
+        with pytest.raises(ReconciliationRequiredError, match="terminal cancel state"):
+            await pipeline.cancel_order("demo-order", "BTC/USDT")
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        bus.close()
+
+    asyncio.run(scenario())
