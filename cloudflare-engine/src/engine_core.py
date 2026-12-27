@@ -137,7 +137,9 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
     requested_notional = _decimal(config.get("order_notional_usdt", "10"),
                                   "config.order_notional_usdt", positive=True)
     order_cap = min(requested_notional, MAX_ORDER_NOTIONAL,
-                    equity * MAX_ORDER_EQUITY_FRACTION, available)
+                    equity * MAX_ORDER_EQUITY_FRACTION)
+    if crossed_up:
+        order_cap = min(order_cap, available)
     position_notional = position_qty * mark
     if crossed_up:
         if position_qty > ZERO or open_positions > 0:
