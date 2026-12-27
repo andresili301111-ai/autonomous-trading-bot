@@ -283,6 +283,25 @@ class DemoOrderLifecycle:
             raise ValueError(
                 "proposal already has a persisted venue order; reconcile it instead of resubmitting"
             )
+        # Persist an intent before crossing the network boundary. If the
+        # venue accepts the order but the response is lost (or the process
+        # crashes), the durable row prevents a restart from submitting the
+        # same proposal again. Reconciliation can later attach the venue ID.
+        intent = OrderRecord(
+            id=str(uuid4()),
+            venue=self._venue,
+            venue_order_id=None,
+            client_order_id=authorization.proposal_id.hex,
+            instrument_id=authorization.instrument_id,
+            side=authorization.side.value,
+            order_type=authorization.order_type,
+            status="submitting",
+            quantity=authorization.approved_quantity,
+            filled_quantity=Decimal(0),
+            average_price=None,
+            updated_at=datetime.now(timezone.utc),
+        )
+        self._store.upsert_order(intent)
         venue_order_id = await self._execution.submit(authorization)
         self._persist_authorized_order(authorization, venue_order_id)
         return venue_order_id
