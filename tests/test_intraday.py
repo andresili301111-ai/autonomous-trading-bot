@@ -60,6 +60,19 @@ def policy() -> IntradayRiskPolicy:
     )
 
 
+def spot_policy() -> IntradayRiskPolicy:
+    return IntradayRiskPolicy(
+        risk_fraction=Decimal("0.0025"),
+        max_daily_loss_fraction=Decimal("0.01"),
+        max_drawdown_fraction=Decimal("0.05"),
+        max_margin_allocation_fraction=Decimal("0.25"),
+        max_leverage=Decimal(1),
+        max_trades_per_day=4,
+        max_open_positions=2,
+        max_holding_bars=12,
+    )
+
+
 def signal(side: PositionSide = PositionSide.LONG) -> SignalProposal:
     return SignalProposal(
         strategy_id=StrategyId.DONCHIAN_BREAKOUT,
@@ -346,7 +359,7 @@ def test_risk_budget_shrinks_to_remaining_daily_loss_headroom() -> None:
         entry_price=Decimal(100),
         equity=Decimal(10000),
         market_type=MarketType.SPOT,
-        policy=policy(),
+        policy=spot_policy(),
         fee_rate=Decimal("0.001"),
         slippage_rate=Decimal("0.0005"),
         lot_step=Decimal("0.001"),
@@ -364,7 +377,7 @@ def test_risk_budget_shrinks_to_remaining_drawdown_headroom() -> None:
         entry_price=Decimal(100),
         equity=Decimal(10000),
         market_type=MarketType.SPOT,
-        policy=policy(),
+        policy=spot_policy(),
         fee_rate=Decimal("0.001"),
         slippage_rate=Decimal("0.0005"),
         lot_step=Decimal("0.001"),
