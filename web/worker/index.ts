@@ -401,6 +401,7 @@ export class BotController extends DurableObject<Env> {
   async start(config: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     await this.ready;
     const state = this.runtime();
+    if (state.enabled === 1 || state.status === "stopping") throw new Error("The Demo strategy is already running or stopping");
     if (state.reconciliation_hold === 1) throw new Error("Trading is held until the unresolved Demo order is reconciled");
     const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
     if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
@@ -412,8 +413,8 @@ export class BotController extends DurableObject<Env> {
     if (!credentials) throw new Error("Connect a Bybit Demo account first");
     const permissions = await readBybitPermissions(credentials);
     if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
-    await this.reconcileProtectionOrders(credentials);
-    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
+    await this.reconcileOrders(credentials);
+    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing orders or protective brackets require reconciliation before Start");
     const [normalOrders, tpslOrders] = await Promise.all([
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"})
@@ -435,18 +436,33 @@ export class BotController extends DurableObject<Env> {
     if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
     if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
+    const latest = this.runtime();
+    if (latest.enabled === 1 || latest.status === "stopping" || latest.run_generation !== state.run_generation) {
+      throw new Error("Bot state changed while Start was validating; retry after the current transition finishes");
+    }
+    if (symbol !== latest.symbol) {
+      const openProtection = this.rows<{count:number}>(
+        "SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0"
+      )[0]?.count ?? 0;
+      if (Number(this.accounting().net_qty) > 1e-10 || openProtection > 0) {
+        throw new Error("Cannot change symbols while the previous symbol has bot-owned inventory or TP/SL orders");
+      }
+    }
     const today = new Date().toISOString().slice(0, 10);
-    const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
-    const peak = state.peak_equity ? Math.max(Number(state.peak_equity), equity) : equity;
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=?,status=?,symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1",
-      1, "running", symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak));
+    const dailyStart = latest.daily_date === today && latest.daily_start_equity ? Number(latest.daily_start_equity) : equity;
+    const peak = latest.peak_equity ? Math.max(Number(latest.peak_equity), equity) : equity;
+    const generation = latest.run_generation + 1;
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=?,status=?,run_generation=?,symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1 AND enabled=0 AND run_generation=?",
+      1, "running", generation, symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak), latest.run_generation);
     this.log("bot_started", "Demo Spot strategy started", {symbol, order_notional_usdt:rawNotional, strategy:"SMA(5/20)"});
     await this.ctx.storage.setAlarm(Date.now() + 1000);
     return this.status();
   }
   async stop(): Promise<Record<string, unknown>> {
     await this.ready;
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',updated_at=? WHERE id=1", Date.now());
+    const current = this.runtime();
+    if (current.status === "stopping") throw new Error("Stop is already in progress");
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',run_generation=run_generation+1,updated_at=? WHERE id=1", Date.now());
     await this.ctx.storage.deleteAlarm();
     const credentials = await loadStoredDemo(this.env);
     const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')");
@@ -463,7 +479,7 @@ export class BotController extends DurableObject<Env> {
         }
       }
     } else if (active.length) failures++;
-    if (credentials && active.length) {
+    if (credentials) {
       try { await this.reconcileOrders(credentials); } catch { failures++; }
     }
     const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
@@ -510,26 +526,32 @@ export class BotController extends DurableObject<Env> {
   }
   async alarm(): Promise<void> {
     await this.ready;
-    if (this.runtime().enabled !== 1) return;
+    const initial = this.runtime();
+    if (initial.enabled !== 1) return;
+    const generation = initial.run_generation;
     try {
-      await this.tick();
+      await this.tick(generation);
     } catch (error) {
       const message = error instanceof Error ? error.message : "unknown_tick_error";
-      this.ctx.storage.sql.exec("UPDATE bot_runtime SET status=CASE WHEN reconciliation_hold=1 THEN 'reconciliation_hold' ELSE 'degraded' END,last_error=?,updated_at=? WHERE id=1",
-        message.slice(0,500), Date.now());
-      this.log("tick_error", message);
+      if (this.isCurrentRun(generation)) {
+        this.ctx.storage.sql.exec("UPDATE bot_runtime SET status=CASE WHEN reconciliation_hold=1 THEN 'reconciliation_hold' ELSE 'degraded' END,last_error=?,updated_at=? WHERE id=1 AND enabled=1 AND run_generation=?",
+          message.slice(0,500), Date.now(), generation);
+        this.log("tick_error", message);
+      }
     }
-    if (this.runtime().enabled === 1) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    if (this.isCurrentRun(generation)) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
-  private async tick(): Promise<void> {
+  private async tick(generation: number): Promise<void> {
     let state = this.runtime();
-    if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
+    if (!this.isCurrentRun(generation)) return;
     const credentials = await loadStoredDemo(this.env);
+    if (!this.isCurrentRun(generation)) return;
     if (!credentials) { this.hold("Demo credentials are missing"); return; }
     await this.reconcileOrders(credentials);
+    if (!this.isCurrentRun(generation)) return;
     if (!(await this.assertNoForeignOrders(credentials, state.symbol))) return;
+    if (!this.isCurrentRun(generation)) return;
     state = this.runtime();
-    if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
     if (active > 0) return;
 
@@ -540,6 +562,7 @@ export class BotController extends DurableObject<Env> {
       bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol}),
       bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"})
     ]);
+    if (!this.isCurrentRun(generation)) return;
     const ticker = tickerResponse.result?.list?.[0];
     const instrument = marketResponse.result?.list?.[0];
     const account = walletResponse.result?.list?.[0] ?? {};
@@ -605,6 +628,7 @@ export class BotController extends DurableObject<Env> {
       market_data_timestamp_ms:marketTimestamp, market:marketSnapshot,
       bars, account:accountSnapshot, config:{order_notional_usdt:state.order_notional}
     });
+    if (!this.isCurrentRun(generation)) return;
     const accountJson = {
       equity:String(equity), available_usdt:String(availableQuote), mark_price:String(mark),
       base_coin:baseCoin, base_balance:String(totalBase), bot_position_qty:accounting.net_qty,
@@ -612,8 +636,8 @@ export class BotController extends DurableObject<Env> {
       strategy_signal:decision.signal ?? null, strategy_reason:decision.reason ?? null,
       market_timestamp_ms:marketTimestamp, updated_at_ms:Date.now()
     };
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET account_json=?,last_tick_at=?,last_error=NULL,status='running',updated_at=? WHERE id=1",
-      JSON.stringify(accountJson), Date.now(), Date.now());
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET account_json=?,last_tick_at=?,last_error=NULL,status='running',updated_at=? WHERE id=1 AND enabled=1 AND run_generation=? AND reconciliation_hold=0",
+      JSON.stringify(accountJson), Date.now(), Date.now(), generation);
     if (decision.allowed !== true) {
       this.log("strategy_hold", String(decision.reason ?? "No trade proposal"), {signal:decision.signal ?? null});
       return;
@@ -634,6 +658,16 @@ export class BotController extends DurableObject<Env> {
     const clientOrderId = "ATB" + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
     if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
+    const executableNotional = qtyNumber * ask;
+    const configuredBudget = Number(state.order_notional);
+    if (!Number.isFinite(executableNotional) || !Number.isFinite(configuredBudget) ||
+        executableNotional > Math.min(25, configuredBudget) + 1e-8) {
+      this.log("strategy_hold", "Entry skipped because the live ask would exceed the approved USDT budget", {
+        quantity, ask:String(ask), executable_notional_usdt:String(executableNotional), budget_usdt:String(configuredBudget)
+      });
+      return;
+    }
+    if (!this.isCurrentRun(generation)) return;
     const stopLoss = String(decision.stop_loss_price ?? "");
     if (!Number.isFinite(Number(stopLoss)) || Number(stopLoss) <= 0 || Number(stopLoss) >= mark || Number(stopLoss) >= ask) {
       this.hold("Protective Stop Loss failed pre-trade validation");
@@ -650,19 +684,29 @@ export class BotController extends DurableObject<Env> {
       stopLoss, slOrderType:"Market",
       takeProfit, tpOrderType:"Market"
     };
-    this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','0')",
-      clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
+    if (!this.isCurrentRun(generation)) return;
+    this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,protection_state,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','pending','0')",
+      clientOrderId, symbol, side, quantity, Date.now(), Date.now(), String(decision.stop_loss_price), String(decision.take_profit_price));
     this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity,symbol});
     try {
-      const result = await bybitPost(credentials, "/v5/order/create", orderBody);
+      const result = await bybitPost(credentials, "/v5/order/create", orderBody, () => this.isCurrentRun(generation));
       const orderId = String(result.result?.orderId ?? "");
       if (!orderId) throw new Error("Bybit acknowledged order without returning orderId");
       this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status='accepted',updated_at=? WHERE client_order_id=?",
         orderId, Date.now(), clientOrderId);
       this.log("order_accepted", "Bybit Demo accepted the order; awaiting exchange confirmation", {client_order_id:clientOrderId,order_id:orderId});
+      if (!this.isCurrentRun(generation)) {
+        try { await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol,orderId}); } catch {}
+        await this.reconcileOrder(credentials, clientOrderId);
+        return;
+      }
       await this.reconcileOrder(credentials, clientOrderId);
     } catch (error) {
-      if (error instanceof BybitApiRejection) {
+      if (error instanceof SubmissionGuardRejected) {
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancelled',error='submission_aborted_by_stop',updated_at=? WHERE client_order_id=?",
+          Date.now(), clientOrderId);
+        this.log("order_submission_aborted", "Stop or a safety hold invalidated the pending order before the Bybit request was sent", {client_order_id:clientOrderId});
+      } else if (error instanceof BybitApiRejection) {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='rejected',error=?,updated_at=? WHERE client_order_id=?",
           error.message.slice(0,300), Date.now(), clientOrderId);
         this.log("order_rejected", error.message, {client_order_id:clientOrderId,code:error.code});
