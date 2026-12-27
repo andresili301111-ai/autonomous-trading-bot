@@ -23,14 +23,12 @@ function renderWorkspace(email: string) {
         <span class="brand">AUTONOMOUS TRADING BOT</span>
         <button class="quiet" id="logout" type="button">Sign out</button>
       </header>
-
       <section class="workspace" aria-label="Trading bot controls">
         <div class="mode">DEMO ACCOUNT</div>
         <div class="status-line">
           <span class="dot" id="status-dot"></span>
           <strong id="bot-status" aria-live="polite">Checking status</strong>
         </div>
-
         <div class="field">
           <label for="exchange">EXCHANGE</label>
           <select id="exchange" disabled>
@@ -39,14 +37,11 @@ function renderWorkspace(email: string) {
             <option value="okx-demo">OKX Demo Trading</option>
           </select>
         </div>
-
         <div class="field">
           <label for="budget">BUDGET (USDT)</label>
           <input id="budget" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Enter demo budget" disabled>
         </div>
-
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
-
         <div class="controls">
           <button class="primary" id="connect" type="button" disabled>Connect demo account</button>
           <div class="secondary-controls">
@@ -54,14 +49,12 @@ function renderWorkspace(email: string) {
             <button id="stop" type="button" disabled>Stop</button>
           </div>
         </div>
-
         <div class="details">
           <div><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
           <div><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div>
           <div><span>Execution</span><strong id="execution-status">Disabled</strong></div>
         </div>
       </section>
-
       <footer><span>${escapeHtml(email)}</span><span id="updated">—</span></footer>
     </main>`;
 
@@ -72,12 +65,15 @@ function renderWorkspace(email: string) {
   const engineStatus = document.querySelector<HTMLElement>("#engine-status")!;
   const executionStatus = document.querySelector<HTMLElement>("#execution-status")!;
   const updated = document.querySelector<HTMLElement>("#updated")!;
+  let polling = false;
+  let disposed = false;
 
   async function checkStatus() {
+    if (polling || disposed || document.visibilityState === "hidden") return;
+    polling = true;
     try {
       const response = await fetch("/api/health", {
-        credentials: "same-origin",
-        cache: "no-store",
+        credentials: "same-origin", cache: "no-store",
         headers: { Accept: "application/json" }
       });
       if (!response.ok) throw new Error("Health check failed");
@@ -85,18 +81,14 @@ function renderWorkspace(email: string) {
       const engineReady = health.trading_engine === "connected";
       const demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
       const running = health.execution === "running";
-
       botStatus.textContent = running ? "Running" : "Stopped";
       dot.classList.toggle("online", running);
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
-
-      if (demoReady && engineReady) {
-        notice.textContent = "Demo connection ready. Live trading is not available in this interface.";
-      } else {
-        notice.textContent = "Demo exchange connection is not configured. No orders can be placed.";
-      }
+      notice.textContent = demoReady && engineReady
+        ? "Demo connection ready. Live trading is not available in this interface."
+        : "Demo exchange connection is not configured. No orders can be placed.";
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
@@ -108,17 +100,25 @@ function renderWorkspace(email: string) {
       executionStatus.textContent = "Unknown";
       notice.textContent = "Cannot reach the service. Trading controls remain locked.";
       updated.textContent = "—";
+    } finally {
+      polling = false;
     }
   }
 
+  const timer = window.setInterval(() => void checkStatus(), 15000);
+  const onVisibility = () => { if (document.visibilityState === "visible") void checkStatus(); };
+  document.addEventListener("visibilitychange", onVisibility);
+
   document.querySelector<HTMLButtonElement>("#logout")!.addEventListener("click", async () => {
+    disposed = true;
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     } finally {
       renderLogin();
     }
   });
-
   void checkStatus();
 }
 
@@ -133,12 +133,10 @@ function renderLogin(message = "") {
         <button class="primary" id="login-submit" type="submit">Sign in</button>
       </form>
     </main>`;
-
   const form = document.querySelector<HTMLFormElement>("#login-form")!;
   const input = document.querySelector<HTMLInputElement>("#password")!;
   const button = document.querySelector<HTMLButtonElement>("#login-submit")!;
   const error = document.querySelector<HTMLElement>("#login-error")!;
-
   form.addEventListener("submit", async event => {
     event.preventDefault();
     button.disabled = true;
@@ -146,9 +144,7 @@ function renderLogin(message = "") {
     error.textContent = "";
     try {
       const response = await fetch("/api/auth/login", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
+        method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ password: input.value })
       });
@@ -180,8 +176,7 @@ function renderLogin(message = "") {
 async function boot() {
   try {
     const response = await fetch("/api/session", {
-      credentials: "same-origin",
-      cache: "no-store",
+      credentials: "same-origin", cache: "no-store",
       headers: { Accept: "application/json" }
     });
     if (response.status === 401) return renderLogin();
