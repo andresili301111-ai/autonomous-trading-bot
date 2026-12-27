@@ -240,8 +240,8 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
     if (message.includes("before changing credentials")) return json({error:message},409);
-    if (/^bybit_http_(403|429|451|5\\d\\d)$/.test(message) ||
-        /^bybit_api_\\d+$/.test(message) ||
+    if (/^bybit_http_(403|429|451|5\d\d)$/.test(message) ||
+        /^bybit_api_\d+$/.test(message) ||
         message === "bybit_network_timeout" || message === "bybit_network_unreachable") {
       return json({error:message},502);
     }
