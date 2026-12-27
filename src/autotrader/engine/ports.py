@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
-from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
 from autotrader.engine.events import EventEnvelope
@@ -34,4 +33,3 @@ class DemoExecutionPort(Protocol):
 @runtime_checkable
 class EventStorePort(Protocol):
     async def append(self, event: EventEnvelope) -> None: ...
-
