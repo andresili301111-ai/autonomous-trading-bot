@@ -8,6 +8,7 @@ type Health = {
   demo_exchange?: string;
   demo_trading?: boolean;
 };
+type DemoAccount = { connected?: boolean; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -43,7 +44,22 @@ function renderWorkspace(email: string) {
         </div>
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
         <div class="controls">
-          <button class="primary" id="connect" type="button" disabled>Connect demo account</button>
+          <button class="primary" id="connect" type="button">Connect demo account</button>
+          <form id="demo-form" class="demo-form" hidden>
+            <label for="demo-api-key">BYBIT DEMO API KEY</label>
+            <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
+            <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
+            <input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
+            <p class="form-note">Use a Bybit Demo key with read-only permissions. Keys are encrypted before storage and are never shown again.</p>
+            <button class="primary" id="demo-submit" type="submit">Verify and connect</button>
+          </form>
+          <section class="account-data" id="account-data" hidden aria-live="polite">
+            <div><span>Demo equity</span><strong id="demo-equity">—</strong></div>
+            <div><span>Wallet balance</span><strong id="demo-wallet">—</strong></div>
+            <div><span>Open positions</span><strong id="demo-positions">—</strong></div>
+            <div><span>Open orders</span><strong id="demo-orders">—</strong></div>
+            <button class="quiet disconnect" id="demo-disconnect" type="button">Disconnect demo account</button>
+          </section>
           <div class="secondary-controls">
             <button id="start" type="button" disabled>Start</button>
             <button id="stop" type="button" disabled>Stop</button>
@@ -65,6 +81,10 @@ function renderWorkspace(email: string) {
   const engineStatus = document.querySelector<HTMLElement>("#engine-status")!;
   const executionStatus = document.querySelector<HTMLElement>("#execution-status")!;
   const updated = document.querySelector<HTMLElement>("#updated")!;
+  const connectButton = document.querySelector<HTMLButtonElement>("#connect")!;
+  const demoForm = document.querySelector<HTMLFormElement>("#demo-form")!;
+  const accountPanel = document.querySelector<HTMLElement>("#account-data")!;
+  const demoSubmit = document.querySelector<HTMLButtonElement>("#demo-submit")!;
   let polling = false;
   let disposed = false;
 
@@ -81,13 +101,15 @@ function renderWorkspace(email: string) {
       const engineReady = health.trading_engine === "connected";
       const demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
       const running = health.execution === "running";
+      connectButton.textContent = demoReady ? "Demo account connected" : "Connect demo account";
+      accountPanel.hidden = !demoReady;
       botStatus.textContent = running ? "Running" : "Stopped";
       dot.classList.toggle("online", running);
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
-      notice.textContent = demoReady && engineReady
-        ? "Demo connection ready. Live trading is not available in this interface."
+      notice.textContent = demoReady
+        ? "Bybit Demo connected. Account data is read-only; trading engine is unavailable and no orders can be placed."
         : "Demo exchange connection is not configured. No orders can be placed.";
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
@@ -97,7 +119,9 @@ function renderWorkspace(email: string) {
       dot.classList.remove("online");
       exchangeStatus.textContent = "Unknown";
       engineStatus.textContent = "Unknown";
-      executionStatus.textContent = "Unknown";
+      executionStatus.textContent = "Stopped";
+      connectButton.disabled = false;
+      accountPanel.hidden = true;
       notice.textContent = "Cannot reach the service. Trading controls remain locked.";
       updated.textContent = "—";
     } finally {
@@ -105,6 +129,44 @@ function renderWorkspace(email: string) {
     }
   }
 
+  async function loadDemoAccount() {
+    try {
+      const response = await fetch("/api/demo/account",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+      if (!response.ok) throw new Error("account_unavailable");
+      const data = await response.json() as DemoAccount;
+      if (!data.connected || !data.account) return;
+      document.querySelector<HTMLElement>("#demo-equity")!.textContent = data.account.totalEquity ?? "—";
+      document.querySelector<HTMLElement>("#demo-wallet")!.textContent = data.account.totalWalletBalance ?? "—";
+      document.querySelector<HTMLElement>("#demo-positions")!.textContent = String(data.positions?.length ?? 0);
+      document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
+      accountPanel.hidden = false;
+    } catch { notice.textContent = "Demo account connected, but account details could not be refreshed."; }
+  }
+  connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
+  demoForm.addEventListener("submit",async event=>{
+    event.preventDefault();
+    demoSubmit.disabled=true; demoSubmit.textContent="Verifying";
+    const apiKey=(document.querySelector<HTMLInputElement>("#demo-api-key")!).value;
+    const apiSecret=(document.querySelector<HTMLInputElement>("#demo-api-secret")!).value;
+    try {
+      const response=await fetch("/api/demo/connect",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({apiKey,apiSecret})});
+      const result=await response.json() as {error?:string;account?:{totalEquity?:string}};
+      if(!response.ok) throw new Error(result.error ?? "connection_failed");
+      (document.querySelector<HTMLInputElement>("#demo-api-key")!).value="";
+      (document.querySelector<HTMLInputElement>("#demo-api-secret")!).value="";
+      demoForm.hidden=true;
+      notice.textContent="Bybit Demo credentials verified. Read-only account access is active; order execution remains disabled.";
+      await checkStatus(); await loadDemoAccount();
+    } catch(error) {
+      const reason=error instanceof Error?error.message:"connection_failed";
+      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+    } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
+  });
+  document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{
+    try { await fetch("/api/demo/disconnect",{method:"POST",credentials:"same-origin"}); accountPanel.hidden=true; notice.textContent="Bybit Demo credentials removed."; await checkStatus(); }
+    catch { notice.textContent="Could not disconnect the Demo account."; }
+  });
+  if (document.querySelector<HTMLElement>("#exchange-status")!.textContent==="Connected · Demo") void loadDemoAccount();
   const timer = window.setInterval(() => void checkStatus(), 15000);
   const onVisibility = () => { if (document.visibilityState === "visible") void checkStatus(); };
   document.addEventListener("visibilitychange", onVisibility);
