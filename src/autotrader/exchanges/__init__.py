@@ -5,11 +5,11 @@ from autotrader.exchanges.bybit import BybitDerivativesDemoAdapter, BybitSpotDem
 from autotrader.exchanges.okx import OKXDerivativesDemoAdapter, OKXSpotDemoAdapter
 
 __all__ = [
-    "DemoCredentials",
-    "BinanceSpotDemoAdapter",
     "BinanceFuturesDemoAdapter",
-    "BybitSpotDemoAdapter",
+    "BinanceSpotDemoAdapter",
     "BybitDerivativesDemoAdapter",
-    "OKXSpotDemoAdapter",
+    "BybitSpotDemoAdapter",
+    "DemoCredentials",
     "OKXDerivativesDemoAdapter",
+    "OKXSpotDemoAdapter",
 ]
