@@ -236,7 +236,8 @@ function renderWorkspace(email: string) {
       const orderRows = orders.map((order:any) => {
         const cancellable = ["accepted","open","partially_filled","cancel_requested"].includes(String(order.status));
         const cancel = cancellable ? '<button class="journal-cancel" data-cancel="' + escapeHtml(String(order.client_order_id)) + '" type="button">Cancel</button>' : "";
-        return '<div class="journal-row"><span>' + escapeHtml(String(order.side)) + ' ' + escapeHtml(String(order.symbol)) + ' · ' + escapeHtml(String(order.quantity)) + '</span><strong>' + escapeHtml(String(order.status)) + '</strong>' + cancel + '</div>';
+        const error = order.error ? '<div class="journal-error" role="status">' + escapeHtml(String(order.error)) + '</div>' : "";
+        return '<div class="journal-row"><span>' + escapeHtml(String(order.side)) + ' ' + escapeHtml(String(order.symbol)) + ' · ' + escapeHtml(String(order.quantity)) + '</span><strong>' + escapeHtml(String(order.status)) + '</strong>' + cancel + '</div>' + error;
       });
       const fillRows = fills.slice(0,8).map((fill:any) => '<div class="journal-fill"><span>' + escapeHtml(String(fill.side)) + ' ' + escapeHtml(String(fill.quantity)) + ' @ ' + escapeHtml(String(fill.price)) + '</span><span>fee ' + escapeHtml(String(fill.fee)) + ' ' + escapeHtml(String(fill.fee_currency)) + '</span></div>');
       journalRoot.innerHTML = orderRows.concat(fillRows).join("") || "No Demo trades yet.";
