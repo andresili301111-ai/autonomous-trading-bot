@@ -978,54 +978,71 @@ export class BotController extends DurableObject<Env> {
   }
   private persistFill(local: BotOrderRow, fill: any): void {
     const execId = String(fill.execId ?? "");
-    if (!execId || this.rows("SELECT exec_id FROM bot_fills WHERE exec_id=?", execId).length) return;
-    const quantity = Number(fill.execQty ?? 0);
-    const price = Number(fill.execPrice ?? 0);
-    const value = Number(fill.execValue ?? quantity * price);
-    const fee = Number(fill.execFee ?? 0);
+    const quantityRaw = String(fill.execQty ?? "");
+    const priceRaw = String(fill.execPrice ?? "");
+    const valueRaw = String(fill.execValue ?? "");
+    const feeRaw = String(fill.execFee ?? "0");
     const feeCurrency = String(fill.feeCurrency ?? "");
     const side = String(fill.side ?? local.side);
     const execTime = Number(fill.execTime ?? Date.now());
-    if (![quantity,price,value,fee,execTime].every(Number.isFinite) || quantity <= 0 || price <= 0 || value < 0 || fee < 0) {
+    let quantity: bigint, price: bigint, value: bigint, fee: bigint;
+    try {
+      quantity = decimalUnits(quantityRaw);
+      price = decimalUnits(priceRaw);
+      value = valueRaw ? decimalUnits(valueRaw) : multiplyUnits(quantity, price);
+      fee = decimalUnits(feeRaw);
+    } catch {
+      this.hold("Bybit returned a non-decimal execution record");
+      return;
+    }
+    if (!execId || !Number.isSafeInteger(execTime) || execTime <= 0 ||
+        quantity <= 0n || price <= 0n || value < 0n || fee < 0n ||
+        (side !== "Buy" && side !== "Sell")) {
       this.hold("Bybit returned an invalid execution record");
       return;
     }
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO bot_fills (exec_id,client_order_id,order_id,symbol,side,quantity,price,value,fee,fee_currency,exec_time) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-      execId, local.client_order_id, String(fill.orderId ?? local.order_id ?? ""), local.symbol, side,
-      String(fill.execQty), String(fill.execPrice), String(fill.execValue ?? value), String(fill.execFee ?? "0"), feeCurrency, execTime);
-    const current = this.accounting();
-    let netQty = Number(current.net_qty);
-    let costBasis = Number(current.cost_basis);
-    let realized = Number(current.realized_pnl);
-    let complete = current.pnl_complete === 1;
-    let fees: Record<string,number> = {};
-    try { fees = JSON.parse(current.fees_json || "{}") as Record<string,number>; } catch {}
-    if (feeCurrency) fees[feeCurrency] = (fees[feeCurrency] ?? 0) + fee;
-    const base = local.symbol.endsWith("USDT") ? local.symbol.slice(0,-4) : "";
-    const quote = "USDT";
-    if (side === "Buy") {
-      netQty += quantity - (feeCurrency === base ? fee : 0);
-      costBasis += value + (feeCurrency === quote ? fee : 0);
-      if (feeCurrency && feeCurrency !== base && feeCurrency !== quote) complete = false;
-    } else {
-      const quantityOut = quantity + (feeCurrency === base ? fee : 0);
-      if (quantityOut > netQty + 1e-8) {
-        this.hold("Exchange sell fill exceeds bot-owned inventory; manual reconciliation required");
-        complete = false;
+    this.ctx.storage.transactionSync(() => {
+      const inserted = this.ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO bot_fills (exec_id,client_order_id,order_id,symbol,side,quantity,price,value,fee,fee_currency,exec_time) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING exec_id",
+        execId, local.client_order_id, String(fill.orderId ?? local.order_id ?? ""), local.symbol,
+        side, quantityRaw, priceRaw, valueRaw || formatUnits(value), feeRaw, feeCurrency, execTime
+      ).toArray();
+      if (!inserted.length) return;
+      const current = this.accounting();
+      let netQty = decimalUnits(current.net_qty);
+      let costBasis = decimalUnits(current.cost_basis);
+      let realized = decimalUnits(current.realized_pnl);
+      let complete = current.pnl_complete === 1;
+      let fees: Record<string,string> = {};
+      try { fees = JSON.parse(current.fees_json || "{}") as Record<string,string>; } catch { complete = false; }
+      if (feeCurrency) fees[feeCurrency] = formatUnits(decimalUnits(fees[feeCurrency] ?? "0") + fee);
+      const base = local.symbol.endsWith("USDT") ? local.symbol.slice(0,-4) : "";
+      const quote = "USDT";
+      if (side === "Buy") {
+        netQty += quantity - (feeCurrency === base ? fee : 0n);
+        costBasis += value + (feeCurrency === quote ? fee : 0n);
+        if (feeCurrency && feeCurrency !== base && feeCurrency !== quote) complete = false;
       } else {
-        const matched = Math.min(netQty, quantityOut);
-        const averageCost = netQty > 0 ? costBasis / netQty : 0;
-        realized += value - (feeCurrency === quote ? fee : 0) - averageCost * matched;
-        netQty = Math.max(0, netQty - matched);
-        costBasis = Math.max(0, costBasis - averageCost * matched);
+        const quantityOut = quantity + (feeCurrency === base ? fee : 0n);
+        if (quantityOut > netQty) {
+          this.hold("Exchange sell fill exceeds bot-owned inventory; manual reconciliation required");
+          complete = false;
+        } else {
+          const averageCost = netQty > 0n ? costBasis * DECIMAL_SCALE / netQty : 0n;
+          realized += value - (feeCurrency === quote ? fee : 0n) - multiplyUnits(averageCost, quantityOut);
+          netQty -= quantityOut;
+          costBasis = netQty === 0n ? 0n : costBasis - multiplyUnits(averageCost, quantityOut);
+        }
+        if (feeCurrency && feeCurrency !== base && feeCurrency !== quote) complete = false;
       }
-      if (feeCurrency && feeCurrency !== base && feeCurrency !== quote) complete = false;
-    }
-    if (!feeCurrency && fee > 0) complete = false;
-    this.ctx.storage.sql.exec("UPDATE bot_accounting SET net_qty=?,cost_basis=?,realized_pnl=?,fees_json=?,pnl_complete=? WHERE id=1",
-      netQty.toFixed(12), costBasis.toFixed(8), realized.toFixed(8), JSON.stringify(fees), complete ? 1 : 0);
-    this.log("fill_recorded", "Actual Bybit Demo execution and fee recorded", {
-      exec_id:execId,side,quantity:String(fill.execQty),price:String(fill.execPrice),fee:String(fill.execFee ?? "0"),fee_currency:feeCurrency
+      if (!feeCurrency && fee > 0n) complete = false;
+      this.ctx.storage.sql.exec(
+        "UPDATE bot_accounting SET net_qty=?,cost_basis=?,realized_pnl=?,fees_json=?,pnl_complete=? WHERE id=1",
+        formatUnits(netQty), formatUnits(costBasis), formatUnits(realized), JSON.stringify(fees), complete ? 1 : 0
+      );
+      this.log("fill_recorded", "Actual Bybit Demo execution and fee recorded", {
+        exec_id:execId, side, quantity:quantityRaw, price:priceRaw, fee:feeRaw, fee_currency:feeCurrency
+      });
     });
   }
 }
