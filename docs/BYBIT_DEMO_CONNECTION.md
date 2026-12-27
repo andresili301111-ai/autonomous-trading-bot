@@ -6,9 +6,11 @@ Worker secret and stored as ciphertext in the existing D1 database.
 
 ## Cloudflare configuration
 
-Create a 32-byte random key and store its base64url value as the encrypted Worker
-secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`. Do not reuse the PWA login password or
-the Bybit API secret as the encryption key.
+Generate a fresh 32-byte random key (for example, `openssl rand -base64 32`)
+and add its output in Cloudflare Dashboard → Workers & Pages →
+`autonomous-trading-bot-private-pwa` → Settings → Variables and Secrets as an
+encrypted secret named `DEMO_CREDENTIALS_ENCRYPTION_KEY`. Do not reuse the PWA
+login password or the Bybit API secret as the encryption key.
 
 Apply the D1 migration before deploying the Worker:
 
