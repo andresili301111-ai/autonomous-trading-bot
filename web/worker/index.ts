@@ -621,7 +621,8 @@ export class BotController extends DurableObject<Env> {
       qty_step: String(lot.basePrecision ?? lot.qtyStep ?? ""),
       min_qty: String(lot.minOrderQty ?? ""),
       min_notional: String(lot.minOrderAmt ?? "0"),
-      tick_size: String(priceFilter.tickSize ?? "")
+      tick_size: String(priceFilter.tickSize ?? ""),
+      ask_price: String(ask)
     };
     const decision = await this.env.PYTHON_ENGINE.evaluate({
       account_mode:"demo", market_type:"spot", symbol,
