@@ -337,3 +337,40 @@ def test_trade_plan_rounds_protective_prices_to_venue_tick() -> None:
     )
     assert plan.stop_loss == Decimal("98.5")
     assert plan.take_profit == Decimal("103.1")
+
+
+
+def test_risk_budget_shrinks_to_remaining_daily_loss_headroom() -> None:
+    plan = build_trade_plan(
+        signal(),
+        entry_price=Decimal(100),
+        equity=Decimal(10000),
+        market_type=MarketType.SPOT,
+        policy=policy(),
+        fee_rate=Decimal("0.001"),
+        slippage_rate=Decimal("0.0005"),
+        lot_step=Decimal("0.001"),
+        tick_size=Decimal("0.1"),
+        current_daily_loss_fraction=Decimal("0.009"),
+    )
+
+    assert plan.risk_budget == Decimal(10)
+    assert plan.estimated_risk <= plan.risk_budget
+
+
+def test_risk_budget_shrinks_to_remaining_drawdown_headroom() -> None:
+    plan = build_trade_plan(
+        signal(),
+        entry_price=Decimal(100),
+        equity=Decimal(10000),
+        market_type=MarketType.SPOT,
+        policy=policy(),
+        fee_rate=Decimal("0.001"),
+        slippage_rate=Decimal("0.0005"),
+        lot_step=Decimal("0.001"),
+        tick_size=Decimal("0.1"),
+        current_drawdown_fraction=Decimal("0.049"),
+    )
+
+    assert plan.risk_budget == Decimal(10)
+    assert plan.estimated_risk <= plan.risk_budget
