@@ -19,3 +19,9 @@ test("fails closed when a protection order has no exchange order id", () => {
 test("an empty protection-order list is safe", () => {
   assert.equal(hasForeignProtectionOrders([], new Set()), false);
 });
+
+test("detects any positive unprotected inventory without a fixed decimal tolerance", () => {
+  assert.equal(hasProtectionShortfall(999999999999999999n, 1000000000000000000n), true);
+  assert.equal(hasProtectionShortfall(1000000000000000000n, 1000000000000000000n), false);
+  assert.equal(hasProtectionShortfall(1000000000000000001n, 1000000000000000000n), false);
+});
