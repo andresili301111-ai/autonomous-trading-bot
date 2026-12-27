@@ -122,7 +122,8 @@ The Spot research backtester is implemented in
   traded first. Gaps through a stop are filled from the worse opening price.
 - The time-stop is a market exit at the next bar open after the holding cap.
   Any remaining position is liquidated at the end of the test with costs.
-- Optional volume participation limits can reject or reduce an entry.
+- Optional volume participation limits can reject or reduce an entry; venue
+  minimum quantity and minimum notional are enforced before a simulated fill.
 
 This simulator is deliberately **Spot-only**. It does not model futures
 funding, initial/maintenance margin, liquidation, contract multipliers, hedge
