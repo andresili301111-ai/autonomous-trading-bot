@@ -135,8 +135,7 @@ class CCXTMarketDataProvider:
         if callable(close):
             try:
                 close()
-            except Exception:
-                # Preserve the initialization error that caused cleanup.
+            except Exception:  # noqa: BLE001 - preserve the original setup failure.
                 pass
 
     def close(self) -> None:
