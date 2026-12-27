@@ -19,6 +19,7 @@ interface Env {
   BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
     saveDemoCredentials(ownerKey: string, iv: string, ciphertext: string, updatedAt: number): Promise<void>;
     removeDemoCredentials(ownerKey: string): Promise<void>;
+    configure(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
     start(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
     stop(): Promise<Record<string, unknown>>;
     status(): Promise<Record<string, unknown>>;
@@ -622,19 +623,63 @@ export class BotController extends DurableObject<Env> {
       return {accepted:true,queued:true,symbol:state.symbol,order_notional_usdt:state.order_notional};
     });
   }
+  async configure(config: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    await this.ready;
+    return this.withExecutionLock(async () => {
+      const state = this.runtime();
+      if (state.enabled !== 0 || state.status !== "stopped" || state.reconciliation_hold !== 0) {
+        throw new Error("Stop and reconcile the Demo bot before changing its pair or order budget");
+      }
+      const symbol = String(config.symbol ?? state.symbol).trim().toUpperCase();
+      if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) {
+        throw new Error("Use a valid USDT-quoted Spot symbol");
+      }
+      const rawNotional = String(config.order_notional_usdt ?? state.order_notional);
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(rawNotional)) {
+        throw new Error("Demo order budget must be a decimal amount");
+      }
+      const notional = Number(rawNotional);
+      if (!Number.isFinite(notional) || notional < 5 || notional > 25) {
+        throw new Error("Per-order budget must be between 5 and 25 USDT");
+      }
+      const active = this.rows<{count:number}>(
+        "SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)"
+      )[0]?.count ?? 0;
+      const protectedOrders = this.rows<{count:number}>(
+        "SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'"
+      )[0]?.count ?? 0;
+      if (active > 0 || protectedOrders > 0 || decimalUnits(this.accounting().net_qty) > 0n) {
+        throw new Error("Close the managed position and finish its TP/SL protection before changing settings");
+      }
+      const market = await bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol});
+      const instrument = market.result?.list?.[0];
+      if (!instrument || instrument.status !== "Trading") {
+        throw new Error("The requested Spot market is not active on Bybit Demo");
+      }
+      const updated = this.rows<{id:number}>(
+        "UPDATE bot_runtime SET symbol=?,order_notional=?,updated_at=? WHERE id=1 AND enabled=0 AND reconciliation_hold=0 AND status='stopped' RETURNING id",
+        symbol, rawNotional, Date.now()
+      );
+      if (!updated.length) throw new Error("Bot state changed during configuration; try again");
+      this.log("configuration_updated", "Demo Spot pair or per-order budget updated", {
+        symbol, order_notional_usdt:rawNotional
+      });
+      return this.status();
+    });
+  }
   async start(config: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     await this.ready;
     return this.withExecutionLock(async () => {
       const state = this.runtime();
       if (state.enabled === 1 || state.status === "stopping") throw new Error("The Demo bot is already running or stopping");
       if (state.status !== "stopped" || state.reconciliation_hold === 1) throw new Error("Trading is held until the Demo state is reconciled");
-      const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
+      const symbol = String(config.symbol ?? state.symbol ?? "BTCUSDT").trim().toUpperCase();
       if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
       const outstandingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
       if (state.symbol !== symbol && (decimalUnits(this.accounting().net_qty) > 0n || outstandingProtection > 0)) {
         throw new Error("Close the existing managed position and finish its TP/SL lifecycle before changing symbols");
       }
-      const rawNotional = String(config.order_notional_usdt ?? "10");
+      const rawNotional = String(config.order_notional_usdt ?? state.order_notional ?? "10");
       if (!/^\d{1,3}(\.\d{1,2})?$/.test(rawNotional)) throw new Error("Demo order budget must be a decimal amount");
       const notional = Number(rawNotional);
       if (!Number.isFinite(notional) || notional < 5 || notional > 25) throw new Error("Per-order budget must be between 5 and 25 USDT");
@@ -1464,6 +1509,7 @@ function telegramSubmenu(section: string): {text:string;keyboard:Record<string,u
       [{text:"Спот · доступен",callback_data:"strategy:spot"},{text:"Фьючерсы · скоро",callback_data:"strategy:futures"}],
       [{text:"Скальпинг",callback_data:"strategy:scalping"},{text:"Интрадей",callback_data:"strategy:intraday"}],
       [{text:"Свинг",callback_data:"strategy:swing"},{text:"Таймфрейм",callback_data:"strategy:timeframe"}],
+      [{text:"💰 Сумма сделки",callback_data:"settings:budget"},{text:"🪙 Торговая пара",callback_data:"settings:pair"}],
       [{text:"Плечо",callback_data:"strategy:leverage"},{text:"Параметры",callback_data:"cmd:settings"}],
       [{text:"⬅️ Главное меню",callback_data:"menu:home"}]
     ]},
@@ -1609,6 +1655,60 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
     if (callbackData.startsWith("menu:")) {
       const submenu=telegramSubmenu(callbackData.slice(5));
       if (submenu) await telegramMessage(env,chatId,submenu.text,submenu.keyboard);
+      return json({ok:true});
+    }
+    if (callbackData === "settings:budget") {
+      const settingsController = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+      const state = await settingsController.status();
+      await telegramMessage(env,chatId,
+        "💰 <b>СУММА НА ОДНУ СДЕЛКУ</b>\nТекущий лимит: <b>" + htmlEscape(state.order_notional_usdt) +
+        " USDT</b>\nВыбери сумму. Это бюджет одной сделки, а не весь баланс аккаунта.",
+        telegramKeyboard([
+          [{text:"5 USDT",callback_data:"budget:5"},{text:"10 USDT",callback_data:"budget:10"}],
+          [{text:"15 USDT",callback_data:"budget:15"},{text:"20 USDT",callback_data:"budget:20"}],
+          [{text:"25 USDT · максимум",callback_data:"budget:25"}],
+          [{text:"⬅️ Назад",callback_data:"menu:strategy"}]
+        ]));
+      return json({ok:true});
+    }
+    if (callbackData.startsWith("budget:")) {
+      const amount = callbackData.slice(7);
+      if (!["5","10","15","20","25"].includes(amount)) {
+        await telegramMessage(env,chatId,"Неизвестный размер сделки.");
+        return json({ok:true});
+      }
+      const settingsController = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+      const state = await settingsController.configure({order_notional_usdt:amount});
+      await telegramMessage(env,chatId,
+        "✅ <b>Сумма сделки сохранена</b>\nБюджет на один вход: <b>" +
+        htmlEscape(state.order_notional_usdt) + " USDT</b>\nНастройка применяется при следующем запуске.");
+      return json({ok:true});
+    }
+    if (callbackData === "settings:pair") {
+      const settingsController = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+      const state = await settingsController.status();
+      await telegramMessage(env,chatId,
+        "🪙 <b>ТОРГОВАЯ ПАРА</b>\nТекущая пара: <b>" + htmlEscape(state.symbol) +
+        "</b>\nВыбери USDT-рынок Bybit Demo. Пара будет проверена на бирже.",
+        telegramKeyboard([
+          [{text:"BTCUSDT",callback_data:"pair:BTCUSDT"},{text:"ETHUSDT",callback_data:"pair:ETHUSDT"}],
+          [{text:"SOLUSDT",callback_data:"pair:SOLUSDT"},{text:"XRPUSDT",callback_data:"pair:XRPUSDT"}],
+          [{text:"DOGEUSDT",callback_data:"pair:DOGEUSDT"}],
+          [{text:"⬅️ Назад",callback_data:"menu:strategy"}]
+        ]));
+      return json({ok:true});
+    }
+    if (callbackData.startsWith("pair:")) {
+      const symbol = callbackData.slice(5);
+      if (!["BTCUSDT","ETHUSDT","SOLUSDT","XRPUSDT","DOGEUSDT"].includes(symbol)) {
+        await telegramMessage(env,chatId,"Неизвестная торговая пара.");
+        return json({ok:true});
+      }
+      const settingsController = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+      const state = await settingsController.configure({symbol});
+      await telegramMessage(env,chatId,
+        "✅ <b>Торговая пара сохранена</b>\nПара: <b>" + htmlEscape(state.symbol) +
+        "</b>\nНастройка применяется при следующем запуске.");
       return json({ok:true});
     }
     if (callbackData.startsWith("strategy:")) {
