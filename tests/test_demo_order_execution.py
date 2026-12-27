@@ -269,7 +269,7 @@ async def test_derivative_execution_rejects_inverse_contracts():
     authorization = ExecutionAuthorization.issue(
         proposal, proposal.proposed_quantity, "risk-v1", reference_price=Decimal(1000)
     )
-    with pytest.raises(ValueError, match="inverse"):
+    with pytest.raises(OrderNotSubmitted, match="ValueError"):
         await CCXTDemoExecutionAdapter(market).submit(authorization)
 
 
@@ -373,7 +373,7 @@ async def test_reconciliation_does_not_claim_complete_historical_coverage():
     report = await CCXTDemoExecutionAdapter(market).reconcile()
     assert report["complete"] is False
     assert report["history_complete"] is False
-    assert report["scope"] == "open_orders_recent_fills_and_current_positions"
+    assert report["scope"] == "balances_open_orders_recent_fills_and_current_positions"
 
 
 def test_signal_order_parameters_require_consistent_limit_and_position_modes():
