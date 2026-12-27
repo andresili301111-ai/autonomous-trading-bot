@@ -150,3 +150,22 @@ def test_provider_continues_when_exchange_caps_page_below_requested_limit():
     )
     assert len(bars) == 3
     assert len(exchange.ohlcv_calls) == 3
+
+
+
+@pytest.mark.parametrize("page", [
+    [[1, 100, 101, 99, 100, 10]],
+    [[0, 100, 101, 99, 100, 10]],
+])
+def test_provider_rejects_pages_that_do_not_advance_cursor(page):
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    first = int(start.timestamp() * 1000)
+    exchange = PaginatedExchange([
+        [[first, 100, 101, 99, 100, 10]],
+        page,
+    ])
+    provider = CCXTMarketDataProvider("fake", exchange=exchange)
+    with pytest.raises(RuntimeError, match="no forward progress"):
+        provider.get_bars(
+            "BTC/USDT", start, start + timedelta(minutes=5), "1m", limit=5
+        )
