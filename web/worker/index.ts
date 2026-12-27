@@ -41,8 +41,14 @@ function b64(bytes: Uint8Array): string {
   return btoa(s).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 function unb64(s: string): Uint8Array {
-  const v = s.replace(/-/g, "+").replace(/_/g, "/");
-  return Uint8Array.from(atob(v + "=".repeat((4 - v.length % 4) % 4)), c => c.charCodeAt(0));
+  // Accept both 32-byte hex secrets and unpadded base64url secrets.
+  // Hex is convenient to generate with: openssl rand -hex 32.
+  if (/^[0-9a-fA-F]{64}$/.test(s)) {
+    return Uint8Array.from(s.match(/.{2}/g)!, pair => Number.parseInt(pair, 16));
+  }
+  const normalized = s.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) throw new Error("demo_credentials_encryption_key_invalid");
+  return Uint8Array.from(atob(normalized + "=".repeat((4 - normalized.length % 4) % 4)), c => c.charCodeAt(0));
 }
 async function mac(secret: string, value: string): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
