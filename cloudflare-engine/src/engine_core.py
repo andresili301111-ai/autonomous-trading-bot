@@ -126,8 +126,8 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
     peak_equity = _decimal(account.get("peak_equity"), "account.peak_equity", positive=True)
     gross_exposure = _decimal(account.get("gross_exposure", "0"), "account.gross_exposure")
     open_positions = _integer(account.get("open_positions", 0), "account.open_positions")
-    if min(available, position_qty, gross_exposure) < ZERO:
-        return _result(None, "account contains negative balances or exposure")
+    if min(available, position_qty, gross_exposure) < ZERO or open_positions < 0:
+        return _result(None, "account contains negative balances, exposure, or position count")
     if peak_equity < equity:
         return _result(None, "peak equity snapshot is inconsistent")
 
