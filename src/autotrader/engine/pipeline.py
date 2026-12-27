@@ -67,7 +67,7 @@ class TradingPipeline:
             )
         try:
             result = await self._execution.cancel_order(venue_order_id, instrument_id)
-        except Exception as error:  # noqa: BLE001 - cancellation may have succeeded despite timeout.
+        except Exception as error:
             self._reconciliation_required = True
             self._reconciliation_proposal_id = None
             self._reconciliation_venue_order_id = venue_order_id
