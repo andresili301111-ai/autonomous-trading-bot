@@ -453,7 +453,18 @@ class IntradayStrategySuite:
     ) -> SignalProposal | None:
         p = self.parameters
         bias = _higher_timeframe_bias(higher, p.trend_fast_period, p.trend_slow_period)
-        if bias is None:
+        higher_strength = _adx(higher, p.adx_period)
+        if (
+            bias is None
+            or higher_strength is None
+            or higher_strength[0] < p.minimum_trend_adx
+        ):
+            return None
+        if (
+            bias is PositionSide.LONG and higher_strength[1] <= higher_strength[2]
+        ) or (
+            bias is PositionSide.SHORT and higher_strength[2] <= higher_strength[1]
+        ):
             return None
         closes = [bar.close for bar in bars]
         fast = _ema(closes, p.trend_fast_period)
@@ -483,7 +494,7 @@ class IntradayStrategySuite:
             reward_risk="1.8",
             max_holding_bars=min(12, p.max_holding_bars),
             score=82,
-            rationale="1h trend alignment + 15m EMA pullback + RSI momentum recovery",
+            rationale="1h EMA/ADX regime + directional DI + 15m EMA pullback + RSI recovery",
         )
 
     def _range_reversion(
@@ -502,8 +513,11 @@ class IntradayStrategySuite:
         htf_slow = _ema([bar.close for bar in higher], p.trend_slow_period)[-1]
         if htf_fast is None or htf_slow is None:
             return None
+        higher_strength = _adx(higher, p.adx_period)
+        if higher_strength is None or higher_strength[0] > p.maximum_range_adx:
+            return None
         spread = abs(htf_fast - htf_slow) / higher[-1].close
-        if spread > Decimal("0.006"):
+        if spread > Decimal("0.003"):
             return None
         bar = bars[-1]
         atr = _atr(bars, p.atr_period)
@@ -532,7 +546,18 @@ class IntradayStrategySuite:
     ) -> SignalProposal | None:
         p = self.parameters
         bias = _higher_timeframe_bias(higher, p.trend_fast_period, p.trend_slow_period)
-        if bias is None:
+        higher_strength = _adx(higher, p.adx_period)
+        if (
+            bias is None
+            or higher_strength is None
+            or higher_strength[0] < p.minimum_breakout_adx
+        ):
+            return None
+        if (
+            bias is PositionSide.LONG and higher_strength[1] <= higher_strength[2]
+        ) or (
+            bias is PositionSide.SHORT and higher_strength[2] <= higher_strength[1]
+        ):
             return None
         previous = bars[-p.breakout_period - 1 : -1]
         bar = bars[-1]
@@ -557,7 +582,7 @@ class IntradayStrategySuite:
             reward_risk="2.0",
             max_holding_bars=min(12, p.max_holding_bars),
             score=88,
-            rationale="1h directional regime + 15m Donchian breakout + relative volume confirmation",
+            rationale="1h ADX/DI trend regime + 15m Donchian breakout + 1.5x relative volume",
         )
 
     def _vwap_reclaim(
@@ -565,7 +590,20 @@ class IntradayStrategySuite:
     ) -> SignalProposal | None:
         p = self.parameters
         bias = _higher_timeframe_bias(higher, p.trend_fast_period, p.trend_slow_period)
-        if bias is None:
+        higher_strength = _adx(higher, p.adx_period)
+        if (
+            bias is None
+            or higher_strength is None
+            or higher_strength[0] < p.minimum_vwap_adx
+        ):
+            return None
+        if (
+            bias is PositionSide.LONG and higher_strength[1] <= higher_strength[2]
+        ) or (
+            bias is PositionSide.SHORT and higher_strength[2] <= higher_strength[1]
+        ):
+            return None
+        if _volume_ratio(bars) < p.minimum_vwap_volume_ratio:
             return None
         window = bars[-p.vwap_period :]
         total_volume = sum((bar.volume for bar in window), ZERO)
@@ -605,7 +643,7 @@ class IntradayStrategySuite:
             reward_risk="1.5",
             max_holding_bars=min(10, p.max_holding_bars),
             score=78,
-            rationale="1h trend + 15m VWAP reclaim + RSI confirmation",
+            rationale="1h ADX/DI trend regime + 15m VWAP reclaim + volume and RSI confirmation",
         )
 
 
