@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Research and backtesting framework for algorithmic trading strategies"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["SQLAlchemy>=2.0,<3.0"]
 
 [project.optional-dependencies]
 market-data = ["yfinance>=0.2.40"]
