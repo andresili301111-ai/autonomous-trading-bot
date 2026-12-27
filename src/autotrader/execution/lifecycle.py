@@ -269,6 +269,16 @@ class DemoOrderLifecycle:
 
     async def submit(self, authorization: ExecutionAuthorization) -> str:
         """Submit once, then durably record the accepted venue order."""
+        # Coordinator reservations are process-local. A restarted process must
+        # consult durable state before it can submit the same proposal again.
+        existing = self._store.find_order(
+            venue=self._venue,
+            client_order_id=authorization.proposal_id.hex,
+        )
+        if existing is not None:
+            raise ValueError(
+                "proposal already has a persisted venue order; reconcile it instead of resubmitting"
+            )
         venue_order_id = await self._execution.submit(authorization)
         self._persist_authorized_order(authorization, venue_order_id)
         return venue_order_id
