@@ -35,6 +35,16 @@ def request_json(path: str, params: dict[str, str]) -> dict:
     return payload
 
 
+def fetch_server_time_ms() -> int:
+    payload = request_json("/v5/market/time", {})
+    result = payload.get("result", {})
+    if result.get("timeNano"):
+        return int(result["timeNano"]) // 1_000_000
+    if result.get("timeSecond"):
+        return int(result["timeSecond"]) * 1000
+    raise RuntimeError("Bybit server-time response did not contain a timestamp")
+
+
 def fetch_instrument(symbol: str) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     payload = request_json(
         "/v5/market/instruments-info",
@@ -139,7 +149,7 @@ def run(args: argparse.Namespace) -> dict:
     if args.days < 30 or args.days > 730:
         raise ValueError("days must be between 30 and 730")
 
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    now_ms = fetch_server_time_ms()
     start_ms = now_ms - args.days * 24 * 60 * 60 * 1000
     tick_size, quantity_step, minimum_quantity, minimum_notional = fetch_instrument(symbol)
     bars_15m = fetch_klines(symbol, "15", start_ms, now_ms, now_ms=now_ms)
