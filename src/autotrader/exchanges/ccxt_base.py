@@ -21,7 +21,7 @@ class DemoCredentials:
     password: str | None = None
 
     @classmethod
-    def from_env(cls, prefix: str) -> "DemoCredentials":
+    def from_env(cls, prefix: str) -> DemoCredentials:
         """Load a Demo keypair without logging or persisting its values."""
         if not prefix or not prefix.replace("_", "").isalnum():
             raise ValueError("credential environment prefix must be alphanumeric")
