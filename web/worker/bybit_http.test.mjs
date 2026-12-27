@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatBybitHttpFailure, isBybitGeoBlockedError } from "./bybit_http.ts";
+import { formatBybitApiFailure, formatBybitHttpFailure, isBybitGeoBlockedError } from "./bybit_http.ts";
 
 test("identifies CloudFront country restrictions and retains request diagnostics", () => {
   const message = formatBybitHttpFailure({
@@ -34,4 +34,17 @@ test("sanitizes HTML and control characters from upstream error bodies", () => {
   });
   assert.match(message, /upstream failed/);
   assert.doesNotMatch(message, /secret|<script|<b>/);
+});
+
+test("preserves sanitized Bybit API retMsg and retExtInfo for read diagnostics", () => {
+  const message = formatBybitApiFailure(10001, "参数错误", { param: "settleCoin" });
+  assert.match(message, /^bybit_api_10001:/);
+  assert.match(message, /settleCoin/);
+});
+
+test("bounds and sanitizes Bybit API diagnostic text", () => {
+  const message = formatBybitApiFailure(10001, "<b>bad params</b>\\n" + "x".repeat(500), { detail: "a".repeat(500) });
+  assert.match(message, /bad params/);
+  assert.doesNotMatch(message, /<b>/);
+  assert.ok(message.length < 500);
 });
