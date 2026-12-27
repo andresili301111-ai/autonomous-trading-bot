@@ -57,7 +57,7 @@ class EngineLifecycle:
         for index in sorted(self._pending_shutdown_indices, reverse=True):
             try:
                 await self._shutdown[index]()
-            except (Exception, asyncio.CancelledError):  # noqa: BLE001 - retain failed hooks for retry.
+            except (Exception, asyncio.CancelledError):  # noqa: BLE001, S112 - retain failed hooks for retry.
                 continue
             self._pending_shutdown_indices.discard(index)
 
