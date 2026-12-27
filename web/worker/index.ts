@@ -839,7 +839,7 @@ export class BotController extends DurableObject<Env> {
     const side = "Buy";
     const clientOrderId = "ATB" + symbol.slice(0,8) + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
-    if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
+    if (askUnits <= 0n) throw new Error("Best ask is unavailable");
     const configuredNotionalUnits = decimalUnits(latestBeforeSubmit.order_notional);
     const equityBudgetUnits = multiplyUnits(freshEquityUnits, decimalUnits("0.20"));
     const limitNotionalUnits = multiplyUnits(qtyUnits, askUnits);
