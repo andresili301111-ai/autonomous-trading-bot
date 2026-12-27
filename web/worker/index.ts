@@ -556,36 +556,42 @@ export class BotController extends DurableObject<Env> {
   }
   async stop(): Promise<Record<string, unknown>> {
     await this.ready;
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',updated_at=? WHERE id=1", Date.now());
-    await this.ctx.storage.deleteAlarm();
-    const credentials = await loadStoredDemo(this.env);
-    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')");
-    let failures = 0;
-    if (credentials) {
-      for (const order of active) {
-        try {
-          await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:order.client_order_id});
-          this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), order.client_order_id);
-        } catch (error) {
-          failures++;
-          this.ctx.storage.sql.exec("UPDATE bot_orders SET error=?,updated_at=? WHERE client_order_id=?",
-            error instanceof Error ? error.message.slice(0,300) : "cancel_failed", Date.now(), order.client_order_id);
+    return this.withExecutionLock(async () => {
+      this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',generation=generation+1,updated_at=? WHERE id=1", Date.now());
+      await this.ctx.storage.deleteAlarm();
+      const credentials = await loadStoredDemo(this.env);
+      const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')");
+      let failures = 0;
+      if (credentials) {
+        for (const order of active) {
+          try {
+            await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:order.client_order_id});
+            this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), order.client_order_id);
+          } catch (error) {
+            failures++;
+            this.ctx.storage.sql.exec("UPDATE bot_orders SET error=?,updated_at=? WHERE client_order_id=?",
+              error instanceof Error ? error.message.slice(0,300) : "cancel_failed", Date.now(), order.client_order_id);
+          }
         }
+      } else if (active.length) failures++;
+      if (credentials && active.length) {
+        try { await this.reconcileOrders(credentials); } catch { failures++; }
       }
-    } else if (active.length) failures++;
-    if (credentials && active.length) {
-      try { await this.reconcileOrders(credentials); } catch { failures++; }
-    }
-    const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-    if (failures || remaining > 0) this.hold("Managed orders are not all confirmed terminal after Stop; reconcile before restarting");
-    else {
-      this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
-      this.log("bot_stopped", "New entries disabled; managed orders are terminal");
-    }
-    const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]' OR (status IN ('filled','cancelled') AND fills_synced=0) OR status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-    if (pending > 0 || Number(this.accounting().net_qty) > 1e-10) await this.ctx.storage.setAlarm(Date.now() + 60_000);
-    else await this.ctx.storage.deleteAlarm();
-    return this.status();
+      const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+      const unprotected = this.hasUnprotectedInventory();
+      if (failures || remaining > 0 || unprotected) {
+        this.hold(unprotected
+          ? "Bot-owned Spot inventory has no verified full-size TP/SL protection after Stop"
+          : "Managed orders are not all confirmed terminal after Stop; reconcile before restarting");
+      } else {
+        this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
+        this.log("bot_stopped", "New entries disabled; managed orders are terminal and OCO protection remains active");
+      }
+      const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]' OR (status IN ('filled','cancelled') AND fills_synced=0) OR status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+      if (pending > 0 || Number(this.accounting().net_qty) > 1e-10) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      else await this.ctx.storage.deleteAlarm();
+      return this.status();
+    });
   }
   async cancelOrder(clientOrderId: string): Promise<Record<string, unknown>> {
     await this.ready;
