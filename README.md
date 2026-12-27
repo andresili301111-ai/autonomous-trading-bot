@@ -77,3 +77,8 @@ python -m pip install -e ".[dev]"
 pytest
 ruff check .
 ```
+
+
+## Hosted Python runtime
+
+A Render deployment blueprint and the persistent Demo-only API runtime are provided in [docs/RENDER_PYTHON_ENGINE.md](docs/RENDER_PYTHON_ENGINE.md). The hosted runtime automatically performs startup recovery and remains fail-closed while the venue cannot prove complete order/fill history reconciliation. It does not enable Live trading or expose order placement.

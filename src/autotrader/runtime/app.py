@@ -1,0 +1,221 @@
+"""Authenticated FastAPI host for automatic Demo recovery and health monitoring.
+
+This service deliberately exposes no order-placement endpoint. Trading remains
+held until the exchange adapter can prove complete restart reconciliation.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
+import secrets
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter
+from autotrader.execution.coordinator import ExecutionCoordinator
+from autotrader.execution.lifecycle import DemoOrderLifecycle
+from autotrader.persistence.models import EngineRuntimeState
+from autotrader.persistence.store import SqlAlchemyEventStore
+from autotrader.runtime.recovery import (
+    BybitDemoReadAdapter,
+    recovery_is_safe,
+    summarize_recovery_report,
+)
+from autotrader.runtime.settings import RuntimeSettings
+
+
+class RuntimeRepository:
+    def __init__(self, engine) -> None:
+        self._engine = engine
+        self._sessions = sessionmaker(engine, expire_on_commit=False)
+
+    def save(
+        self,
+        *,
+        state: str,
+        recovery_complete: bool,
+        report: dict[str, Any] | None = None,
+        error_code: str | None = None,
+        startup: bool = False,
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        with self._sessions.begin() as session:
+            row = session.get(EngineRuntimeState, "primary")
+            if row is None:
+                session.add(EngineRuntimeState(
+                    id="primary", mode="demo", state=state, trading_enabled=False,
+                    recovery_complete=recovery_complete, report=report or {},
+                    last_error_code=error_code, last_startup_at=now,
+                    last_reconciled_at=now if report is not None else None, updated_at=now,
+                ))
+            else:
+                row.mode = "demo"
+                row.state = state
+                row.trading_enabled = False
+                row.recovery_complete = recovery_complete
+                row.report = report or {}
+                row.last_error_code = error_code
+                if startup:
+                    row.last_startup_at = now
+                row.last_reconciled_at = now if report is not None else row.last_reconciled_at
+                row.updated_at = now
+
+    def read(self) -> dict[str, Any] | None:
+        with Session(self._engine) as session:
+            row = session.get(EngineRuntimeState, "primary")
+            if row is None:
+                return None
+            return {
+                "mode": row.mode,
+                "state": row.state,
+                "trading_enabled": False,
+                "recovery_complete": row.recovery_complete,
+                "report": row.report or {},
+                "last_error_code": row.last_error_code,
+                "last_startup_at": row.last_startup_at.isoformat() if row.last_startup_at else None,
+                "last_reconciled_at": row.last_reconciled_at.isoformat() if row.last_reconciled_at else None,
+                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            }
+
+
+async def _create_bybit_demo_exchange(settings: RuntimeSettings):
+    if not settings.bybit_demo_api_key or not settings.bybit_demo_api_secret:
+        raise RuntimeError("Bybit Demo credentials are not configured")
+    try:
+        import ccxt.async_support as ccxt
+    except ImportError as error:
+        raise RuntimeError("CCXT async support is required; install the server extra") from error
+    exchange = ccxt.bybit({
+        "apiKey": settings.bybit_demo_api_key,
+        "secret": settings.bybit_demo_api_secret,
+        "enableRateLimit": True,
+        "options": {"defaultType": "spot"},
+    })
+    try:
+        # This must be the first exchange configuration/API call. No live-mode path exists.
+        exchange.enable_demo_trading(True)
+    except Exception:
+        await exchange.close()
+        raise
+    return exchange
+
+
+async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
+    settings: RuntimeSettings = app.state.settings
+    repository: RuntimeRepository = app.state.repository
+    if not settings.bybit_demo_api_key:
+        repository.save(
+            state="WAITING_FOR_DEMO_CREDENTIALS",
+            recovery_complete=False,
+            startup=startup,
+        )
+        app.state.engine_state = "WAITING_FOR_DEMO_CREDENTIALS"
+        return
+    app.state.engine_state = "RECOVERING"
+    repository.save(state="RECOVERING", recovery_complete=False, startup=startup)
+    exchange = None
+    try:
+        exchange = await _create_bybit_demo_exchange(settings)
+        adapter = BybitDemoReadAdapter(exchange)
+        execution = CCXTDemoExecutionAdapter(adapter)
+        store: SqlAlchemyEventStore = app.state.event_store
+        lifecycle = DemoOrderLifecycle(
+            ExecutionCoordinator(execution), store, venue="bybit", account_id="bybit-demo"
+        )
+        report = await lifecycle.reconcile()
+        summary = summarize_recovery_report(report)
+        safe = recovery_is_safe(report)
+        state = "READY" if safe else "SAFETY_HOLD"
+        repository.save(state=state, recovery_complete=safe, report=summary)
+        app.state.engine_state = state
+    except Exception as error:  # Fail closed; do not persist exception text or exchange secrets.
+        repository.save(
+            state="SAFETY_HOLD", recovery_complete=False, error_code=type(error).__name__
+        )
+        app.state.engine_state = "SAFETY_HOLD"
+    finally:
+        if exchange is not None:
+            with suppress(Exception):
+                await exchange.close()
+
+
+async def _monitor_loop(app: FastAPI) -> None:
+    while True:
+        await asyncio.sleep(app.state.settings.monitor_interval_seconds)
+        async with app.state.recovery_lock:
+            await _perform_recovery(app)
+
+
+def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        settings = settings_override or RuntimeSettings.from_env()
+        engine = create_engine(settings.database_url, pool_pre_ping=True, future=True)
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        # Render runs Alembic before Uvicorn; create_all is not a migration strategy.
+        app.state.settings = settings
+        app.state.db_engine = engine
+        app.state.repository = RuntimeRepository(engine)
+        app.state.event_store = SqlAlchemyEventStore(settings.database_url, engine=engine)
+        app.state.engine_state = "STARTING"
+        app.state.recovery_lock = asyncio.Lock()
+        await _perform_recovery(app, startup=True)
+        monitor = asyncio.create_task(_monitor_loop(app), name="demo-recovery-monitor")
+        try:
+            yield
+        finally:
+            monitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor
+            engine.dispose()
+
+    app = FastAPI(title="Trading Engine Runtime", version="1.0.0", lifespan=lifespan)
+
+    async def require_engine_token(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> None:
+        expected = request.app.state.settings.api_token
+        supplied = authorization.removeprefix("Bearer ") if authorization else ""
+        valid = authorization is not None and authorization.startswith("Bearer ")
+        if not valid or not secrets.compare_digest(supplied, expected):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+    @app.get("/healthz")
+    async def healthz(request: Request):
+        try:
+            with request.app.state.db_engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except Exception:
+            return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return {"status": "ok", "engine_state": request.app.state.engine_state}
+
+    @app.get("/readyz")
+    async def readyz(request: Request):
+        snapshot = request.app.state.repository.read()
+        if not snapshot or snapshot["state"] != "READY" or not snapshot["recovery_complete"]:
+            return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return {"status": "ready", "mode": "demo"}
+
+    @app.get("/v1/status", dependencies=[Depends(require_engine_token)])
+    async def engine_status(request: Request):
+        return request.app.state.repository.read() or {
+            "mode": "demo", "state": request.app.state.engine_state,
+            "trading_enabled": False, "recovery_complete": False,
+        }
+
+    @app.post("/v1/reconcile", dependencies=[Depends(require_engine_token)])
+    async def reconcile(request: Request):
+        async with request.app.state.recovery_lock:
+            await _perform_recovery(request.app)
+        return request.app.state.repository.read()
+
+    return app
+
+
+app = create_app()

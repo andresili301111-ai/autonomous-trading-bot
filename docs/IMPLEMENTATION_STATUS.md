@@ -18,3 +18,8 @@ The portfolio risk policy is independent of strategy/ML objects and fails closed
 - Connect the web interface to that service through a private authenticated backend route and verify end-to-end status and control flows.
 
 Trading remains disabled until all required controls, persistent reconciliation, Demo venue contract tests and deployment checks are complete. No live trading mode or live credential path is provided.
+
+
+## Hosted runtime increment
+
+A FastAPI runtime, authenticated status/reconciliation endpoints, PostgreSQL runtime-state persistence, Alembic initial schema migration, Render Blueprint and periodic Bybit Demo read-only recovery check have been added. This is an operational host and recovery foundation, not a declaration of trading readiness. The current Bybit/CCXT reconciliation report remains incomplete by design, so startup keeps new trading disabled until full venue history coverage is implemented and verified.
