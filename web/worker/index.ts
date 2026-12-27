@@ -1550,6 +1550,13 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "Последний цикл: <b>" + (age === null ? "ещё не выполнялся" : age + " сек. назад") + "</b>\n" +
         "Контроль безопасности: <b>" + (state.reconciliation_hold ? "⛔ HOLD" : "🟢 OK") + "</b>" +
         (state.last_error ? "\n\n⚠️ " + htmlEscape(state.last_error) : "");
+      if (command === "/activity") {
+        const journal:any = await controller.journal(5);
+        const events = journal.events ?? [];
+        reply += "\n\n<b>ПОСЛЕДНИЕ СОБЫТИЯ</b>\n" + (events.length ?
+          events.slice(0,5).map((e:any)=>"• <b>"+htmlEscape(e.event_type)+"</b> — "+htmlEscape(e.message)).join("\n") :
+          "Новых событий нет.");
+      }
     } else if (command === "/startbot") {
       const config: Record<string,unknown> = {};
       if (parts[0]) config.symbol = parts[0].toUpperCase();
@@ -1650,6 +1657,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "Нереализованный P&amp;L: <b>" + telegramMoney(trading.unrealized_pnl_quote) + " USDT</b>\n" +
         (total >= 0 ? "📈" : "📉") + " Общий P&amp;L: <b>" + telegramMoney(total) + " USDT</b>\n" +
         "Комиссии учтены: <b>" + (trading.pnl_complete ? "да" : "не полностью") + "</b>\n" +
+        "Комиссии по валютам: <b>" + htmlEscape(Object.entries(trading.fees_by_currency ?? {}).map(([currency,value])=>currency+" "+String(value)).join(", ") || "нет данных") + "</b>\n" +
         "Позиция бота: <b>" + htmlEscape(trading.position_qty ?? "0") + "</b>\n\n" +
         "<b>БИРЖЕВОЙ АККАУНТ</b>\n" +
         "Equity: <b>" + (account ? telegramMoney(acct.totalEquity) + " USDT" : "—") + "</b>\n" +
