@@ -114,7 +114,7 @@ def test_entry_is_blocked_when_spot_inventory_exists():
     assert "existing Spot position" in result["reason"]
 
 
-def test_bearish_cross_only_sells_existing_inventory():
+def test_bearish_cross_keeps_exit_on_exchange_managed_oco():
     data = payload(
         closes=[110] * 20 + [90],
         account_overrides={
@@ -124,16 +124,16 @@ def test_bearish_cross_only_sells_existing_inventory():
         },
     )
     result = evaluate(data)
-    assert result["signal"] == "sell"
-    assert result["allowed"] is True
-    assert result["quantity"] == "0.05"
+    assert result["signal"] is None
+    assert result["allowed"] is False
+    assert "OCO bracket controls exits" in result["reason"]
 
 
 def test_bearish_cross_never_opens_a_short_position():
     data = payload(closes=[110] * 20 + [90])
     result = evaluate(data)
     assert result["allowed"] is False
-    assert "no Spot inventory" in result["reason"]
+    assert "OCO bracket controls exits" in result["reason"]
 
 
 def test_inactive_market_fails_closed():
