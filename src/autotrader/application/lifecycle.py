@@ -43,6 +43,14 @@ class EngineLifecycle:
                     await hook()
                     completed += 1
                     self._completed_startups = completed
+            except asyncio.CancelledError:
+                self._state = EngineState.FAILED
+                # Cancellation must not strand resources from earlier completed hooks.
+                for hook in reversed(self._shutdown[:completed]):
+                    with suppress(Exception, asyncio.CancelledError):
+                        await hook()
+                self._completed_startups = 0
+                raise
             except Exception:
                 self._state = EngineState.FAILED
                 # Roll back only resources whose startup hook completed.
