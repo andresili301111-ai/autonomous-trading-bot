@@ -818,7 +818,22 @@ export class BotController extends DurableObject<Env> {
       const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
       if (pending > 0 || protectedNow > 0 || decimalUnits(this.accounting().net_qty) > 0n) return;
       if (!(await this.assertNoForeignOrders(credentials, symbol))) return;
-      const freshWallet = await bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"});
+      const [freshWallet, finalTickerResponse] = await Promise.all([
+        bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"}),
+        bybitPublicGet("/v5/market/tickers", {category:"spot",symbol})
+      ]);
+      const finalTicker = finalTickerResponse.result?.list?.[0];
+      const finalMarkRaw = String(finalTicker?.lastPrice ?? "");
+      const finalAskRaw = String(finalTicker?.ask1Price ?? "");
+      const finalMarkUnits = decimalUnits(finalMarkRaw);
+      const finalAskUnits = decimalUnits(finalAskRaw);
+      const finalMarketTimestamp = Number(finalTickerResponse.time ?? 0);
+      if (!Number.isSafeInteger(finalMarketTimestamp) || finalMarketTimestamp < marketTimestamp ||
+          finalMarketTimestamp > Date.now() + 1_000 || Date.now() - finalMarketTimestamp > 10_000 ||
+          finalMarkUnits <= 0n || finalAskUnits <= 0n) {
+        this.hold("Fresh Bybit ticker is unavailable or stale at the final order gate");
+        return;
+      }
       const freshAccount = freshWallet.result?.list?.[0] ?? {};
       const freshCoins = Array.isArray(freshAccount.coin) ? freshAccount.coin : [];
         const freshBaseUnits = decimalUnits((freshCoins.find((coin:any) => coin.coin === baseCoin) ?? {}).walletBalance ?? "0");
@@ -839,10 +854,10 @@ export class BotController extends DurableObject<Env> {
     const side = "Buy";
     const clientOrderId = "ATB" + symbol.slice(0,8) + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
-    if (askUnits <= 0n) throw new Error("Best ask is unavailable");
+    if (finalAskUnits <= 0n) throw new Error("Best ask is unavailable");
     const configuredNotionalUnits = decimalUnits(latestBeforeSubmit.order_notional);
     const equityBudgetUnits = multiplyUnits(freshEquityUnits, decimalUnits("0.20"));
-    const limitNotionalUnits = multiplyUnits(qtyUnits, askUnits);
+    const limitNotionalUnits = multiplyUnits(qtyUnits, finalAskUnits);
     const maximumNotionalUnits = [decimalUnits("25"), configuredNotionalUnits, equityBudgetUnits, freshAvailableQuoteUnits]
       .reduce((minimum, value) => value < minimum ? value : minimum);
     if (configuredNotionalUnits <= 0n || limitNotionalUnits > maximumNotionalUnits) {
@@ -851,19 +866,19 @@ export class BotController extends DurableObject<Env> {
     }
     const stopLoss = String(decision.stop_loss_price ?? "");
     const stopLossUnits = decimalUnits(stopLoss);
-    if (stopLossUnits <= 0n || stopLossUnits >= markUnits || stopLossUnits >= askUnits) {
+    if (stopLossUnits <= 0n || stopLossUnits >= finalMarkUnits || stopLossUnits >= finalAskUnits) {
       this.hold("Protective Stop Loss failed pre-trade validation");
       return;
     }
     const takeProfit = String(decision.take_profit_price ?? "");
     const takeProfitUnits = decimalUnits(takeProfit);
-    if (takeProfitUnits <= askUnits || takeProfitUnits <= markUnits) {
+    if (takeProfitUnits <= finalAskUnits || takeProfitUnits <= finalMarkUnits) {
       this.hold("Protective Take Profit failed pre-trade validation");
       return;
     }
     const orderBody: Record<string, unknown> = {
       category:"spot", symbol, side, orderType:"Limit", qty:quantity,
-      price:askRaw, timeInForce:"IOC", orderLinkId:clientOrderId,
+      price:finalAskRaw, timeInForce:"IOC", orderLinkId:clientOrderId,
       stopLoss, slOrderType:"Market",
       takeProfit, tpOrderType:"Market"
     };
