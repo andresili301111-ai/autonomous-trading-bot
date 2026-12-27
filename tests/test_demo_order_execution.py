@@ -714,3 +714,36 @@ async def test_refresh_order_uses_trade_fills_when_order_snapshot_is_stale(tmp_p
     assert snapshot.filled == Decimal("0.04")
     assert len(store.list_fills()) == 1
     store.close()
+
+
+@pytest.mark.parametrize(
+    ("amount", "price"),
+    [("0", "99"), ("-0.01", "99"), ("0.01", "0"), ("0.01", "-99")],
+)
+@pytest.mark.asyncio
+async def test_refresh_order_rejects_non_positive_fill_values(amount, price, tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    execution = ExecutionCoordinator(CCXTDemoExecutionAdapter(market))
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'invalid-fill.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        execution,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    venue_order_id = await lifecycle.submit(make_authorization())
+    exchange.trades = [{
+        "id": "invalid-fill", "order": venue_order_id, "symbol": "BTC/USDT",
+        "side": "buy", "amount": amount, "price": price, "cost": None,
+        "fee": {"cost": "0"}, "timestamp": 1798360000000,
+    }]
+
+    with pytest.raises(ValueError, match="trade amount and price must be greater than zero"):
+        await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
+    assert store.list_fills() == []
+    store.close()
