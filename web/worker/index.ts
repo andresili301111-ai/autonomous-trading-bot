@@ -799,7 +799,11 @@ export class BotController extends DurableObject<Env> {
     const clientOrderId = "ATB" + symbol.slice(0,8) + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
     if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
-    if (qtyNumber * ask > 25.01) { this.hold("Final limit price would exceed the 25 USDT hard order cap"); return; }
+    const configuredNotional = Number(latestBeforeSubmit.order_notional);
+    if (!Number.isFinite(configuredNotional) || qtyNumber * ask > Math.min(25, configuredNotional, equity * 0.20, availableQuote) + 1e-8) {
+      this.hold("Final limit price would exceed the configured Demo order budget or available balance");
+      return;
+    }
     const stopLoss = String(decision.stop_loss_price ?? "");
     if (!Number.isFinite(Number(stopLoss)) || Number(stopLoss) <= 0 || Number(stopLoss) >= mark || Number(stopLoss) >= ask) {
       this.hold("Protective Stop Loss failed pre-trade validation");
