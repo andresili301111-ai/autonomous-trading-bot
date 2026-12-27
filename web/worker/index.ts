@@ -905,7 +905,7 @@ export class BotController extends DurableObject<Env> {
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
     if (Number(this.accounting().net_qty) > 1e-10) {
       const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
-      if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
+      if (latestEntry && latestEntry.fills_synced === 1 && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
         await this.ensureProtectionOrders(credentials, latestEntry, {
           cumExecQty:latestEntry.filled_quantity,
           stopLoss:latestEntry.stop_loss,
@@ -930,7 +930,16 @@ export class BotController extends DurableObject<Env> {
           category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
         });
         for (const fill of fills) this.persistFill(parent, fill);
+        const childCumQty = Number(child.cumExecQty ?? 0);
+        const childRecorded = this.rows<{quantity:string}>("SELECT quantity FROM bot_fills WHERE order_id=?", id);
+        const childRecordedQty = childRecorded.reduce((sum:number, fill) => sum + Number(fill.quantity), 0);
+        const childFillsSynced = childCumQty <= 1e-10 || childRecordedQty + 1e-8 >= childCumQty;
         const status = String(child.orderStatus ?? "unknown");
+        if (!childFillsSynced) {
+          const created = Number(child.createdTime ?? parent.created_at);
+          if (Date.now() - created > 20_000) this.hold("Bybit TP/SL execution history is incomplete; position accounting is held");
+          allTerminal = false;
+        }
         if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
       }
       if (allTerminal) {
