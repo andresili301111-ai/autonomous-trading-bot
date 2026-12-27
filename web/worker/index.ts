@@ -551,7 +551,9 @@ export class BotController extends DurableObject<Env> {
     let protectionIds: string[] = [];
     try { protectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
     const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state='pending' AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
+    const activeProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state='active' AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     const unresolvedProtection = pendingProtection > 0 ||
+      (!credentials && activeProtection > 0) ||
       (botQty > 1e-10 && (!credentials || latestEntry?.protection_state !== "active" || protectionIds.length === 0));
     if (failures || remaining > 0 || unresolvedProtection || this.runtime().reconciliation_hold === 1) {
       this.hold("Stop could not confirm all orders terminal and full-size TP/SL protection for bot-owned inventory; reconcile before restarting");
