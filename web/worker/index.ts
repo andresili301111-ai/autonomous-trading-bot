@@ -491,56 +491,68 @@ export class BotController extends DurableObject<Env> {
   }
   async start(config: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     await this.ready;
-    const state = this.runtime();
-    if (state.reconciliation_hold === 1) throw new Error("Trading is held until the unresolved Demo order is reconciled");
-    const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
-    if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
-    const rawNotional = String(config.order_notional_usdt ?? "10");
-    if (!/^\d{1,3}(\.\d{1,2})?$/.test(rawNotional)) throw new Error("Demo order budget must be a decimal amount");
-    const notional = Number(rawNotional);
-    if (!Number.isFinite(notional) || notional < 5 || notional > 25) throw new Error("Per-order budget must be between 5 and 25 USDT");
-    const credentials = await loadStoredDemo(this.env);
-    if (!credentials) throw new Error("Connect a Bybit Demo account first");
-    const permissions = await readBybitPermissions(credentials);
-    if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
-    await this.reconcileProtectionOrders(credentials);
-    if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
-    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
-    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-    if ((Number(this.accounting().net_qty) > 1e-10 || pendingProtection > 0) && state.symbol !== symbol) {
-      throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
-    }
-    const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
-    ]);
-    const knownProtection = new Set<string>();
-    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
-      try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) knownProtection.add(id); } catch {}
-    }
-    const protectionOrders = [...(tpslOrders.result?.list ?? []), ...(ocoOrders.result?.list ?? [])];
-    const foreignTpsl = protectionOrders.some((item:any) => !knownProtection.has(String(item.orderId ?? "")));
-    if ((normalOrders.result?.list ?? []).length > 0 || foreignTpsl) {
-      throw new Error("Close unrelated open Spot orders on this symbol before starting the bot");
-    }
-    const market = await bybitPublicGet("/v5/market/instruments-info", { category: "spot", symbol });
-    const instrument = market.result?.list?.[0];
-    if (!instrument || instrument.status !== "Trading") throw new Error("The requested Spot market is not active on Bybit Demo");
-    const wallet = await bybitGet(credentials, "/v5/account/wallet-balance", { accountType: "UNIFIED" });
-    const account = wallet.result?.list?.[0] ?? {};
-    const equity = Number(account.totalEquity ?? 0);
-    if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-    if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
-    const today = new Date().toISOString().slice(0, 10);
-    const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
-    const peak = state.peak_equity ? Math.max(Number(state.peak_equity), equity) : equity;
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=?,status=?,symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1",
-      1, "running", symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak));
-    this.log("bot_started", "Demo Spot strategy started", {symbol, order_notional_usdt:rawNotional, strategy:"SMA(5/20)"});
-    await this.ctx.storage.setAlarm(Date.now() + 1000);
-    return this.status();
+    return this.withExecutionLock(async () => {
+      const state = this.runtime();
+      if (state.enabled === 1 || state.status === "stopping") throw new Error("The Demo bot is already running or stopping");
+      if (state.status !== "stopped" || state.reconciliation_hold === 1) throw new Error("Trading is held until the Demo state is reconciled");
+      const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
+      if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
+      const outstandingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
+      if (state.symbol !== symbol && (Number(this.accounting().net_qty) > 1e-10 || outstandingProtection > 0)) {
+        throw new Error("Close the existing managed position and finish its TP/SL lifecycle before changing symbols");
+      }
+      const rawNotional = String(config.order_notional_usdt ?? "10");
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(rawNotional)) throw new Error("Demo order budget must be a decimal amount");
+      const notional = Number(rawNotional);
+      if (!Number.isFinite(notional) || notional < 5 || notional > 25) throw new Error("Per-order budget must be between 5 and 25 USDT");
+      const credentials = await loadStoredDemo(this.env);
+      if (!credentials) throw new Error("Connect a Bybit Demo account first");
+      const permissions = await readBybitPermissions(credentials);
+      if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
+      await this.reconcileProtectionOrders(credentials);
+      if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
+      if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
+      const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+      if ((Number(this.accounting().net_qty) > 1e-10 || pendingProtection > 0) && state.symbol !== symbol) {
+        throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
+      }
+      const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
+        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
+        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
+        bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+      ]);
+      const knownProtection = new Set<string>();
+      for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
+        try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) knownProtection.add(id); } catch {}
+      }
+      const protectionOrders = [...(tpslOrders.result?.list ?? []), ...(ocoOrders.result?.list ?? [])];
+      const foreignTpsl = protectionOrders.some((item:any) => !knownProtection.has(String(item.orderId ?? "")));
+      if ((normalOrders.result?.list ?? []).length > 0 || foreignTpsl) {
+        throw new Error("Close unrelated open Spot orders on this symbol before starting the bot");
+      }
+      const market = await bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol});
+      const instrument = market.result?.list?.[0];
+      if (!instrument || instrument.status !== "Trading") throw new Error("The requested Spot market is not active on Bybit Demo");
+      const wallet = await bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"});
+      const account = wallet.result?.list?.[0] ?? {};
+      const equity = Number(account.totalEquity ?? 0);
+      if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
+      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+      if (active > 0) throw new Error("An existing bot order or fill must be reconciled before Start");
+      const today = new Date().toISOString().slice(0,10);
+      const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
+      const peak = state.peak_equity ? Math.max(Number(state.peak_equity), equity) : equity;
+      const latest = this.runtime();
+      if (latest.enabled !== 0 || latest.reconciliation_hold !== 0 || latest.generation !== state.generation || latest.status !== "stopped") {
+        throw new Error("Bot state changed during Start validation; reconcile and try again");
+      }
+      const started = this.rows<{generation:number}>("UPDATE bot_runtime SET enabled=1,status='running',symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,daily_date=?,daily_start_equity=?,peak_equity=?,generation=generation+1 WHERE id=1 AND enabled=0 AND reconciliation_hold=0 AND status='stopped' AND generation=? RETURNING generation",
+        symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak), state.generation);
+      if (!started.length) throw new Error("Bot state changed during Start; trading was not enabled");
+      this.log("bot_started", "Demo Spot strategy started", {symbol,order_notional_usdt:rawNotional,strategy:"SMA(5/20)"});
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+      return this.status();
+    });
   }
   async stop(): Promise<Record<string, unknown>> {
     await this.ready;
