@@ -108,3 +108,24 @@ footer { margin-top: auto; padding-top: 44px; display: flex; justify-content: sp
 .account-data span { color:#888; font-size:11px; }
 .account-data strong { color:#ddd; font:400 11px ui-monospace,SFMono-Regular,Menlo,monospace; }
 .account-data .disconnect { margin-top:12px; }
+
+
+.trading-data { margin-top: 24px; border-top: 1px solid #292929; padding-top: 14px; }
+.trading-data[hidden] { display: none; }
+.trading-heading, .journal-heading { color: #777; font: 10px ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing: .08em; margin-bottom: 12px; }
+.trading-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 18px; border-top: 1px solid #292929; }
+.trading-metrics > div { min-height: 42px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid #292929; }
+.trading-metrics span { color:#888; font-size:10px; }
+.trading-metrics strong { color:#eee; font:400 10px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; overflow-wrap:anywhere; }
+.journal-heading { margin-top:20px; }
+.trade-journal { display:grid; gap:0; border-top:1px solid #292929; color:#888; font-size:10px; }
+.journal-row, .journal-fill { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; min-height:36px; border-bottom:1px solid #292929; }
+.journal-row > span, .journal-fill > span { overflow-wrap:anywhere; }
+.journal-row strong { color:#ddd; font:400 10px ui-monospace,SFMono-Regular,Menlo,monospace; }
+.journal-cancel { min-height:26px; padding:0 8px; font-size:9px; }
+.journal-fill { grid-template-columns:minmax(0,1fr) auto; color:#777; }
+@media (max-width:520px) {
+  .trading-metrics { grid-template-columns:1fr; }
+  .journal-row { grid-template-columns:minmax(0,1fr) auto; }
+  .journal-cancel { grid-column:2; }
+}
