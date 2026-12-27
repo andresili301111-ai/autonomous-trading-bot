@@ -8,6 +8,7 @@ type Health = {
   demo_exchange?: string;
   demo_trading?: boolean;
   bot_status?: string;
+  bot_last_error?: string | null;
   reconciliation_hold?: boolean;
 };
 type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean;contractTrade:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
@@ -141,13 +142,15 @@ function renderWorkspace(email: string) {
       reconcileButton.disabled = !botHold;
       connectButton.textContent = demoReady ? "Demo account connected" : "Connect demo account";
       accountPanel.hidden = !demoReady;
-      botStatus.textContent = running ? "Running" : "Stopped";
+      botStatus.textContent = botHold ? "Safety hold" : health.bot_status === "degraded" ? "Degraded" : running ? "Running" : "Stopped";
       dot.classList.toggle("online", running);
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
       notice.textContent = botHold
         ? "SAFETY HOLD: an order or account state needs reconciliation. Restart is disabled."
+        : health.bot_status === "degraded" && health.bot_last_error
+          ? "Last cycle failed; the scheduled engine will retry safely: " + health.bot_last_error
         : running
           ? "Bybit Demo strategy is running. Spot only; max 25 USDT/order; exchange OCO exits at 2% stop / 4% take-profit."
           : demoReady && engineReady
