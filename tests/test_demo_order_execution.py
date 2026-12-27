@@ -664,6 +664,7 @@ async def test_limit_long_stop_loss_above_current_market_reference_is_rejected()
         limit_price=Decimal(110),
         stop_loss_price=Decimal(105),
     )
-    with pytest.raises(OrderNotSubmitted, match="current market reference"):
+    with pytest.raises(OrderNotSubmitted) as error:
         await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert "long stop-loss must remain below both" in str(error.value.__cause__)
     assert exchange.created == []
