@@ -30,7 +30,7 @@ async def test_scan_filters_inactive_liquidity_and_spread():
     scanner = MarketUniverseScanner(FakeExchange())
     found = await scanner.scan(UniverseFilters(
         market_types=("spot", "swap"), quote_currencies=("USDT",),
-        min_quote_volume=Decimal("1000"), max_spread_pct=Decimal("0.3"),
+        min_quote_volume=Decimal(1000), max_spread_pct=Decimal("0.3"),
     ))
     assert [item.symbol for item in found] == ["ETH/USDT:USDT"]
     assert found[0].market_type == "swap"
@@ -43,7 +43,7 @@ async def test_scan_rejects_missing_spread_when_spread_limit_is_set():
         async def fetch_tickers(self, symbols=None):
             return {"BTC/USDT": {"last": 100, "quoteVolume": 10000}}
     found = await MarketUniverseScanner(NoBidAsk()).scan(UniverseFilters(
-        market_types=("spot",), max_spread_pct=Decimal("1")
+        market_types=("spot",), max_spread_pct=Decimal(1)
     ))
     assert found == ()
 
