@@ -188,7 +188,30 @@ async function bybitGet(credentials: DemoCredentials, path: string, params: Reco
     const name = error instanceof Error ? error.name : "";
     throw new Error(name === "TimeoutError" ? "bybit_network_timeout" : "bybit_network_unreachable");
   }
-  if (!response.ok) throw new Error("bybit_http_" + response.status);
+  if (!response.ok) {
+    // Preserve a small, sanitized slice of the exchange's rejection response.
+    const raw = await response.text().catch(() => "");
+    let detail = "";
+    try {
+      const parsed = JSON.parse(raw) as BybitEnvelope & { message?: string };
+      detail = String(parsed.retMsg ?? parsed.message ?? "");
+    } catch {
+      detail = raw.replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
+        .replace(/[\u0000-\u001f\u007f]/g, " ")
+        .replace(/\s+/g, " ").trim();
+    }
+    detail = detail.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
+    const diagnostics = [
+      detail ? "body=" + detail : "",
+      response.headers.get("cf-ray") ? "cf-ray=" + response.headers.get("cf-ray") : "",
+      response.headers.get("server") ? "server=" + response.headers.get("server") : "",
+      response.headers.get("content-type") ? "content-type=" + response.headers.get("content-type") : ""
+    ].filter(Boolean).join("; ");
+    throw new Error("bybit_http_" + response.status + (diagnostics ? ": " + diagnostics : ""));
+  }
   const data = await response.json() as BybitEnvelope;
   if (data.retCode !== 0) throw new Error("bybit_api_" + String(data.retCode ?? "unknown"));
   return data;
@@ -256,7 +279,7 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_spot_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
     if (message.includes("before changing credentials")) return json({error:message},409);
-    if (/^bybit_http_(403|429|451|5\d\d)$/.test(message) ||
+    if (/^bybit_http_(403|429|451|5\d\d)(?::|$)/.test(message) ||
         /^bybit_api_\d+$/.test(message) ||
         message === "bybit_network_timeout" || message === "bybit_network_unreachable") {
       return json({error:message},502);
