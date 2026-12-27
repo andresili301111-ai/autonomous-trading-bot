@@ -867,3 +867,68 @@ async def test_submit_timeout_keeps_durable_intent_and_prevents_duplicate_retry(
         await lifecycle.submit(authorization)
     assert len(exchange.created) == 1
     store.close()
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_persists_definitive_venue_rejection_instead_of_stale_intent(tmp_path):
+    exchange = FakeExchange()
+    exchange.order_error = InsufficientFunds
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'definitive-rejection.db'}")
+    store.initialize()
+    execution = ExecutionCoordinator(CCXTDemoExecutionAdapter(market))
+    lifecycle = DemoOrderLifecycle(
+        execution,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    authorization = make_authorization()
+
+    with pytest.raises(DefinitiveDemoOrderRejection):
+        await lifecycle.submit(authorization)
+
+    persisted = store.find_order(
+        venue="binance",
+        client_order_id=authorization.proposal_id.hex,
+    )
+    assert persisted is not None
+    assert persisted.status == "rejected"
+    assert persisted.venue_order_id is None
+    assert len(exchange.created) == 1
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_persists_local_not_submitted_outcome(tmp_path):
+    exchange = FakeExchange()
+    exchange.amount_to_precision = lambda symbol, amount: "0.0000"
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'not-submitted.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    authorization = make_authorization()
+
+    with pytest.raises(OrderNotSubmitted):
+        await lifecycle.submit(authorization)
+
+    persisted = store.find_order(
+        venue="binance",
+        client_order_id=authorization.proposal_id.hex,
+    )
+    assert persisted is not None
+    assert persisted.status == "not_submitted"
+    assert persisted.venue_order_id is None
+    assert exchange.created == []
+    store.close()
