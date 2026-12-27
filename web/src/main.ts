@@ -8,7 +8,7 @@ type Health = {
   demo_exchange?: string;
   demo_trading?: boolean;
 };
-type DemoAccount = { connected?: boolean; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
+type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean;contractTrade:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -50,7 +50,7 @@ function renderWorkspace(email: string) {
             <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
             <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
             <input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
-            <p class="form-note">Use a Bybit Demo key with read-only permissions. Keys are encrypted before storage and are never shown again.</p>
+            <p class="form-note">Use a Bybit Demo key with account read access and only the Spot/Derivatives trade permissions you need. Do not enable withdrawals, transfers or asset management. The key is encrypted before storage and never shown again.</p>
             <button class="primary" id="demo-submit" type="submit">Verify and connect</button>
           </form>
           <section class="account-data" id="account-data" hidden aria-live="polite">
@@ -58,6 +58,7 @@ function renderWorkspace(email: string) {
             <div><span>Wallet balance</span><strong id="demo-wallet">—</strong></div>
             <div><span>Open positions</span><strong id="demo-positions">—</strong></div>
             <div><span>Open orders</span><strong id="demo-orders">—</strong></div>
+            <div><span>Trade permissions</span><strong id="demo-permissions">—</strong></div>
             <button class="quiet disconnect" id="demo-disconnect" type="button">Disconnect demo account</button>
           </section>
           <div class="secondary-controls">
@@ -144,6 +145,7 @@ function renderWorkspace(email: string) {
       document.querySelector<HTMLElement>("#demo-wallet")!.textContent = data.account.totalWalletBalance ?? "—";
       document.querySelector<HTMLElement>("#demo-positions")!.textContent = String(data.positions?.length ?? 0);
       document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
+      document.querySelector<HTMLElement>("#demo-permissions")!.textContent = [data.permissions?.spotTrade ? "Spot" : "", data.permissions?.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "None";
       accountPanel.hidden = false;
       accountLoaded = true;
     } catch { accountLoaded = false; notice.textContent = "Demo account connected, but account details could not be refreshed."; }
@@ -157,16 +159,16 @@ function renderWorkspace(email: string) {
     const apiSecret=(document.querySelector<HTMLInputElement>("#demo-api-secret")!).value;
     try {
       const response=await fetch("/api/demo/connect",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({apiKey,apiSecret})});
-      const result=await response.json() as {error?:string;account?:{totalEquity?:string}};
+      const result=await response.json() as {error?:string;account?:{totalEquity?:string};permissions?:{spotTrade:boolean;contractTrade:boolean}};
       if(!response.ok) throw new Error(result.error ?? "connection_failed");
       (document.querySelector<HTMLInputElement>("#demo-api-key")!).value="";
       (document.querySelector<HTMLInputElement>("#demo-api-secret")!).value="";
       demoForm.hidden=true;
-      notice.textContent="Bybit Demo credentials verified. Read-only account access is active; order execution remains disabled.";
+      notice.textContent="Bybit Demo key verified. Read access and the reported trade permissions are confirmed. The trading engine is not connected yet; no orders have been placed.";
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
-      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_api_key_has_asset_transfer_permissions"?"This key also allows transfers or withdrawals. Remove those permissions and create a safer Demo key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
     } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
   });
   document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{

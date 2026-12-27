@@ -170,6 +170,22 @@ async function bybitGet(credentials: DemoCredentials, path: string, params: Reco
   if (data.retCode !== 0) throw new Error("bybit_api_" + String(data.retCode ?? "unknown"));
   return data;
 }
+type BybitPermissions = { spotTrade: boolean; contractTrade: boolean };
+async function readBybitPermissions(credentials: DemoCredentials): Promise<BybitPermissions> {
+  const response = await bybitGet(credentials, "/v5/user/query-api", {});
+  const info = response.result ?? {};
+  if (Number(info.readOnly) !== 0) throw new Error("bybit_api_key_read_only");
+  const permissions = info.permissions ?? {};
+  const spotTrade = Array.isArray(permissions.Spot) && permissions.Spot.includes("SpotTrade");
+  const contractTrade = Array.isArray(permissions.ContractTrade) && permissions.ContractTrade.includes("Order");
+  if (!spotTrade && !contractTrade) throw new Error("bybit_api_trade_permission_missing");
+  const wallet = Array.isArray(permissions.Wallet) ? permissions.Wallet : [];
+  if (wallet.some((permission: unknown) => ["Withdraw", "AccountTransfer", "SubMemberTransfer"].includes(String(permission)))) {
+    throw new Error("bybit_api_key_has_asset_transfer_permissions");
+  }
+  return { spotTrade, contractTrade };
+}
+
 async function loadStoredDemo(env: Env): Promise<DemoCredentials | null> {
   const key = await ownerKey(env);
   const row = await env.AUTH_DB.prepare("SELECT iv,ciphertext FROM demo_exchange_credentials WHERE owner_key=?1")
@@ -195,16 +211,19 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
   }
   try {
     const credentials = {apiKey,apiSecret};
+    const permissions = await readBybitPermissions(credentials);
     const wallet = await bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"});
     const encrypted = await encryptCredentials(env,credentials);
     const key = await ownerKey(env);
     await env.AUTH_DB.prepare("INSERT INTO demo_exchange_credentials(owner_key,iv,ciphertext,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(owner_key) DO UPDATE SET iv=excluded.iv,ciphertext=excluded.ciphertext,updated_at=excluded.updated_at")
       .bind(key,encrypted.iv,encrypted.ciphertext,Math.floor(Date.now()/1000)).run();
     const account = wallet.result?.list?.[0] ?? {};
-    return json({connected:true,exchange:"Bybit Demo",account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),accountType:String(account.accountType ?? "UNIFIED")}},200);
+    return json({connected:true,exchange:"Bybit Demo",permissions,account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),accountType:String(account.accountType ?? "UNIFIED")}},200);
   } catch (error) {
     const message = error instanceof Error ? error.message : "demo_connection_failed";
     if (message === "demo_credentials_encryption_not_configured" || message === "demo_credentials_encryption_key_invalid") return json({error:message},503);
+    const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
+    if (permissionErrors.has(message)) return json({error:message},403);
     return json({error:message.startsWith("bybit_api_") ? "bybit_rejected_credentials_or_permissions" : "demo_connection_failed"},502);
   }
 }
@@ -212,11 +231,12 @@ async function handleDemoAccount(env: Env): Promise<Response> {
   try {
     const credentials = await loadStoredDemo(env);
     if (!credentials) return json({connected:false},404);
-    const [wallet,positions,spotOrders,linearOrders] = await Promise.all([
+    const [wallet,positions,spotOrders,linearOrders,permissions] = await Promise.all([
       bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"}),
       bybitGet(credentials,"/v5/position/list",{category:"linear",settleCoin:"USDT"}),
       bybitGet(credentials,"/v5/order/realtime",{category:"spot",openOnly:"0",limit:"50"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",limit:"50"})
+      bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",limit:"50"}),
+      readBybitPermissions(credentials)
     ]);
     const account = wallet.result?.list?.[0] ?? {};
     const coins = Array.isArray(account.coin) ? account.coin : [];
@@ -224,6 +244,7 @@ async function handleDemoAccount(env: Env): Promise<Response> {
     const orderRows = [...(spotOrders.result?.list ?? []),...(linearOrders.result?.list ?? [])];
     return json({
       connected:true,
+      permissions,
       account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),
         coins:coins.slice(0,30).map((coin:any)=>({coin:String(coin.coin ?? ""),walletBalance:String(coin.walletBalance ?? "0")}))},
       positions:positionsRows.slice(0,50).map((p:any)=>({symbol:String(p.symbol ?? ""),side:String(p.side ?? ""),size:String(p.size ?? "0"),unrealisedPnl:String(p.unrealisedPnl ?? "0")})),
