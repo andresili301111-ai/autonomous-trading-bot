@@ -121,11 +121,11 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
     mark = _decimal(account.get("mark_price"), "account.mark_price", positive=True)
     equity = _decimal(account.get("equity"), "account.equity", positive=True)
     available = _decimal(account.get("available_balance"), "account.available_balance")
-    position_qty = _decimal(account.get("position_qty", "0"), "account.position_qty")
+    position_qty = _decimal(account.get("position_qty"), "account.position_qty")
     daily_start = _decimal(account.get("daily_start_equity"), "account.daily_start_equity", positive=True)
     peak_equity = _decimal(account.get("peak_equity"), "account.peak_equity", positive=True)
-    gross_exposure = _decimal(account.get("gross_exposure", "0"), "account.gross_exposure")
-    open_positions = _integer(account.get("open_positions", 0), "account.open_positions")
+    gross_exposure = _decimal(account.get("gross_exposure"), "account.gross_exposure")
+    open_positions = _integer(account.get("open_positions"), "account.open_positions")
     if min(available, position_qty, gross_exposure) < ZERO or open_positions < 0:
         return _result(None, "account contains negative balances, exposure, or position count")
     if peak_equity < equity:
