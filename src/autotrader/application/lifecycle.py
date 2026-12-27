@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from enum import StrEnum
+from enum import Enum
 
 
-class EngineState(StrEnum):
+class EngineState(str, Enum):
     STOPPED = "stopped"
     STARTING = "starting"
     RUNNING = "running"
@@ -35,14 +35,14 @@ class EngineLifecycle:
             if self._state is not EngineState.STOPPED:
                 raise RuntimeError(f"cannot start engine from {self._state}")
             self._state = EngineState.STARTING
-            completed: list[Hook] = []
+            completed = 0
             try:
                 for hook in self._startup:
                     await hook()
-                    completed.append(hook)
+                    completed += 1
             except Exception:
                 self._state = EngineState.FAILED
-                for hook in reversed(self._shutdown[:len(completed)]):
+                for hook in reversed(self._shutdown[:completed]):
                     try:
                         await hook()
                     except Exception:
@@ -64,4 +64,3 @@ class EngineLifecycle:
             self._state = EngineState.FAILED if errors else EngineState.STOPPED
             if errors:
                 raise ExceptionGroup("engine shutdown failed", errors)
-
