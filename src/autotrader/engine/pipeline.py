@@ -330,6 +330,30 @@ class TradingPipeline:
                     causation_id=authorization.authorization_id,
                     instrument_id=proposal.instrument_id,
                 ))
+            except asyncio.CancelledError:
+                self._reconciliation_required = True
+                self._reconciliation_proposal_id = proposal.proposal_id
+                self._reconciliation_venue_order_id = venue_order_id
+                try:
+                    await self._publish(EventEnvelope(
+                        EventType.ORDER_UNKNOWN, "execution",
+                        {
+                            "proposal_id": str(proposal.proposal_id),
+                            "venue_order_id": venue_order_id,
+                            "error_type": "CancelledErrorDuringAcknowledgement",
+                            "reconciliation_required": True,
+                        },
+                        causation_id=authorization.authorization_id,
+                        instrument_id=proposal.instrument_id,
+                    ))
+                except Exception as persistence_error:
+                    raise ReconciliationRequiredError(
+                        "order was submitted but acknowledgement publication was cancelled and "
+                        "the unknown-order event could not be recorded; reconcile before further submissions",
+                        proposal_id=proposal.proposal_id,
+                        venue_order_id=venue_order_id,
+                    ) from persistence_error
+                raise
             except Exception as error:
                 self._reconciliation_required = True
                 self._reconciliation_proposal_id = proposal.proposal_id
