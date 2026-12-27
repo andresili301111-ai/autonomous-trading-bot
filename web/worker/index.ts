@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { hasForeignProtectionOrders } from "./order_safety.ts";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -998,8 +999,7 @@ export class BotController extends DurableObject<Env> {
     }
     const foreignNormal = normal.some((item:any) =>
       !managedOrderIds.has(String(item.orderId ?? "")) && !managedOrderIds.has(String(item.orderLinkId ?? "")));
-    const foreignProtection = (protection.result?.list ?? []).some((item:any) =>
-      !managedProtectionIds.has(String(item.orderId ?? "")));
+    const foreignProtection = hasForeignProtectionOrders(protection, managedProtectionIds);
     if (foreignNormal || foreignProtection) {
       this.hold("An unrelated Spot order appeared on the managed symbol; automatic trading paused");
       return false;
