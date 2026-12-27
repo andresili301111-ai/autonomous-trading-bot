@@ -22,6 +22,8 @@ from optional external engines and broker gateways.
 - Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
   and maximum drawdown calculations.
 - Rolling/anchored chronological walk-forward window generation.
+- Optional read-only CCXT public market data for OHLCV, market metadata, and funding-rate snapshots.
+- Funding-rate z-score analytics and OHLCV gap/order/duplicate diagnostics.
 - Tests and GitHub Actions CI for pytest and Ruff.
 
 ## Quick start

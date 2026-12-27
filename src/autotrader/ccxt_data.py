@@ -1,0 +1,106 @@
+"""Read-only public market-data adapter for CCXT-supported exchanges.
+
+No API credentials are accepted and this module never submits orders.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from autotrader.contracts import Bar
+
+
+class CCXTMarketDataProvider:
+    """Fetch public OHLCV data and market metadata through CCXT."""
+
+    def __init__(self, exchange_id: str, *, market_type: str = "spot",
+                 sandbox: bool = False, exchange: Any | None = None) -> None:
+        if market_type not in {"spot", "swap", "future"}:
+            raise ValueError("market_type must be spot, swap, or future")
+        if exchange is None:
+            try:
+                import ccxt
+            except ImportError as error:
+                raise RuntimeError(
+                    'CCXT is optional; install with pip install -e ".[exchange-data]"'
+                ) from error
+            exchange_class = getattr(ccxt, exchange_id, None)
+            if exchange_class is None:
+                raise ValueError(f"unknown CCXT exchange: {exchange_id}")
+            exchange = exchange_class({
+                "enableRateLimit": True,
+                "options": {"defaultType": market_type},
+            })
+        self.exchange = exchange
+        self.exchange_id = exchange_id
+        self.market_type = market_type
+        if sandbox:
+            setter = getattr(self.exchange, "set_sandbox_mode", None)
+            if setter is None:
+                raise ValueError(f"{exchange_id} does not expose sandbox mode through CCXT")
+            setter(True)
+
+    def list_markets(self, *, active_only: bool = True) -> tuple[dict[str, Any], ...]:
+        """Return normalized market metadata for the selected market type."""
+        markets = self.exchange.load_markets()
+        result = []
+        for symbol, market in markets.items():
+            if active_only and market.get("active") is False:
+                continue
+            if not market.get(self.market_type, False):
+                continue
+            result.append({
+                "symbol": symbol, "base": market.get("base"),
+                "quote": market.get("quote"), "active": market.get("active"),
+                "type": self.market_type, "linear": market.get("linear"),
+                "inverse": market.get("inverse"),
+                "contract": market.get("contract", False),
+                "settle": market.get("settle"), "limits": market.get("limits", {}),
+                "precision": market.get("precision", {}),
+            })
+        return tuple(sorted(result, key=lambda item: item["symbol"]))
+
+    def get_bars(self, symbol: str, start: datetime, end: datetime, interval: str,
+                 *, limit: int = 500) -> tuple[Bar, ...]:
+        """Fetch public OHLCV bars in the half-open [start, end) range."""
+        for label, value in (("start", start), ("end", end)):
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{label} must be timezone-aware")
+        if start >= end:
+            raise ValueError("start must be earlier than end")
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        rows = self.exchange.fetch_ohlcv(
+            symbol, timeframe=interval, since=int(start.timestamp() * 1000), limit=limit
+        )
+        bars: list[Bar] = []
+        for row in rows:
+            if len(row) < 6:
+                raise ValueError("exchange returned an OHLCV row with fewer than 6 fields")
+            timestamp = datetime.fromtimestamp(int(row[0]) / 1000, tz=timezone.utc)
+            if timestamp < start or timestamp >= end:
+                continue
+            values = [Decimal(str(value)) for value in row[1:6]]
+            bars.append(Bar(symbol=symbol, timestamp=timestamp, open=values[0],
+                            high=values[1], low=values[2], close=values[3],
+                            volume=values[4]))
+        bars.sort(key=lambda bar: bar.timestamp)
+        if not bars:
+            raise ValueError(f"no OHLCV bars returned for {symbol!r} in the requested range")
+        return tuple(bars)
+
+    def fetch_funding_rate(self, symbol: str) -> dict[str, Any]:
+        """Fetch current public funding rate where the exchange supports it."""
+        method = getattr(self.exchange, "fetch_funding_rate", None)
+        if method is None:
+            raise NotImplementedError(
+                f"{self.exchange_id} does not support funding-rate queries"
+            )
+        return method(symbol)
+
+    def close(self) -> None:
+        """Release the CCXT client if it exposes a close method."""
+        close = getattr(self.exchange, "close", None)
+        if callable(close):
+            close()
