@@ -1,3 +1,4 @@
+import { isTelegramOwnerPrivateMessage } from "./telegram_auth.ts";
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposition } from "./order_safety.ts";
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable, hasBaseInventoryShortfall, hasMaterialExternalBaseInventory } from "./demo_capabilities.ts";
@@ -10,6 +11,9 @@ interface Env {
   AUTH_DB: { prepare(sql: string): { bind(...values: unknown[]): { first<T>(): Promise<T | null>; run(): Promise<unknown> } } };
   APP_ACCESS_PASSWORD?: string;
   OWNER_EMAIL?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  TELEGRAM_ALLOWED_USER_ID?: string;
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
   PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
   BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
@@ -1421,9 +1425,202 @@ export class BotController extends DurableObject<Env> {
   }
 }
 
+
+
+function htmlEscape(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  })[ch]!);
+}
+async function telegramCall(env: Env, method: string, payload: Record<string, unknown>): Promise<any> {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("telegram_bot_not_configured");
+  const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify(payload), signal:AbortSignal.timeout(10000)
+  });
+  const result = await response.json() as {ok?:boolean;description?:string;result?:unknown};
+  if (!response.ok || result.ok !== true) throw new Error("telegram_api_failed:" + String(result.description ?? response.status));
+  return result.result;
+}
+async function telegramMessage(env: Env, chatId: number, text: string): Promise<void> {
+  await telegramCall(env,"sendMessage",{
+    chat_id:chatId,text,parse_mode:"HTML",disable_web_page_preview:true
+  });
+}
+async function telegramAccount(env: Env): Promise<any> {
+  const response = await handleDemoAccount(env);
+  const data = await response.json() as any;
+  if (!response.ok || data.connected !== true) throw new Error(data.reason ?? data.error ?? "Bybit Demo is not connected");
+  return data;
+}
+function telegramMoney(value: unknown, digits = 4): string {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:digits}) : "—";
+}
+async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<Response> {
+  const secret = env.TELEGRAM_WEBHOOK_SECRET ?? "";
+  if (!secret || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_USER_ID) {
+    return json({error:"telegram_not_configured"},503);
+  }
+  const supplied = req.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
+  if (!equal(enc.encode(secret),enc.encode(supplied))) return json({error:"unauthorized"},401);
+  if (req.method !== "POST") return json({error:"method_not_allowed"},405,{Allow:"POST"});
+  const raw = await readLimited(req,16384);
+  if (raw === null) return json({error:"request_too_large"},413);
+  let update: any;
+  try { update = JSON.parse(raw || "{}"); } catch { return json({error:"invalid_json"},400); }
+  const message = update?.message;
+  if (!isTelegramOwnerPrivateMessage(message,env.TELEGRAM_ALLOWED_USER_ID) ||
+      typeof message.text !== "string") {
+    // Unknown users and group messages receive no response and no account information.
+    return json({ok:true});
+  }
+  const chatId = Number(chat.id);
+  const parts = message.text.trim().split(/\s+/);
+  const command = (parts.shift() ?? "").split("@")[0].toLowerCase();
+  const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+  try {
+    let reply = "";
+    if (command === "/start" || command === "/help") {
+      if (command === "/start") {
+        await telegramCall(env,"setMyCommands",{commands:[
+          {command:"start",description:"Открыть панель команд"},
+          {command:"status",description:"Состояние торгового бота"},
+          {command:"activity",description:"Активность и последний цикл"},
+          {command:"connect",description:"Подключить Bybit Demo"},
+          {command:"balance",description:"Баланс аккаунта"},
+          {command:"positions",description:"Открытые позиции"},
+          {command:"orders",description:"Открытые ордера"},
+          {command:"pnl",description:"Прибыль и убыток бота"},
+          {command:"startbot",description:"Запустить стратегию Demo"},
+          {command:"stop",description:"Остановить новые сделки"},
+          {command:"pause",description:"Поставить торговлю на паузу"},
+          {command:"kill",description:"Аварийная остановка"},
+          {command:"reconcile",description:"Сверить состояние с биржей"},
+          {command:"journal",description:"Последние события"},
+          {command:"disconnect",description:"Отключить Bybit Demo"}
+        ]});
+      }
+      reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
+        "🟢 Доступ: только владелец\n" +
+        "🧪 Режим: Bybit Demo\n\n" +
+        "<b>Управление</b>\n" +
+        "/status — состояние системы\n" +
+        "/startbot BTCUSDT 10 — запуск стратегии\n" +
+        "/pause — пауза новых входов\n" +
+        "/stop — штатная остановка\n" +
+        "/kill — аварийная остановка\n" +
+        "/reconcile — сверка с биржей\n\n" +
+        "<b>Аккаунт</b>\n" +
+        "/connect — подключить API\n" +
+        "/balance — баланс\n" +
+        "/positions — позиции\n" +
+        "/orders — ордера\n" +
+        "/pnl — прибыль и убыток\n" +
+        "/journal — журнал событий\n" +
+        "/disconnect — отключить аккаунт\n\n" +
+        "<i>Стратегия первой версии: SMA(5/20), Spot, только Demo.</i>";
+    } else if (command === "/connect") {
+      reply = "<b>🔐 Подключение Bybit Demo</b>\n\n" +
+        "Открой защищённую страницу подключения, войди в личную панель и добавь Demo API Key и Secret:\n" +
+        "<a href=\"" + htmlEscape(url.origin + "/") + "\">Открыть защищённую страницу</a>\n\n" +
+        "⚠️ Не отправляй API-ключи сообщением в Telegram. Нужен отдельный ключ Bybit Demo с минимальными разрешениями.";
+    } else if (command === "/status" || command === "/activity") {
+      const [state, credentials] = await Promise.all([controller.status(),loadStoredDemo(env)]);
+      const lastTick = Number(state.last_tick_at ?? 0);
+      const age = lastTick > 0 ? Math.max(0,Math.floor((Date.now()-lastTick)/1000)) : null;
+      const active = state.running === true && age !== null && age < 180;
+      reply = "<b>◈ СОСТОЯНИЕ СИСТЕМЫ</b>\n\n" +
+        (active ? "🟢" : state.running ? "🟠" : "⚪") + " Бот: <b>" + htmlEscape(state.status ?? "unknown") + "</b>\n" +
+        "Биржа: <b>" + (credentials ? "Bybit Demo подключена" : "не подключена") + "</b>\n" +
+        "Стратегия: <b>SMA(5/20)</b>\n" +
+        "Инструмент: <b>" + htmlEscape(state.symbol ?? "—") + "</b>\n" +
+        "Бюджет на вход: <b>" + htmlEscape(state.order_notional_usdt ?? "—") + " USDT</b>\n" +
+        "Последний цикл: <b>" + (age === null ? "ещё не выполнялся" : age + " сек. назад") + "</b>\n" +
+        "Контроль безопасности: <b>" + (state.reconciliation_hold ? "⛔ HOLD" : "🟢 OK") + "</b>" +
+        (state.last_error ? "\n\n⚠️ " + htmlEscape(state.last_error) : "");
+    } else if (command === "/startbot" || command === "/resume") {
+      const config: Record<string,unknown> = {};
+      if (parts[0]) config.symbol = parts[0].toUpperCase();
+      if (parts[1]) config.order_notional_usdt = parts[1];
+      const state = await controller.start(config);
+      reply = "🟢 <b>Demo-стратегия запущена</b>\n\n" +
+        "Инструмент: <b>" + htmlEscape(state.symbol) + "</b>\n" +
+        "Бюджет на вход: <b>" + htmlEscape(state.order_notional_usdt) + " USDT</b>\n" +
+        "Алгоритм: <b>SMA(5/20)</b>\n\n" +
+        "Запуск принят контроллером. Фактические сделки и состояние смотри через /status.";
+    } else if (command === "/stop" || command === "/pause" || command === "/kill") {
+      const state = await controller.stop();
+      const heading = command === "/kill" ? "⛔ <b>АВАРИЙНАЯ ОСТАНОВКА</b>" :
+        command === "/pause" ? "⏸ <b>ТОРГОВЛЯ ПРИОСТАНОВЛЕНА</b>" : "🛑 <b>БОТ ОСТАНОВЛЕН</b>";
+      reply = heading + "\n\nНовые входы отключены. Открытые обычные ордера отменяются и сверяются; защитные TP/SL-ордера по существующей позиции могут оставаться активными.\n\n" +
+        "Состояние: <b>" + htmlEscape(state.status) + "</b>" +
+        (state.reconciliation_hold ? "\n⚠️ Требуется сверка: /reconcile" : "");
+    } else if (command === "/balance") {
+      const account = await telegramAccount(env);
+      const a = account.account ?? {};
+      const coins = (a.coins ?? []).filter((c:any)=>Number(c.walletBalance)>0).slice(0,12);
+      reply = "<b>◈ БАЛАНС BYBIT DEMO</b>\n\n" +
+        "💰 Equity: <b>" + telegramMoney(a.totalEquity) + " USDT</b>\n" +
+        "Кошелёк: <b>" + telegramMoney(a.totalWalletBalance) + " USDT</b>\n\n" +
+        (coins.length ? coins.map((c:any)=>"• "+htmlEscape(c.coin)+": <b>"+telegramMoney(c.walletBalance,8)+"</b>").join("\n") : "Нет ненулевых остатков.");
+    } else if (command === "/positions") {
+      const [account,state] = await Promise.all([telegramAccount(env),controller.status()]);
+      const positions = account.positions ?? [];
+      const trading:any = (state as any).trading ?? {};
+      const botQty = Number(trading.position_qty ?? 0);
+      if (botQty > 0) items.unshift("• <b>"+htmlEscape(state.symbol)+"</b> Spot · позиция бота\n  Объём: "+htmlEscape(state.trading.position_qty)+"\n  Нереализованный P&amp;L: <b>"+telegramMoney(state.trading.unrealized_pnl_quote)+" USDT</b>");
+      reply = "<b>◈ ПОЗИЦИИ</b>\n\n" + (items.length ? items.join("\n\n") : "Открытых позиций нет.");
+    } else if (command === "/orders") {
+      const account = await telegramAccount(env);
+      const orders = account.openOrders ?? [];
+      reply = "<b>◈ ОТКРЫТЫЕ ОРДЕРА</b>\n\n" + (orders.length ?
+        orders.slice(0,20).map((o:any)=>"• <b>"+htmlEscape(o.symbol)+"</b> "+htmlEscape(o.side)+" "+htmlEscape(o.orderType)+"\n  "+htmlEscape(o.qty)+" @ "+htmlEscape(o.price)+" · "+htmlEscape(o.orderStatus)).join("\n\n") :
+        "Открытых ордеров нет.");
+    } else if (command === "/pnl") {
+      const state = await controller.status();
+      const t:any = state.trading ?? {};
+      const realized = Number(t.realized_pnl_quote ?? 0);
+      const unrealized = Number(t.unrealized_pnl_quote ?? 0);
+      const total = Number(t.total_pnl_quote ?? 0);
+      reply = "<b>◈ РЕЗУЛЬТАТ БОТА</b>\n\n" +
+        "🟢 Реализовано: <b>" + telegramMoney(realized) + " USDT</b>\n" +
+        "📊 Нереализовано: <b>" + telegramMoney(unrealized) + " USDT</b>\n" +
+        (total >= 0 ? "📈" : "📉") + " Итого: <b>" + telegramMoney(total) + " USDT</b>\n" +
+        "Учёт комиссий: <b>" + (t.pnl_complete ? "полный" : "неполный") + "</b>\n\n" +
+        "<i>Это P&amp;L, учтённый для позиции самого бота, а не доходность всего биржевого аккаунта.</i>";
+    } else if (command === "/reconcile") {
+      const state = await controller.reconcile();
+      reply = "🔄 <b>Сверка завершена</b>\n\nСтатус: <b>" + htmlEscape(state.status) + "</b>\n" +
+        (state.reconciliation_hold ? "⛔ Торговля остаётся заблокированной до устранения расхождений." : "🟢 Сверка пройдена. Бот остаётся остановленным.");
+    } else if (command === "/journal") {
+      const journal:any = await controller.journal(8);
+      const events = journal.events ?? [];
+      reply = "<b>◈ ПОСЛЕДНИЕ СОБЫТИЯ</b>\n\n" + (events.length ?
+        events.map((e:any)=>"• <b>"+htmlEscape(e.event_type)+"</b>\n"+htmlEscape(e.message)+"\n"+new Date(Number(e.created_at)).toLocaleString("ru-RU")).join("\n\n") :
+        "Событий пока нет.");
+    } else if (command === "/disconnect") {
+      const key = await ownerKey(env);
+      await controller.removeDemoCredentials(key);
+      reply = "🔌 <b>Bybit Demo отключена</b>\n\nКлючи удалены из хранилища. Отключение невозможно, пока бот активен, есть позиция или незавершённые защитные ордера.";
+    } else if (command === "/settings") {
+      const state = await controller.status();
+      reply = "<b>◈ НАСТРОЙКИ</b>\n\nБиржа: Bybit Demo\nРынок: Spot\nСтратегия: SMA(5/20)\nПара: <b>"+htmlEscape(state.symbol)+"</b>\nБюджет на вход: <b>"+htmlEscape(state.order_notional_usdt)+" USDT</b>\nЛимит бюджета на вход: 5–25 USDT\nРежим: Demo only";
+    } else {
+      reply = "Неизвестная команда. Напиши /help — покажу список доступных команд.";
+    }
+    await telegramMessage(env,chatId,reply);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "command_failed";
+    await telegramMessage(env,chatId,"⚠️ <b>Команда не выполнена</b>\n\n"+htmlEscape(reason));
+  }
+  return json({ok:true});
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url), path = url.pathname;
+    if (path === "/telegram/webhook") return handleTelegramWebhook(req,url,env);
     if (path.startsWith("/api/bot/")) {
       const secret = env.APP_ACCESS_PASSWORD;
       if (!secret || secret.length < 16 || !env.AUTH_DB) return secure(json({error:"authentication_not_configured"},503));
