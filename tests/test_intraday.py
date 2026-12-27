@@ -66,8 +66,8 @@ def signal(side: PositionSide = PositionSide.LONG) -> SignalProposal:
         symbol="BTCUSDT",
         side=side,
         signal_time=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        reference_price=Decimal("100"),
-        atr=Decimal("1"),
+        reference_price=Decimal(100),
+        atr=Decimal(1),
         stop_atr_multiple=Decimal("1.5"),
         reward_risk=Decimal("2"),
         max_holding_bars=12,
@@ -77,13 +77,13 @@ def signal(side: PositionSide = PositionSide.LONG) -> SignalProposal:
 
 
 def test_breakout_signal_is_confirmed_by_higher_timeframe_and_volume() -> None:
-    base = [Decimal("100") + Decimal(index % 4) / Decimal(100) for index in range(79)]
-    closes = base + [Decimal("110")]
+    base = [Decimal(100) + Decimal(index % 4) / Decimal(100) for index in range(79)]
+    closes = base + [Decimal(110)]
     volumes = [Decimal(1000)] * 79 + [Decimal(1600)]
     bars_15m = make_bars("BTCUSDT", closes, minutes=15, volumes=volumes)
     bars_1h = make_bars(
         "BTCUSDT",
-        [Decimal("100") + Decimal(index) / Decimal(10) for index in range(60)],
+        [Decimal(100) + Decimal(index) / Decimal(10) for index in range(60)],
         minutes=60,
     )
 
@@ -97,13 +97,13 @@ def test_breakout_signal_is_confirmed_by_higher_timeframe_and_volume() -> None:
 
 
 def test_spot_filters_short_signals_but_futures_can_emit_them() -> None:
-    base = [Decimal("100") - Decimal(index % 4) / Decimal(100) for index in range(79)]
-    closes = base + [Decimal("90")]
+    base = [Decimal(100) - Decimal(index % 4) / Decimal(100) for index in range(79)]
+    closes = base + [Decimal(90)]
     volumes = [Decimal(1000)] * 79 + [Decimal(1600)]
     bars_15m = make_bars("BTCUSDT", closes, minutes=15, volumes=volumes)
     bars_1h = make_bars(
         "BTCUSDT",
-        [Decimal("110") - Decimal(index) / Decimal(10) for index in range(60)],
+        [Decimal(110) - Decimal(index) / Decimal(10) for index in range(60)],
         minutes=60,
     )
     suite = IntradayStrategySuite()
@@ -116,7 +116,7 @@ def test_spot_filters_short_signals_but_futures_can_emit_them() -> None:
 
 
 def test_strategy_rejects_mixed_symbols_and_non_chronological_bars() -> None:
-    closes = [Decimal("100") + Decimal(index) / Decimal(10) for index in range(60)]
+    closes = [Decimal(100) + Decimal(index) / Decimal(10) for index in range(60)]
     bars_15m = make_bars("BTCUSDT", closes, minutes=15)
     bars_1h = make_bars("BTCUSDT", closes, minutes=60)
     mixed = list(bars_15m)
@@ -141,15 +141,15 @@ def test_strategy_rejects_mixed_symbols_and_non_chronological_bars() -> None:
 def test_trade_plan_calculates_stop_target_and_risk_sized_quantity() -> None:
     plan = build_trade_plan(
         signal(),
-        entry_price=Decimal("100"),
-        equity=Decimal("10000"),
+        entry_price=Decimal(100),
+        equity=Decimal(10000),
         market_type=MarketType.SPOT,
         policy=IntradayRiskPolicy(
             risk_fraction=Decimal("0.0025"),
             max_daily_loss_fraction=Decimal("0.01"),
             max_drawdown_fraction=Decimal("0.05"),
             max_position_notional_fraction=Decimal("0.25"),
-            max_leverage=Decimal("1"),
+            max_leverage=Decimal(1),
             max_trades_per_day=4,
             max_open_positions=2,
             max_holding_bars=10,
@@ -164,15 +164,15 @@ def test_trade_plan_calculates_stop_target_and_risk_sized_quantity() -> None:
     assert plan.take_profit == Decimal("103.0")
     assert plan.quantity > Decimal(0)
     assert plan.estimated_risk <= plan.risk_budget
-    assert plan.notional <= Decimal("2500")
+    assert plan.notional <= Decimal(2500)
     assert plan.max_holding_bars == 10
 
 
 def test_short_futures_plan_reverses_stop_and_target() -> None:
     plan = build_trade_plan(
         signal(PositionSide.SHORT),
-        entry_price=Decimal("100"),
-        equity=Decimal("10000"),
+        entry_price=Decimal(100),
+        equity=Decimal(10000),
         market_type=MarketType.FUTURES,
         policy=policy(),
         fee_rate=Decimal("0.001"),
@@ -190,20 +190,20 @@ def test_spot_short_and_risk_limit_breaches_are_rejected() -> None:
         max_daily_loss_fraction=Decimal("0.01"),
         max_drawdown_fraction=Decimal("0.05"),
         max_position_notional_fraction=Decimal("0.25"),
-        max_leverage=Decimal("1"),
+        max_leverage=Decimal(1),
         max_trades_per_day=4,
         max_open_positions=2,
         max_holding_bars=12,
     )
-    common = dict(
-        entry_price=Decimal("100"),
-        equity=Decimal("10000"),
-        market_type=MarketType.SPOT,
-        policy=spot_policy,
-        fee_rate=Decimal("0.001"),
-        slippage_rate=Decimal("0.0005"),
-        lot_step=Decimal("0.001"),
-    )
+    common = {
+        "entry_price": Decimal(100),
+        "equity": Decimal(10000),
+        "market_type": MarketType.SPOT,
+        "policy": spot_policy,
+        "fee_rate": Decimal("0.001"),
+        "slippage_rate": Decimal("0.0005"),
+        "lot_step": Decimal("0.001"),
+    }
     with pytest.raises(ValueError, match="cannot open short"):
         build_trade_plan(signal(PositionSide.SHORT), **common)
     with pytest.raises(ValueError, match="daily loss limit"):
@@ -219,11 +219,11 @@ def test_spot_short_and_risk_limit_breaches_are_rejected() -> None:
 def test_policy_rejects_invalid_risk_fraction() -> None:
     with pytest.raises(ValueError, match="risk_fraction"):
         IntradayRiskPolicy(
-            risk_fraction=Decimal("1"),
+            risk_fraction=Decimal(1),
             max_daily_loss_fraction=Decimal("0.01"),
             max_drawdown_fraction=Decimal("0.05"),
             max_position_notional_fraction=Decimal("0.25"),
-            max_leverage=Decimal("1"),
+            max_leverage=Decimal(1),
             max_trades_per_day=4,
             max_open_positions=2,
             max_holding_bars=12,
