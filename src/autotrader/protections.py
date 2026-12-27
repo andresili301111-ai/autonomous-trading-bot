@@ -76,7 +76,9 @@ class ProtectionManager:
     """Evaluate entry locks from closed trades using event time, not wall time."""
 
     def __init__(self, config: ProtectionConfig | None = None) -> None:
-        self.config = config or ProtectionConfig()
+        if config is not None and not isinstance(config, ProtectionConfig):
+            raise TypeError("config must be a ProtectionConfig")
+        self.config = config if config is not None else ProtectionConfig()
 
     def evaluate_entry(self, pair: str, *, now: datetime,
                        closed_trades: Sequence[ClosedTradeRecord]) -> ProtectionDecision:
