@@ -629,8 +629,8 @@ export class BotController extends DurableObject<Env> {
     const orderBody: Record<string, unknown> = {
       category:"spot", symbol, side, orderType:"Limit", qty:quantity,
       price:String(ask), timeInForce:"IOC", orderLinkId:clientOrderId,
-      stopLoss, slOrderType:"Market", slTriggerBy:"LastPrice",
-      takeProfit, tpOrderType:"Market", tpTriggerBy:"LastPrice"
+      stopLoss, slOrderType:"Market",
+      takeProfit, tpOrderType:"Market"
     };
     this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','0')",
       clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
@@ -673,6 +673,13 @@ export class BotController extends DurableObject<Env> {
         category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"50"
       });
       order = history.result?.list?.[0] ?? null;
+      if (!order) {
+        const terminal = await bybitGet(credentials, "/v5/order/history", {
+          category:"spot", symbol:local.symbol, orderLinkId:clientOrderId,
+          orderStatus:"Cancelled,Rejected,Deactivated", limit:"50"
+        });
+        order = terminal.result?.list?.[0] ?? null;
+      }
     }
     if (!order) {
       if (Date.now() - local.created_at > 20_000 && ["submitting","unknown","accepted"].includes(local.status)) {
@@ -789,6 +796,13 @@ export class BotController extends DurableObject<Env> {
             category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder", limit:"10"
           });
           child = history.result?.list?.[0] ?? null;
+          if (!child) {
+            const terminal = await bybitGet(credentials, "/v5/order/history", {
+              category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder",
+              orderStatus:"Cancelled,Deactivated,Rejected", limit:"10"
+            });
+            child = terminal.result?.list?.[0] ?? null;
+          }
         }
         if (!child) {
           this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
