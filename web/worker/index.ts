@@ -1460,7 +1460,7 @@ function telegramMainMenu(): Record<string, unknown> {
 }
 function telegramSubmenu(section: string): {text:string;keyboard:Record<string,unknown>} | null {
   const menus:Record<string,{title:string;rows:TelegramButton[][]}> = {
-    strategy:{title:"🎯 <b>СТРАТЕГИЯ</b>\\nВыбери рынок или стиль. Недоступные режимы пока не активируются.",rows:[
+    strategy:{title:"🎯 <b>СТРАТЕГИЯ</b>\nВыбери рынок или стиль. Недоступные режимы пока не активируются.",rows:[
       [{text:"Спот · доступен",callback_data:"strategy:spot"},{text:"Фьючерсы · скоро",callback_data:"strategy:futures"}],
       [{text:"Скальпинг",callback_data:"strategy:scalping"},{text:"Интрадей",callback_data:"strategy:intraday"}],
       [{text:"Свинг",callback_data:"strategy:swing"},{text:"Таймфрейм",callback_data:"strategy:timeframe"}],
@@ -1604,7 +1604,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   if (callback) {
     await telegramCall(env,"answerCallbackQuery",{callback_query_id:callback.id});
     if (callbackData === "menu:home") {
-      await telegramMessage(env,chatId,"<b>◈ TRADING CONTROL</b>\\nВыбери раздел:",telegramMainMenu());
+      await telegramMessage(env,chatId,"<b>◈ TRADING CONTROL</b>\nВыбери раздел:",telegramMainMenu());
       return json({ok:true});
     }
     if (callbackData.startsWith("menu:")) {
@@ -1635,14 +1635,14 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
     let reply = "";
     if (command === "/start" || command === "/help") {
       await syncTelegramMenu(env,chatId);
-      reply = "<b>◈ TRADING CONTROL</b>\\n<i>Личный терминал управления</i>\\n\\n" +
-        "🟢 Доступ: только владелец\\n🧪 Режим: Bybit Demo\\n\\n" +
-        "Выбери раздел в меню ниже. Все прежние функции сохранены внутри разделов.\\n\\n" +
+      reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
+        "🟢 Доступ: только владелец\n🧪 Режим: Bybit Demo\n\n" +
+        "Выбери раздел в меню ниже. Все прежние функции сохранены внутри разделов.\n\n" +
         "<i>Сейчас доступен Bybit Demo Spot · SMA(5/20). Live-торговля не включена.</i>";
     } else if (["/menu","/strategy","/exchange","/portfolio","/control","/reports","/system"].includes(command)) {
       const section=command === "/menu" ? "home" : command.slice(1);
       const submenu=section === "home" ? null : telegramSubmenu(section);
-      await telegramMessage(env,chatId,section === "home" ? "<b>◈ TRADING CONTROL</b>\\nВыбери раздел:" : (submenu?.text ?? "Раздел не найден."),section === "home" ? telegramMainMenu() : submenu?.keyboard);
+      await telegramMessage(env,chatId,section === "home" ? "<b>◈ TRADING CONTROL</b>\nВыбери раздел:" : (submenu?.text ?? "Раздел не найден."),section === "home" ? telegramMainMenu() : submenu?.keyboard);
       return json({ok:true});
     } else if (command === "/connect") {
       reply = "<b>🔐 Подключение Bybit Demo</b>\n\n" +
