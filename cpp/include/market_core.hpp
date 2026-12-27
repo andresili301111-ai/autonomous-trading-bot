@@ -105,6 +105,71 @@ inline void validate_quote(const QuoteEvent& q) {
         throw std::invalid_argument("quote must contain positive size on at least one side");
 }
 
+struct DecimalTextParts {
+    std::string digits;
+    std::int64_t decimal_point{};
+};
+
+inline DecimalTextParts normalize_positive_decimal_text(const std::string& value) {
+    const auto exponent_pos = value.find_first_of("eE");
+    const std::string mantissa = value.substr(0, exponent_pos);
+    const std::string exponent_text = exponent_pos == std::string::npos
+        ? std::string{} : value.substr(exponent_pos + 1);
+    const auto decimal_pos = mantissa.find('.');
+    const std::string integer_part = mantissa.substr(0, decimal_pos);
+    const std::string fractional_part = decimal_pos == std::string::npos
+        ? std::string{} : mantissa.substr(decimal_pos + 1);
+
+    std::int64_t exponent = 0;
+    if (!exponent_text.empty()) {
+        std::size_t index = 0;
+        bool negative = false;
+        if (exponent_text[index] == '+' || exponent_text[index] == '-') {
+            negative = exponent_text[index] == '-';
+            ++index;
+        }
+        constexpr std::int64_t exponent_cap = 1000000000;
+        for (; index < exponent_text.size(); ++index) {
+            const auto digit = static_cast<std::int64_t>(exponent_text[index] - '0');
+            if (exponent < exponent_cap) {
+                exponent = exponent > (exponent_cap - digit) / 10
+                    ? exponent_cap : exponent * 10 + digit;
+            }
+        }
+        if (negative) exponent = -exponent;
+    }
+
+    std::string digits = integer_part + fractional_part;
+    std::int64_t point = static_cast<std::int64_t>(integer_part.size()) + exponent;
+    const auto first_nonzero = digits.find_first_not_of('0');
+    if (first_nonzero == std::string::npos) return {"0", 1};
+    point -= static_cast<std::int64_t>(first_nonzero);
+    digits.erase(0, first_nonzero);
+    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+    return {digits, point};
+}
+
+inline int compare_positive_decimal_text(
+    const std::string& left, const std::string& right
+) {
+    const auto a = normalize_positive_decimal_text(left);
+    const auto b = normalize_positive_decimal_text(right);
+    if (a.digits == "0" || b.digits == "0") {
+        if (a.digits == b.digits) return 0;
+        return a.digits == "0" ? -1 : 1;
+    }
+    if (a.decimal_point != b.decimal_point)
+        return a.decimal_point < b.decimal_point ? -1 : 1;
+    const auto width = a.digits.size() > b.digits.size()
+        ? a.digits.size() : b.digits.size();
+    for (std::size_t i = 0; i < width; ++i) {
+        const char a_digit = i < a.digits.size() ? a.digits[i] : '0';
+        const char b_digit = i < b.digits.size() ? b.digits[i] : '0';
+        if (a_digit != b_digit) return a_digit < b_digit ? -1 : 1;
+    }
+    return 0;
+}
+
 inline void validate_bar(const BarEvent& bar) {
     if (bar.venue.empty() || bar.symbol.empty())
         throw std::invalid_argument("bar venue and symbol are required");
@@ -114,6 +179,12 @@ inline void validate_bar(const BarEvent& bar) {
         !valid_decimal_text(bar.low, false) || !valid_decimal_text(bar.close, false) ||
         !valid_decimal_text(bar.volume, true))
         throw std::invalid_argument("OHLC prices must be positive decimal strings and volume non-negative");
+    if (compare_positive_decimal_text(bar.high, bar.open) < 0 ||
+        compare_positive_decimal_text(bar.high, bar.close) < 0 ||
+        compare_positive_decimal_text(bar.high, bar.low) < 0 ||
+        compare_positive_decimal_text(bar.low, bar.open) > 0 ||
+        compare_positive_decimal_text(bar.low, bar.close) > 0)
+        throw std::invalid_argument("bar high must be >= open, close, and low; low must be <= open and close");
 }
 
 inline void validate_signal(const SignalEvent& s) {
