@@ -122,7 +122,7 @@ async def test_linear_derivative_depth_converts_contracts_to_base_before_quote_n
             return {"bids": [[100, 10]], "asks": [[101, 10]]}
 
     found = await MarketUniverseScanner(LinearContracts()).scan(UniverseFilters(
-        market_types=("swap",), min_orderbook_depth_quote=Decimal("100")
+        market_types=("swap",), min_orderbook_depth_quote=Decimal(100)
     ))
     assert found == ()
 
@@ -145,7 +145,7 @@ async def test_inverse_derivative_depth_uses_quote_contract_value_not_price_time
             return {"bids": [[50000, 2]], "asks": [[50001, 2]]}
 
     found = await MarketUniverseScanner(InverseContracts()).scan(UniverseFilters(
-        market_types=("swap",), min_orderbook_depth_quote=Decimal("150")
+        market_types=("swap",), min_orderbook_depth_quote=Decimal(150)
     ))
     assert len(found) == 1
     assert found[0].symbol == "BTC/USD:BTC"
