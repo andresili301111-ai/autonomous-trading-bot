@@ -167,17 +167,23 @@ async function bybitGet(credentials: DemoCredentials, path: string, params: Reco
   const recvWindow = "5000";
   const query = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a.localeCompare(b))).toString();
   const signature = hex(await mac(credentials.apiSecret, timestamp + credentials.apiKey + recvWindow + query));
-  const response = await fetch("https://api-demo.bybit.com" + path + (query ? "?" + query : ""), {
-    method: "GET",
-    headers: {
-      "X-BAPI-API-KEY": credentials.apiKey,
-      "X-BAPI-TIMESTAMP": timestamp,
-      "X-BAPI-RECV-WINDOW": recvWindow,
-      "X-BAPI-SIGN": signature,
-      "Accept": "application/json"
-    },
-    signal: AbortSignal.timeout(10000)
-  });
+  let response: Response;
+  try {
+    response = await fetch("https://api-demo.bybit.com" + path + (query ? "?" + query : ""), {
+      method: "GET",
+      headers: {
+        "X-BAPI-API-KEY": credentials.apiKey,
+        "X-BAPI-TIMESTAMP": timestamp,
+        "X-BAPI-RECV-WINDOW": recvWindow,
+        "X-BAPI-SIGN": signature,
+        "Accept": "application/json"
+      },
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    throw new Error(name === "TimeoutError" ? "bybit_network_timeout" : "bybit_network_unreachable");
+  }
   if (!response.ok) throw new Error("bybit_http_" + response.status);
   const data = await response.json() as BybitEnvelope;
   if (data.retCode !== 0) throw new Error("bybit_api_" + String(data.retCode ?? "unknown"));
@@ -234,7 +240,12 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
     if (message.includes("before changing credentials")) return json({error:message},409);
-    return json({error:message.startsWith("bybit_api_") ? "bybit_rejected_credentials_or_permissions" : "demo_connection_failed"},502);
+    if (/^bybit_http_(403|429|451|5\\d\\d)$/.test(message) ||
+        /^bybit_api_\\d+$/.test(message) ||
+        message === "bybit_network_timeout" || message === "bybit_network_unreachable") {
+      return json({error:message},502);
+    }
+    return json({error:"demo_connection_failed"},502);
   }
 }
 async function handleDemoAccount(env: Env): Promise<Response> {
