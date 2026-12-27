@@ -196,3 +196,23 @@ def test_risk_snapshot_requires_an_instrument_identity():
     }
     with pytest.raises(ValueError, match="instrument_id"):
         AccountRiskSnapshot(**values)
+
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"peak_equity": Decimal(9000)}, "peak_equity"),
+    ({"gross_exposure": Decimal(100), "current_instrument_exposure": Decimal(101)},
+     "gross portfolio exposure"),
+    ({"open_positions": True}, "non-negative integer"),
+    ({"trading_enabled": 1}, "must be booleans"),
+])
+def test_account_risk_snapshot_rejects_inconsistent_or_untyped_state(changes, message):
+    with pytest.raises(ValueError, match=message):
+        snapshot(**changes)
+
+
+@pytest.mark.parametrize("field", ["max_open_positions", "max_market_data_age_seconds",
+                                   "max_account_state_age_seconds"])
+def test_risk_limits_reject_boolean_integer_limits(field):
+    with pytest.raises(ValueError, match="positive integers"):
+        PortfolioRiskLimits(**{field: True})
