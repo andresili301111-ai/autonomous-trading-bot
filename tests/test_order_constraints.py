@@ -18,8 +18,8 @@ def test_market_constraints_parse_ccxt_limits():
     })
     assert constraints.min_amount == Decimal("0.01")
     assert constraints.max_amount == Decimal(10)
-    assert constraints.min_cost == Decimal("5")
-    assert constraints.max_cost == Decimal("1000")
+    assert constraints.min_cost == Decimal(5)
+    assert constraints.max_cost == Decimal(1000)
 
 
 def test_order_within_all_known_bounds_is_accepted():
@@ -29,7 +29,7 @@ def test_order_within_all_known_bounds_is_accepted():
             "cost": {"min": "5", "max": "500"},
         }},
         amount=Decimal("0.1"),
-        price=Decimal("100"),
+        price=Decimal(100),
     )
     assert result.accepted
     assert result.violations == ()
