@@ -1,0 +1,8 @@
+export function isRunCurrent(state: {
+  enabled?: number;
+  reconciliation_hold?: number;
+  run_generation?: number;
+  status?: string;
+} | null | undefined, generation: number): boolean;
+export function withinNotionalCap(quantity: number, price: number, budget: number, hardCap?: number): boolean;
+export function protectionCoversQuantity(childQuantity: number, filledQuantity: number, quantityStep: number): boolean;
