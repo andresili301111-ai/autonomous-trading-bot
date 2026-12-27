@@ -11,7 +11,7 @@ type Health = {
   bot_last_error?: string | null;
   reconciliation_hold?: boolean;
 };
-type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean|null;contractTrade:boolean|null;verified:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
+type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean|null;contractTrade:boolean|null;verified:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; refreshWarnings?: {endpoint:string;reason:string}[]; error?: string; reason?: string };
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -119,6 +119,7 @@ function renderWorkspace(email: string) {
   let polling = false;
   let disposed = false;
   let accountLoading = false;
+  let lastDemoAccountRefresh = 0;
   let demoConnectError = "";
 
   async function checkStatus() {
@@ -184,13 +185,15 @@ function renderWorkspace(email: string) {
     }
   }
 
-  async function loadDemoAccount() {
+  async function loadDemoAccount(force = false) {
     if (accountLoading) return;
+    if (!force && Date.now() - lastDemoAccountRefresh < 60_000) return;
     accountLoading = true;
+    lastDemoAccountRefresh = Date.now();
     try {
       const response = await fetch("/api/demo/account",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-      if (!response.ok) throw new Error("account_unavailable");
       const data = await response.json() as DemoAccount;
+      if (!response.ok) throw new Error(data.reason ?? data.error ?? "account_unavailable");
       if (!data.connected || !data.account) return;
       document.querySelector<HTMLElement>("#demo-equity")!.textContent = data.account.totalEquity ?? "—";
       document.querySelector<HTMLElement>("#demo-wallet")!.textContent = data.account.totalWalletBalance ?? "—";
@@ -200,7 +203,14 @@ function renderWorkspace(email: string) {
         ? [data.permissions.spotTrade ? "Spot" : "", data.permissions.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "No trade permission"
         : "Not exposed by Demo API";
       accountPanel.hidden = false;
-    } catch { notice.textContent = "Demo account connected, but account details could not be refreshed."; }
+      if (data.refreshWarnings?.length) {
+        notice.textContent = "Demo balance refreshed; some details are temporarily unavailable: " + data.refreshWarnings.map(item => item.endpoint + " (" + item.reason + ")").join(", ");
+      }
+    } catch (error) {
+      lastDemoAccountRefresh = Date.now() - 30_000;
+      const reason = error instanceof Error ? error.message : "account_unavailable";
+      notice.textContent = "Demo account is connected, but refresh failed: " + reason;
+    }
     finally { accountLoading = false; }
   }
 
@@ -301,7 +311,7 @@ function renderWorkspace(email: string) {
       notice.textContent=result.permissions?.verified
         ? "Bybit Demo key verified. Read access and the reported trade permissions are confirmed. The trading engine is not connected yet; no orders have been placed."
         : "Bybit Demo account access verified. This Demo API did not expose API-key permission metadata; confirm Read and Spot Trade are enabled in Bybit Demo key settings. Bybit will enforce trade permission on any order request. No orders have been placed.";
-      await checkStatus(); await loadDemoAccount();
+      await checkStatus(); await loadDemoAccount(true);
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
       demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
@@ -341,7 +351,7 @@ function renderWorkspace(email: string) {
     }
   });
   if (document.querySelector<HTMLElement>("#exchange-status")!.textContent==="Connected · Demo") void loadDemoAccount();
-  const timer = window.setInterval(() => { void checkStatus(); void loadBotData(); }, 10000);
+  const timer = window.setInterval(() => { void checkStatus(); }, 30000);
   const onVisibility = () => { if (document.visibilityState === "visible") void checkStatus(); };
   document.addEventListener("visibilitychange", onVisibility);
 
