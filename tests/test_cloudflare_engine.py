@@ -160,3 +160,12 @@ def test_negative_open_position_count_fails_closed():
     result = run(data)
     assert result["allowed"] is False
     assert "negative" in result["reason"]
+
+
+@pytest.mark.parametrize("field", ["position_qty", "gross_exposure", "open_positions"])
+def test_missing_position_risk_fields_fail_closed(field):
+    data = bullish_payload()
+    del data["account"][field]
+    result = run(data)
+    assert result["allowed"] is False
+    assert "invalid" in result["reason"] or "missing" in result["reason"]
