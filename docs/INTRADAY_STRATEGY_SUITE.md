@@ -70,6 +70,8 @@ multiplier M, fee rate f, and slippage rate s:
 - Planned stop: P-D for long; P+D for short.
 - Target: P + D × R for long; P-D × R for short, where R is the strategy
   reward/risk multiple.
+- Round stop and target to the venue tick: long stop down / target up; short
+  stop up / target down. This avoids submitting invalid tick prices.
 - Estimated round-trip cost per unit: C = P × M × (2f+2s).
 - Risk per unit: U = D × M + C.
 - Risk budget: B = E × r.
@@ -98,8 +100,11 @@ market impact are not yet modeled by this module.
 | Futures leverage ceiling | 2x |
 | Maximum hold | 12 x 15m bars (3 hours) |
 
-These are conservative test starting points, not optimized parameters and not
-a promise that losses will stay within the thresholds. For production, the
+The policy rejects configurations that exceed hard ceilings of 0.5% risk per
+trade, 1% daily loss, 5% drawdown, 25% margin allocation, 2x leverage, four
+entries per day, two open positions, and 12 holding bars. The table values are
+the proposed starting profile within those ceilings. These are not optimized
+parameters and are not a promise that losses will stay within the thresholds. For production, the
 independent account-level risk manager must enforce the same or stricter
 limits using reconciled venue state.
 
