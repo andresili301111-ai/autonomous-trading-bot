@@ -22,7 +22,7 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
 
 function renderWorkspace(email: string) {
   root!.innerHTML = `
-    <main class="app-shell">
+    <div class="app-shell">
       <header class="app-header">
         <a class="brand" href="#overview" aria-label="Autonomous trading workspace">
           <span class="brand-symbol"><i></i><b>A</b></span>
@@ -105,7 +105,7 @@ function renderWorkspace(email: string) {
           <footer class="page-footer"><span>AUTONOMOUS TRADING WORKSPACE</span><span>PRIVATE INSTANCE <i>·</i> DEMO ENVIRONMENT</span></footer>
         </main>
       </div>
-    </main>`;
+    </div>`;
 
   const botStatus = document.querySelector<HTMLElement>("#bot-status")!;
   const dot = document.querySelector<HTMLElement>("#status-dot")!;
