@@ -332,6 +332,30 @@ type BotAccountingRow = {
   net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
 };
 
+const DECIMAL_SCALE = 10n ** 18n;
+function decimalUnits(value: unknown): bigint {
+  const raw = String(value ?? "0").trim();
+  const match = /^(-?)(\\d+)(?:\\.(\\d*))?(?:[eE]([+-]?\\d+))?$/.exec(raw);
+  if (!match) throw new Error("Invalid decimal value in exchange accounting");
+  const fraction = match[3] ?? "";
+  const exponent = Number(match[4] ?? "0");
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 30) throw new Error("Decimal exponent is out of range");
+  const digits = BigInt(match[2] + fraction);
+  const shift = 18 + exponent - fraction.length;
+  const magnitude = shift >= 0 ? digits * (10n ** BigInt(shift)) : digits / (10n ** BigInt(-shift));
+  return match[1] === "-" ? -magnitude : magnitude;
+}
+function multiplyUnits(left: bigint, right: bigint): bigint {
+  return left * right / DECIMAL_SCALE;
+}
+function formatUnits(value: bigint): string {
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
+  const whole = absolute / DECIMAL_SCALE;
+  const fraction = (absolute % DECIMAL_SCALE).toString().padStart(18, "0").replace(/0+$/, "");
+  return (negative ? "-" : "") + whole.toString() + (fraction ? "." + fraction : "");
+}
+
 export class BotController extends DurableObject<Env> {
   private ready: Promise<void>;
   private executionQueue: Promise<void> = Promise.resolve();
