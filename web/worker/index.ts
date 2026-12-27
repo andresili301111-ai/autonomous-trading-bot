@@ -510,7 +510,6 @@ export class BotController extends DurableObject<Env> {
     if (!ticker || !instrument || instrument.status !== "Trading") throw new Error("Bybit market data or active market metadata is unavailable");
     const mark = Number(ticker.lastPrice);
     const ask = Number(ticker.ask1Price);
-    const bid = Number(ticker.bid1Price);
     const marketTimestamp = Number(tickerResponse.time ?? 0);
     if (!Number.isFinite(mark) || mark <= 0 || !Number.isFinite(marketTimestamp) || marketTimestamp <= 0) {
       throw new Error("Bybit ticker did not provide a valid price and server timestamp");
@@ -595,38 +594,26 @@ export class BotController extends DurableObject<Env> {
     }
     const barTimestamp = Number(bars[bars.length - 1]?.timestamp_ms ?? 0);
     if (!Number.isFinite(barTimestamp) || barTimestamp <= 0) return;
-    const side = decision.signal === "buy" ? "Buy" : "Sell";
-    const clientOrderId = "ATB" + String(barTimestamp) + (side === "Buy" ? "B" : "S");
+    const side = "Buy";
+    const clientOrderId = "ATB" + String(barTimestamp) + "B";
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
-    let orderBody: Record<string, unknown>;
-    if (side === "Buy") {
-      if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
-      const stopLoss = String(decision.stop_loss_price ?? "");
-      if (!Number.isFinite(Number(stopLoss)) || Number(stopLoss) <= 0 || Number(stopLoss) >= mark || Number(stopLoss) >= ask) {
-        this.hold("Protective Stop Loss failed pre-trade validation");
-        return;
-      }
-      const takeProfit = String(decision.take_profit_price ?? "");
-      if (!Number.isFinite(Number(takeProfit)) || Number(takeProfit) <= ask || Number(takeProfit) <= mark) {
-        this.hold("Protective Take Profit failed pre-trade validation");
-        return;
-      }
-      orderBody = {
-        category:"spot", symbol, side, orderType:"Limit", qty:quantity,
-        price:String(ask), timeInForce:"IOC", orderLinkId:clientOrderId,
-        stopLoss, slOrderType:"Market", slTriggerBy:"LastPrice",
-        takeProfit, tpOrderType:"Market", tpTriggerBy:"LastPrice"
-      };
-    } else {
-      if (!Number.isFinite(bid) || bid <= 0 || botQty + 1e-10 < qtyNumber) {
-        this.hold("Sell proposal exceeds the bot-owned Spot inventory");
-        return;
-      }
-      orderBody = {
-        category:"spot", symbol, side, orderType:"Market", qty:quantity,
-        marketUnit:"baseCoin", orderLinkId:clientOrderId
-      };
+    if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
+    const stopLoss = String(decision.stop_loss_price ?? "");
+    if (!Number.isFinite(Number(stopLoss)) || Number(stopLoss) <= 0 || Number(stopLoss) >= mark || Number(stopLoss) >= ask) {
+      this.hold("Protective Stop Loss failed pre-trade validation");
+      return;
     }
+    const takeProfit = String(decision.take_profit_price ?? "");
+    if (!Number.isFinite(Number(takeProfit)) || Number(takeProfit) <= ask || Number(takeProfit) <= mark) {
+      this.hold("Protective Take Profit failed pre-trade validation");
+      return;
+    }
+    const orderBody: Record<string, unknown> = {
+      category:"spot", symbol, side, orderType:"Limit", qty:quantity,
+      price:String(ask), timeInForce:"IOC", orderLinkId:clientOrderId,
+      stopLoss, slOrderType:"Market", slTriggerBy:"LastPrice",
+      takeProfit, tpOrderType:"Market", tpTriggerBy:"LastPrice"
+    };
     this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','0')",
       clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
     this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity,symbol});
