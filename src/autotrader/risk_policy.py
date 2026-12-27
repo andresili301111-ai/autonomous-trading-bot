@@ -84,7 +84,7 @@ class AccountRiskSnapshot:
         if self.current_instrument_exposure > self.gross_exposure:
             raise ValueError("current instrument exposure cannot exceed gross portfolio exposure")
         if not isinstance(self.trading_enabled, bool) or not isinstance(self.emergency_stop, bool):
-            raise ValueError("trading_enabled and emergency_stop must be booleans")
+            raise TypeError("trading_enabled and emergency_stop must be booleans")
         for name in ("market_data_at", "account_state_at"):
             value = getattr(self, name)
             if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
