@@ -402,21 +402,50 @@ def run(args: argparse.Namespace) -> dict:
     )
     result = IntradayBacktestEngine(backtest_config).run(bars_15m, bars_1h)
     metrics = result.metrics
-    grouped: dict[str, dict[str, Decimal | int]] = {}
+    grouped: dict[str, dict[str, Any]] = {}
+    exit_groups: dict[str, dict[str, Any]] = {}
+    total_gross_pnl = Decimal(0)
+    total_fees = Decimal(0)
+    total_hold_minutes = Decimal(0)
     for trade in result.trades:
+        hold_minutes = Decimal(
+            str((trade.exit_timestamp - trade.entry_timestamp).total_seconds())
+        ) / Decimal(60)
+        total_gross_pnl += trade.gross_pnl
+        total_fees += trade.fees
+        total_hold_minutes += hold_minutes
         bucket = grouped.setdefault(
             trade.strategy_id.value,
-            {"trades": 0, "wins": 0, "losses": 0, "net_profit": Decimal(0),
-             "gross_wins": Decimal(0), "gross_losses": Decimal(0)},
+            {
+                "trades": 0, "wins": 0, "losses": 0,
+                "net_profit": Decimal(0), "gross_pnl": Decimal(0),
+                "fees": Decimal(0), "hold_minutes": Decimal(0),
+                "gross_wins": Decimal(0), "gross_losses": Decimal(0),
+                "exit_reasons": {},
+            },
         )
-        bucket["trades"] = int(bucket["trades"]) + 1
-        bucket["net_profit"] = Decimal(bucket["net_profit"]) + trade.net_pnl
+        bucket["trades"] += 1
+        bucket["net_profit"] += trade.net_pnl
+        bucket["gross_pnl"] += trade.gross_pnl
+        bucket["fees"] += trade.fees
+        bucket["hold_minutes"] += hold_minutes
         if trade.net_pnl > 0:
-            bucket["wins"] = int(bucket["wins"]) + 1
-            bucket["gross_wins"] = Decimal(bucket["gross_wins"]) + trade.net_pnl
+            bucket["wins"] += 1
+            bucket["gross_wins"] += trade.net_pnl
         elif trade.net_pnl < 0:
-            bucket["losses"] = int(bucket["losses"]) + 1
-            bucket["gross_losses"] = Decimal(bucket["gross_losses"]) + trade.net_pnl
+            bucket["losses"] += 1
+            bucket["gross_losses"] += trade.net_pnl
+        reason_bucket = bucket["exit_reasons"].setdefault(
+            trade.exit_reason, {"trades": 0, "net_profit": Decimal(0)}
+        )
+        reason_bucket["trades"] += 1
+        reason_bucket["net_profit"] += trade.net_pnl
+        global_reason = exit_groups.setdefault(
+            trade.exit_reason, {"trades": 0, "net_profit": Decimal(0)}
+        )
+        global_reason["trades"] += 1
+        global_reason["net_profit"] += trade.net_pnl
+
     strategy_breakdown = {}
     for strategy_id, bucket in grouped.items():
         trade_count = int(bucket["trades"])
@@ -426,7 +455,19 @@ def run(args: argparse.Namespace) -> dict:
             "wins": int(bucket["wins"]),
             "losses": int(bucket["losses"]),
             "win_rate": decimal_text(Decimal(int(bucket["wins"])) / Decimal(trade_count)),
-            "net_profit": decimal_text(Decimal(bucket["net_profit"])),
+            "gross_pnl_after_slippage_before_fees": decimal_text(bucket["gross_pnl"]),
+            "fees": decimal_text(bucket["fees"]),
+            "net_profit": decimal_text(bucket["net_profit"]),
+            "average_holding_minutes": decimal_text(
+                Decimal(bucket["hold_minutes"]) / Decimal(trade_count)
+            ),
+            "exit_reasons": {
+                reason: {
+                    "trades": int(reason_data["trades"]),
+                    "net_profit": decimal_text(reason_data["net_profit"]),
+                }
+                for reason, reason_data in bucket["exit_reasons"].items()
+            },
             "profit_factor": decimal_text(
                 Decimal(bucket["gross_wins"]) / gross_losses if gross_losses > 0 else None
             ),
@@ -459,6 +500,22 @@ def run(args: argparse.Namespace) -> dict:
             "max_holding": "12 x 15m bars",
         },
         "strategy_breakdown": strategy_breakdown,
+        "exit_reason_breakdown": {
+            reason: {
+                "trades": int(bucket["trades"]),
+                "net_profit": decimal_text(bucket["net_profit"]),
+            }
+            for reason, bucket in exit_groups.items()
+        },
+        "cost_summary": {
+            "gross_pnl_after_slippage_before_fees": decimal_text(total_gross_pnl),
+            "total_fees": decimal_text(total_fees),
+            "net_profit": decimal_text(metrics.net_profit),
+            "average_holding_minutes": decimal_text(
+                total_hold_minutes / Decimal(len(result.trades))
+                if result.trades else Decimal(0)
+            ),
+        },
         "results": {
             "final_equity": decimal_text(metrics.final_equity),
             "net_profit": decimal_text(metrics.net_profit),
