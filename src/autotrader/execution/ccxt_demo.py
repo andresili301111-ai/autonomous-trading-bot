@@ -364,7 +364,7 @@ class CCXTDemoExecutionAdapter:
                 raise ValueError("CCXT trade report is missing its unique trade id")
             fee = trade.get("fee") or {}
             if not isinstance(fee, Mapping):
-                raise ValueError("CCXT trade fee report must be a mapping")
+                raise TypeError("CCXT trade fee report must be a mapping")
             normalized.append({
                 "id": str(trade["id"]),
                 "order": str(trade.get("order") or ""),
