@@ -3,6 +3,7 @@ import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposi
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable, hasBaseInventoryShortfall, hasMaterialExternalBaseInventory } from "./demo_capabilities.ts";
 import { maxSpotEntryQtyWithMarketProtection, sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
+import { formatBybitHttpFailure, isBybitGeoBlockedError } from "./bybit_http.ts";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -166,6 +167,43 @@ async function decryptCredentials(env: Env, iv: string, ciphertext: string): Pro
   if (typeof value.apiKey !== "string" || typeof value.apiSecret !== "string") throw new Error("stored_demo_credentials_invalid");
   return value;
 }
+async function bybitHttpFailure(response: Response): Promise<Error> {
+  const raw = await response.text().catch(() => "");
+  let body = raw;
+  try {
+    const parsed = JSON.parse(raw) as BybitEnvelope & { message?: string; error?: string };
+    body = String(parsed.retMsg ?? parsed.message ?? parsed.error ?? raw);
+  } catch {
+    // Keep upstream text for the shared sanitizer.
+  }
+  const diagnostics = {
+    status: response.status,
+    body,
+    cfRay: response.headers.get("cf-ray"),
+    server: response.headers.get("server"),
+    contentType: response.headers.get("content-type")
+  };
+  let message = formatBybitHttpFailure(diagnostics);
+  if (isBybitGeoBlockedError(message)) {
+    // Probe only after a CloudFront country block. This is the IP observed by
+    // the echo service and may differ from destination-specific routing.
+    let observedEgressIp: string | null = null;
+    try {
+      const probe = await fetch("https://checkip.amazonaws.com/", {
+        headers: { "Accept": "text/plain" },
+        signal: AbortSignal.timeout(3000)
+      });
+      if (probe.ok) {
+        const candidate = (await probe.text()).trim();
+        if (candidate.length <= 64 && /^[0-9a-fA-F:.]+$/.test(candidate)) observedEgressIp = candidate;
+      }
+    } catch {
+      // Preserve the exchange error if the diagnostic probe is unavailable.
+    }
+    message = formatBybitHttpFailure({ ...diagnostics, observedEgressIp });
+  }
+  return new Error(message);
+}
 async function bybitGet(credentials: DemoCredentials, path: string, params: Record<string,string>): Promise<BybitEnvelope> {
   const timestamp = String(Date.now());
   const recvWindow = "5000";
@@ -188,30 +226,7 @@ async function bybitGet(credentials: DemoCredentials, path: string, params: Reco
     const name = error instanceof Error ? error.name : "";
     throw new Error(name === "TimeoutError" ? "bybit_network_timeout" : "bybit_network_unreachable");
   }
-  if (!response.ok) {
-    // Preserve a small, sanitized slice of the exchange's rejection response.
-    const raw = await response.text().catch(() => "");
-    let detail = "";
-    try {
-      const parsed = JSON.parse(raw) as BybitEnvelope & { message?: string };
-      detail = String(parsed.retMsg ?? parsed.message ?? "");
-    } catch {
-      detail = raw.replace(/<script[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style[\s\S]*?<\/style>/gi, " ")
-        .replace(/<[^>]*>/g, " ")
-        .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
-        .replace(/[\u0000-\u001f\u007f]/g, " ")
-        .replace(/\s+/g, " ").trim();
-    }
-    detail = detail.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
-    const diagnostics = [
-      detail ? "body=" + detail : "",
-      response.headers.get("cf-ray") ? "cf-ray=" + response.headers.get("cf-ray") : "",
-      response.headers.get("server") ? "server=" + response.headers.get("server") : "",
-      response.headers.get("content-type") ? "content-type=" + response.headers.get("content-type") : ""
-    ].filter(Boolean).join("; ");
-    throw new Error("bybit_http_" + response.status + (diagnostics ? ": " + diagnostics : ""));
-  }
+  if (!response.ok) throw await bybitHttpFailure(response);
   const data = await response.json() as BybitEnvelope;
   if (data.retCode !== 0) throw new Error("bybit_api_" + String(data.retCode ?? "unknown"));
   return data;
@@ -279,7 +294,7 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
     const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_spot_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
     if (message.includes("before changing credentials")) return json({error:message},409);
-    if (/^bybit_http_(403|429|451|5\d\d)(?::|$)/.test(message) ||
+    if (message.startsWith("bybit_geo_blocked:") || /^bybit_http_(403|429|451|5\d\d)(?::|$)/.test(message) ||
         /^bybit_api_\d+$/.test(message) ||
         message === "bybit_network_timeout" || message === "bybit_network_unreachable") {
       return json({error:message},502);
@@ -364,7 +379,7 @@ async function bybitPost(credentials: DemoCredentials, path: string, body: Recor
     body: payload,
     signal: AbortSignal.timeout(10000)
   });
-  if (!response.ok) throw new Error("bybit_http_" + response.status);
+  if (!response.ok) throw await bybitHttpFailure(response);
   const data = await response.json() as BybitEnvelope;
   if (data.retCode !== 0) {
     const details = data.retExtInfo == null ? "" : JSON.stringify(data.retExtInfo);
