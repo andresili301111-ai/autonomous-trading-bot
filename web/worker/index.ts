@@ -353,10 +353,14 @@ async function bybitFindProtectionOrder(credentials: DemoCredentials, symbol: st
   });
   const found = history.result?.list?.[0];
   if (found) return found;
-  const terminal = await bybitGet(credentials, "/v5/order/history", {
-    category:"spot", symbol, orderId, orderStatus:"Cancelled,Deactivated,Rejected", limit:"10"
-  });
-  return terminal.result?.list?.[0] ?? null;
+  for (const orderStatus of ["Cancelled,Deactivated,Rejected", "PartiallyFilledCanceled"]) {
+    const terminal = await bybitGet(credentials, "/v5/order/history", {
+      category:"spot", symbol, orderId, orderStatus, limit:"10"
+    });
+    const match = terminal.result?.list?.[0];
+    if (match) return match;
+  }
+  return null;
 }
 async function bybitPublicGet(path: string, params: Record<string, string>): Promise<BybitEnvelope> {
   const query = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a.localeCompare(b))).toString();
@@ -990,11 +994,14 @@ export class BotController extends DurableObject<Env> {
       });
       order = history.result?.list?.[0] ?? null;
       if (!order) {
-        const terminal = await bybitGet(credentials, "/v5/order/history", {
-          category:"spot", symbol:local.symbol, orderLinkId:clientOrderId,
-          orderStatus:"Cancelled,Rejected,Deactivated", limit:"50"
-        });
-        order = terminal.result?.list?.[0] ?? null;
+        for (const orderStatus of ["Cancelled,Rejected,Deactivated", "PartiallyFilledCanceled"]) {
+          const terminal = await bybitGet(credentials, "/v5/order/history", {
+            category:"spot", symbol:local.symbol, orderLinkId:clientOrderId,
+            orderStatus, limit:"50"
+          });
+          order = terminal.result?.list?.[0] ?? null;
+          if (order) break;
+        }
       }
     }
     if (!order) {
