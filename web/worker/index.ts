@@ -592,9 +592,13 @@ export class BotController extends DurableObject<Env> {
     let latestProtectionIds: string[] = [];
     try { latestProtectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
     const netQty = Number(this.accounting().net_qty);
-    const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
-      String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing") ||
-      String(state.last_error ?? "").includes("full-size TP/SL protection");
+    const lastError = String(state.last_error ?? "");
+    const ocoError = lastError.includes("Spot TP/SL OCO orders are terminal") ||
+      lastError.includes("managed Spot TP/SL child order is missing") ||
+      lastError.includes("full-size TP/SL protection") ||
+      lastError.includes("full-size attached TP/SL OCO protection") ||
+      lastError.includes("Spot TP/SL protection remains open") ||
+      lastError.includes("TP/SL execution history is incomplete");
     const ocoRecovered = ocoError && reconciled && ((pendingProtection === 0 && netQty <= 1e-10) ||
       (netQty > 1e-10 && latestEntry?.protection_state === "active" && latestProtectionIds.length > 0));
     if (state.reconciliation_hold === 1 && reconciled && (recoverable || ocoRecovered) && active === 0) {
