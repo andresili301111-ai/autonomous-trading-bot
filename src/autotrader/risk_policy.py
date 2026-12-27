@@ -152,20 +152,20 @@ class PortfolioRiskPolicy:
             return reject("signal features are stale or timestamp is in the future")
         if account_age < -1 or account_age > self.limits.max_account_state_age_seconds:
             return reject("account risk snapshot is stale or timestamp is in the future")
+        if proposal.leverage is not None and proposal.leverage > self.limits.max_leverage:
+            return reject("requested order leverage exceeds configured maximum")
         daily_loss = max(ZERO, (snapshot.daily_start_equity - snapshot.equity) / snapshot.daily_start_equity)
         drawdown = max(ZERO, (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity)
         if daily_loss >= self.limits.max_daily_loss_fraction or drawdown >= self.limits.max_drawdown_fraction:
             if proposal.side is Side.SELL and proposal.proposed_quantity <= snapshot.current_instrument_quantity:
                 return PolicyDecision(True, proposal.proposed_quantity, "loss threshold: reduce-only", self.version)
             return reject("daily loss or drawdown limit reached; reduce-only mode")
-        if snapshot.leverage > self.limits.max_leverage:
-            return reject("account leverage exceeds configured maximum")
-        if proposal.leverage is not None and proposal.leverage > self.limits.max_leverage:
-            return reject("requested order leverage exceeds configured maximum")
         if proposal.side is Side.SELL:
             if proposal.proposed_quantity > snapshot.current_instrument_quantity:
                 return reject("sell would increase or reverse exposure; shorting not authorized by this policy")
             return PolicyDecision(True, proposal.proposed_quantity, "position reduction approved", self.version)
+        if snapshot.leverage > self.limits.max_leverage:
+            return reject("account leverage exceeds configured maximum")
         if snapshot.open_positions >= self.limits.max_open_positions and snapshot.current_instrument_quantity == ZERO:
             return reject("maximum open positions reached")
         if proposal.stop_loss_price is None:
