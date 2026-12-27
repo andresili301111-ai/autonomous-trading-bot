@@ -978,7 +978,7 @@ export class BotController extends DurableObject<Env> {
     } catch (error) {
       if (error instanceof BybitApiRejection) {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='rejected',error=?,updated_at=? WHERE client_order_id=?",
-          error.message.slice(0,300), Date.now(), clientOrderId);
+          ("Bybit API " + error.code + ": " + error.message).slice(0,300), Date.now(), clientOrderId);
         this.log("order_rejected", error.message, {client_order_id:clientOrderId,code:error.code});
       } else {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='unknown',error=?,updated_at=? WHERE client_order_id=?",
