@@ -93,12 +93,11 @@ class ProtectionManager:
         reasons: list[str] = []
         lock_until: datetime | None = None
 
-        def add_lock(reason: str, duration: timedelta) -> None:
+        def add_lock_until(reason: str, expiry: datetime) -> None:
             nonlocal lock_until
-            if duration <= timedelta(0):
+            if expiry <= now:
                 return
-            candidate = now + duration
-            lock_until = candidate if lock_until is None else max(lock_until, candidate)
+            lock_until = expiry if lock_until is None else max(lock_until, expiry)
             reasons.append(reason)
 
         pair_history = [trade for trade in closed_trades if trade.pair == pair and trade.closed_at <= now]
@@ -119,8 +118,11 @@ class ProtectionManager:
                 and trade.exit_reason.strip().lower().replace("-", "_") in _STOPLOSS_REASONS
             ]
             if len(stoploss_history) >= cfg.stoploss_trade_limit:
-                add_lock(f"stoploss guard: {len(stoploss_history)} stop-loss exits in lookback",
-                         cfg.stoploss_cooldown)
+                latest_stoploss = max(trade.closed_at for trade in stoploss_history)
+                add_lock_until(
+                    f"stoploss guard: {len(stoploss_history)} stop-loss exits in lookback",
+                    latest_stoploss + cfg.stoploss_cooldown,
+                )
 
         if cfg.low_profit_cooldown > timedelta(0):
             cutoff = now - cfg.low_profit_lookback
@@ -128,7 +130,10 @@ class ProtectionManager:
             if len(low_profit_history) >= cfg.low_profit_min_trades:
                 average = sum((trade.profit_ratio for trade in low_profit_history), ZERO) / Decimal(len(low_profit_history))
                 if average < cfg.low_profit_min_average:
-                    add_lock(f"low-profit pair: average return {average} is below {cfg.low_profit_min_average}",
-                             cfg.low_profit_cooldown)
+                    latest_close = max(trade.closed_at for trade in low_profit_history)
+                    add_lock_until(
+                        f"low-profit pair: average return {average} is below {cfg.low_profit_min_average}",
+                        latest_close + cfg.low_profit_cooldown,
+                    )
 
         return ProtectionDecision(not reasons, lock_until, tuple(reasons))
