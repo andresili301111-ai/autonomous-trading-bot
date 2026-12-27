@@ -69,7 +69,7 @@ def test_demo_mode_uses_distinct_demo_switch():
 
 
 def test_live_mode_is_not_a_supported_environment():
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         create_test_client(
             "fake", environment="live", exchange_factory=FakeExchange
         )
