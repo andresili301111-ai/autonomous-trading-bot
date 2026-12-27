@@ -489,3 +489,43 @@ def test_order_lookup_requires_exactly_one_identity(tmp_path):
     with pytest.raises(ValueError, match="exactly one"):
         store.find_order(venue="bybit", venue_order_id="v1", client_order_id="c1")
     store.close()
+
+
+
+def test_order_fill_lookup_is_not_limited_by_global_recent_fill_page(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'order-fill-history.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+    target_order_id = "older-order"
+    with store._sessions.begin() as session:
+        session.add(FillRecord(
+            id="old-target-fill",
+            venue="bybit",
+            venue_fill_id="old-target-fill",
+            order_id=target_order_id,
+            instrument_id="BTC/USDT",
+            quantity=Decimal("0.1"),
+            price=Decimal(100),
+            fee=Decimal(0),
+            occurred_at=now - timedelta(days=2),
+        ))
+        session.add_all([
+            FillRecord(
+                id=f"recent-fill-{index}",
+                venue="bybit",
+                venue_fill_id=f"recent-fill-{index}",
+                order_id=f"other-order-{index}",
+                instrument_id="BTC/USDT",
+                quantity=Decimal("0.001"),
+                price=Decimal(100),
+                fee=Decimal(0),
+                occurred_at=now - timedelta(seconds=index),
+            )
+            for index in range(10_001)
+        ])
+    # The legacy global 10,000-row page cannot contain the older target fill.
+    assert all(fill.order_id != target_order_id for fill in store.list_fills(venue="bybit", limit=10_000))
+    target_fills = store.list_fills_for_order(venue="bybit", order_id=target_order_id)
+    assert len(target_fills) == 1
+    assert target_fills[0].venue_fill_id == "old-target-fill"
+    store.close()

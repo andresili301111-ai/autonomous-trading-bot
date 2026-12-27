@@ -135,8 +135,10 @@ class DemoOrderLifecycle:
 
     def _refresh_known_order_fill_totals(self, order: OrderRecord) -> OrderRecord:
         """Bring a known order's fill aggregate forward without regressing venue state."""
-        fills = self._store.list_fills(venue=self._venue, limit=10_000)
-        order_fills = [fill for fill in fills if fill.order_id == order.id]
+        order_fills = self._store.list_fills_for_order(
+            venue=self._venue,
+            order_id=order.id,
+        )
         if not order_fills:
             return order
 
@@ -240,8 +242,10 @@ class DemoOrderLifecycle:
                 local_order=local_order,
             )
 
-            all_fills = self._store.list_fills(venue=self._venue, limit=10_000)
-            order_fills = [fill for fill in all_fills if fill.order_id == local_order.id]
+            order_fills = self._store.list_fills_for_order(
+                venue=self._venue,
+                order_id=local_order.id,
+            )
             cumulative_quantity = sum(
                 (fill.quantity for fill in order_fills),
                 start=Decimal(0),
