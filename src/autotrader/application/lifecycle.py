@@ -23,6 +23,7 @@ class EngineLifecycle:
         self._startup = tuple(startup)
         self._shutdown = tuple(shutdown)
         self._state = EngineState.STOPPED
+        self._completed_startups = 0
         self._lock = asyncio.Lock()
 
     @property
@@ -41,12 +42,14 @@ class EngineLifecycle:
                 for hook in self._startup:
                     await hook()
                     completed += 1
+                    self._completed_startups = completed
             except Exception:
                 self._state = EngineState.FAILED
-                # Best-effort rollback: preserve the original startup exception.
+                # Roll back only resources whose startup hook completed.
                 for hook in reversed(self._shutdown[:completed]):
                     with suppress(Exception):
                         await hook()
+                self._completed_startups = 0
                 raise
             self._state = EngineState.RUNNING
 
@@ -55,10 +58,17 @@ class EngineLifecycle:
             if self._state is EngineState.STOPPED:
                 return
             self._state = EngineState.STOPPING
-            try:
-                for hook in reversed(self._shutdown):
+            hooks = tuple(reversed(self._shutdown[:self._completed_startups]))
+            # Every cleanup hook gets a chance, even if an earlier one fails.
+            self._completed_startups = 0
+            first_error: Exception | None = None
+            for hook in hooks:
+                try:
                     await hook()
-            except Exception:
+                except Exception as error:  # noqa: BLE001 - attempt every cleanup hook.
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
                 self._state = EngineState.FAILED
-                raise
+                raise first_error
             self._state = EngineState.STOPPED
