@@ -10,7 +10,7 @@ Configure these encrypted secrets on the `autonomous-trading-bot-private-pwa` Cl
 - `TELEGRAM_WEBHOOK_SECRET`
 - `TELEGRAM_ALLOWED_USER_ID`
 
-The webhook accepts only Telegram POST requests with the matching secret header and private messages from the configured owner.
+The webhook accepts only Telegram POST requests with the matching secret header and private messages from the configured owner. The `autonomous-trading-bot-private-pwa` Worker owns the webhook; its scheduled check verifies and restores that endpoint without dropping pending updates. Telegram update IDs are deduplicated in the main `autonomous-trading-bot-auth` D1 database.
 
 ## Command menu
 
