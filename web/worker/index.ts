@@ -138,7 +138,7 @@ async function handleLogin(req: Request, url: URL, env: Env): Promise<Response> 
 }
 
 type DemoCredentials = { apiKey: string; apiSecret: string };
-type BybitEnvelope = { retCode?: number; retMsg?: string; result?: any };
+type BybitEnvelope = { retCode?: number; retMsg?: string; retExtInfo?: unknown; result?: any };
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
 }
