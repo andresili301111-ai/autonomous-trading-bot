@@ -66,10 +66,10 @@ def test_stream_backpressure_is_bounded_and_counted() -> None:
     ],
 )
 def test_order_validation_rejects_invalid_parameters(values, message) -> None:
-    base = dict(
-        venue="bybit", symbol="BTC/USDT", side="BUY", position_side="LONG",
-        quantity=0.01, price=100.0, leverage=1.0, stop_loss=95.0, take_profit=110.0,
-    )
+    base = {
+        "venue": "bybit", "symbol": "BTC/USDT", "side": "BUY", "position_side": "LONG",
+        "quantity": 0.01, "price": 100.0, "leverage": 1.0, "stop_loss": 95.0, "take_profit": 110.0,
+    }
     base.update(values)
     with pytest.raises((ValueError, RuntimeError), match=message):
         validate_order(order_parameters(**base))
