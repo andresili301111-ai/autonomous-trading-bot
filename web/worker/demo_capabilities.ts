@@ -13,7 +13,7 @@ const DECIMAL_SCALE = 10n ** 18n;
 export function hasMaterialExternalBaseInventory(
   exchangeBalance: bigint,
   botOwnedBalance: bigint,
-  minQty: bigint,
+  qtyStep: bigint,
   minNotional: bigint,
   markPrice: bigint
 ): boolean {
@@ -21,10 +21,13 @@ export function hasMaterialExternalBaseInventory(
   if (externalQty <= 0n) return false;
 
   // Missing exchange filters must fail closed: never classify a positive balance as dust
-  // unless both the minimum quantity and minimum notional are known.
-  if (minQty <= 0n || minNotional <= 0n || markPrice <= 0n) return true;
+  // unless both the quantity step and minimum notional are known.
+  if (qtyStep <= 0n || minNotional <= 0n || markPrice <= 0n) return true;
 
-  return externalQty >= minQty && externalQty * markPrice >= minNotional * DECIMAL_SCALE;
+  // Assess only the amount that can actually be submitted after venue precision rounding.
+  const tradableQty = externalQty / qtyStep * qtyStep;
+  if (tradableQty <= 0n) return false;
+  return tradableQty * markPrice >= minNotional * DECIMAL_SCALE;
 }
 
 export function isDemoPermissionLookupUnavailable(error: unknown): boolean {
