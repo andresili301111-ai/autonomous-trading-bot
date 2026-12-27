@@ -18,7 +18,7 @@ def proposal(side=Side.BUY, qty="0.001"):
 
 
 def snapshot(**changes):
-    values = {"equity": Decimal(10000), "available_margin": Decimal(5000),
+    values = {"instrument_id": "BTC/USDT", "equity": Decimal(10000), "available_margin": Decimal(5000),
               "gross_exposure": Decimal(0), "current_instrument_exposure": Decimal(0),
               "current_instrument_quantity": Decimal(0), "open_positions": 0,
               "leverage": Decimal(1), "daily_start_equity": Decimal(10000),
@@ -144,3 +144,30 @@ def test_risk_policy_rejects_stale_account_state():
     decision = PortfolioRiskPolicy(PortfolioRiskLimits()).evaluate(proposal(), stale_snapshot)
     assert not decision.allowed
     assert "account risk snapshot is stale" in decision.reason
+
+
+
+def test_risk_policy_rejects_snapshot_for_a_different_instrument():
+    policy = PortfolioRiskPolicy(PortfolioRiskLimits())
+    eth_proposal = SignalProposal(
+        "ETH/USDT", Side.BUY, Decimal("0.001"), Decimal("0.8"),
+        "candidate-1", datetime.now(timezone.utc), "mismatched instrument",
+    )
+    decision = policy.evaluate(eth_proposal, snapshot())
+    assert not decision.allowed
+    assert decision.approved_quantity == Decimal(0)
+    assert "instrument does not match" in decision.reason
+
+
+def test_risk_snapshot_requires_an_instrument_identity():
+    values = {
+        "instrument_id": "", "equity": Decimal(10000), "available_margin": Decimal(5000),
+        "gross_exposure": Decimal(0), "current_instrument_exposure": Decimal(0),
+        "current_instrument_quantity": Decimal(0), "open_positions": 0,
+        "leverage": Decimal(1), "daily_start_equity": Decimal(10000),
+        "peak_equity": Decimal(10000), "mark_price": Decimal(50000),
+        "contract_multiplier": Decimal(1), "market_data_at": datetime.now(timezone.utc),
+        "account_state_at": datetime.now(timezone.utc),
+    }
+    with pytest.raises(ValueError, match="instrument_id"):
+        AccountRiskSnapshot(**values)
