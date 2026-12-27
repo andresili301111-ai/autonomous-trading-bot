@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from enum import Enum
@@ -56,10 +57,10 @@ class IntradayParameters:
     vwap_period: int = 32
     minimum_volume_ratio: Decimal = Decimal("1.50")
     minimum_vwap_volume_ratio: Decimal = Decimal("1.20")
-    minimum_trend_adx: Decimal = Decimal("20")
-    minimum_breakout_adx: Decimal = Decimal("24")
-    minimum_vwap_adx: Decimal = Decimal("18")
-    maximum_range_adx: Decimal = Decimal("18")
+    minimum_trend_adx: Decimal = Decimal(20)
+    minimum_breakout_adx: Decimal = Decimal(24)
+    minimum_vwap_adx: Decimal = Decimal(18)
+    maximum_range_adx: Decimal = Decimal(18)
     max_holding_bars: int = 12
 
     def __post_init__(self) -> None:
@@ -304,7 +305,7 @@ def _adx(
     true_ranges: list[Decimal] = []
     positive_dm: list[Decimal] = []
     negative_dm: list[Decimal] = []
-    for previous, current in zip(bars, bars[1:]):
+    for previous, current in pairwise(bars):
         up_move = current.high - previous.high
         down_move = previous.low - current.low
         positive_dm.append(up_move if up_move > down_move and up_move > ZERO else ZERO)
