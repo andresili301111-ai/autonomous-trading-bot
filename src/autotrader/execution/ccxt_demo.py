@@ -256,10 +256,37 @@ class CCXTDemoExecutionAdapter:
         order_price = price if authorization.order_type == "limit" else None
         if authorization.order_type == "limit" and order_price is None:
             raise ValueError("limit order price is required")
+
+        params = self._order_params(authorization)
+        if authorization.side.value == "buy" and not authorization.reduce_only:
+            if authorization.stop_loss_price is None:
+                raise ValueError("new long exposure requires an attached stop-loss price")
+            stop_loss = self._format(
+                "price_to_precision",
+                authorization.instrument_id,
+                authorization.stop_loss_price,
+            )
+            if stop_loss >= price:
+                raise ValueError("long stop-loss must remain below the rounded reference/order price")
+            feature_value = getattr(self.exchange, "feature_value", None)
+            if not callable(feature_value):
+                raise NotImplementedError("CCXT exchange feature metadata is required for attached stop-loss")
+            stop_loss_support = feature_value(
+                authorization.instrument_id,
+                "createOrder",
+                "stopLoss",
+            )
+            if not stop_loss_support:
+                raise NotImplementedError("exchange does not confirm attached stop-loss support for this market")
+            params["stopLoss"] = {
+                "triggerPrice": format(stop_loss, "f"),
+                "type": "market",
+            }
+
         create_order = getattr(self.exchange, "create_order", None)
         if not callable(create_order):
             raise NotImplementedError("CCXT create_order is unavailable")
-        return amount, order_price, self._order_params(authorization)
+        return amount, order_price, params
 
     async def submit(self, authorization: ExecutionAuthorization) -> str:
         try:
