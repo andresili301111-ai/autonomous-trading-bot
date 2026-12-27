@@ -772,7 +772,7 @@ export class BotController extends DurableObject<Env> {
     if (botQtyUnits < 0n) { this.hold("Persisted bot inventory is invalid"); return; }
     const lot = instrument.lotSizeFilter ?? {};
     const priceFilter = instrument.priceFilter ?? {};
-    const minQtyRaw = String(lot.minOrderQty ?? "0");
+    const minQtyRaw = String(lot.basePrecision ?? lot.qtyStep ?? "0");
     const minQtyUnits = decimalUnits(minQtyRaw);
     const externalQtyUnits = totalBaseUnits > botQtyUnits ? totalBaseUnits - botQtyUnits : 0n;
     const openPositions = botQtyUnits > 0n || externalQtyUnits >= minQtyUnits ? 1 : 0;
@@ -804,7 +804,7 @@ export class BotController extends DurableObject<Env> {
     const marketSnapshot = {
       active: instrument.status === "Trading",
       qty_step: String(lot.basePrecision ?? lot.qtyStep ?? ""),
-      min_qty: String(lot.minOrderQty ?? ""),
+      min_qty: String(lot.basePrecision ?? lot.qtyStep ?? ""),
       min_notional: String(lot.minOrderAmt ?? "0"),
       tick_size: String(priceFilter.tickSize ?? "")
     };
@@ -889,13 +889,11 @@ export class BotController extends DurableObject<Env> {
     const equityBudgetUnits = multiplyUnits(freshEquityUnits, decimalUnits("0.20"));
     const lot = instrument.lotSizeFilter ?? {};
     const qtyStepUnits = decimalUnits(lot.basePrecision ?? lot.qtyStep ?? "0");
-    const minQtyUnits = decimalUnits(lot.minOrderQty ?? "0");
+    const minQtyUnits = qtyStepUnits;
     const minNotionalUnits = decimalUnits(lot.minOrderAmt ?? "0");
-    const maxQtyUnits = decimalUnits(lot.maxOrderQty ?? "0");
-    const maxNotionalUnits = decimalUnits(lot.maxOrderAmt ?? "0");
+    const maxQtyUnits = decimalUnits(lot.maxLimitOrderQty ?? lot.maxOrderQty ?? "0");
     const maximumNotionalUnits = [decimalUnits("25"), configuredNotionalUnits, approvedQuoteUnits,
       equityBudgetUnits, freshAvailableQuoteUnits]
-      .concat(maxNotionalUnits > 0n ? [maxNotionalUnits] : [])
       .reduce((minimum, value) => value < minimum ? value : minimum);
     if (configuredNotionalUnits <= 0n || approvedQuoteUnits <= 0n || qtyStepUnits <= 0n) {
       this.hold("Final Spot order sizing inputs are unavailable");
