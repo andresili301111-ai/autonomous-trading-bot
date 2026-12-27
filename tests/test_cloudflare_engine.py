@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from engine_core import evaluate
+
+
+def payload(*, closes=None, now_ms=1_800_000_000_000, account_overrides=None):
+    if closes is None:
+        closes = [100] * 21
+    bars = [
+        {"timestamp_ms": now_ms - (len(closes) - index) * 60_000, "close": str(close)}
+        for index, close in enumerate(closes)
+    ]
+    account = {
+        "updated_at_ms": now_ms,
+        "mark_price": "100",
+        "equity": "1000",
+        "available_balance": "1000",
+        "position_qty": "0",
+        "daily_start_equity": "1000",
+        "peak_equity": "1000",
+        "gross_exposure": "0",
+        "open_positions": 0,
+    }
+    account.update(account_overrides or {})
+    return {
+        "account_mode": "demo",
+        "market_type": "spot",
+        "symbol": "BTCUSDT",
+        "market_data_timestamp_ms": now_ms,
+        "market": {
+            "active": True,
+            "qty_step": "0.00001",
+            "min_qty": "0.00001",
+            "min_notional": "5",
+            "tick_size": "0.1",
+        },
+        "bars": bars,
+        "account": account,
+        "config": {"order_notional_usdt": "10"},
+    }
+
+
+def bullish_payload():
+    # Previous fast and slow averages are equal; the last close crosses upward.
+    return payload(closes=[100] * 20 + [110])
+
+
+def test_no_crossover_does_not_create_a_proposal():
+    result = evaluate(payload())
+    assert result["signal"] is None
+    assert result["allowed"] is False
+    assert result["reason"] == "no moving-average crossover"
+
+
+def test_bullish_cross_is_capped_and_includes_protective_stop():
+    result = evaluate(bullish_payload())
+    assert result["signal"] == "buy"
+    assert result["allowed"] is True
+    assert result["quantity"] == "0.1"
+    assert result["quote_notional"] == "10.0"
+    assert result["stop_loss_price"] == "98.0"
+    assert result["risk_policy"] == "spot-demo-v1"
+
+
+def test_live_mode_is_rejected():
+    data = bullish_payload()
+    data["account_mode"] = "live"
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "Demo" in result["reason"]
+
+
+def test_stale_market_data_fails_closed():
+    data = bullish_payload()
+    data["market_data_timestamp_ms"] -= 30_000
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "stale" in result["reason"]
+
+
+def test_stale_account_data_fails_closed():
+    data = bullish_payload()
+    data["account"]["updated_at_ms"] -= 10_000
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "account snapshot is stale" in result["reason"]
+
+
+def test_daily_loss_limit_fails_closed():
+    data = bullish_payload()
+    data["account"]["equity"] = "960"
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "daily loss" in result["reason"]
+
+
+def test_entry_is_blocked_when_spot_inventory_exists():
+    data = bullish_payload()
+    data["account"]["position_qty"] = "0.01"
+    data["account"]["open_positions"] = 1
+    data["account"]["gross_exposure"] = "1"
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "existing Spot position" in result["reason"]
+
+
+def test_bearish_cross_only_sells_existing_inventory():
+    data = payload(
+        closes=[110] + [100] * 20,
+        account_overrides={
+            "position_qty": "0.05",
+            "open_positions": 1,
+            "gross_exposure": "5",
+        },
+    )
+    result = evaluate(data)
+    assert result["signal"] == "sell"
+    assert result["allowed"] is True
+    assert result["quantity"] == "0.05"
+
+
+def test_bearish_cross_never_opens_a_short_position():
+    data = payload(closes=[110] + [100] * 20)
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "no Spot inventory" in result["reason"]
+
+
+def test_inactive_market_fails_closed():
+    data = bullish_payload()
+    data["market"]["active"] = None
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "inactive" in result["reason"]
+
+
+def test_derivatives_are_not_enabled_in_initial_cloudflare_release():
+    data = bullish_payload()
+    data["market_type"] = "linear"
+    result = evaluate(data)
+    assert result["allowed"] is False
+    assert "Spot only" in result["reason"]
