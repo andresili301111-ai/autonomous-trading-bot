@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders } from "./order_safety.ts";
-import { hasSpotTradePermission } from "./demo_capabilities.ts";
+import { hasSpotTradePermission, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
 import { hasUnmanagedBaseBalance } from "./demo_capabilities.ts";
 import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
 import { sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
@@ -195,16 +195,28 @@ async function bybitGet(credentials: DemoCredentials, path: string, params: Reco
   if (data.retCode !== 0) throw new Error("bybit_api_" + String(data.retCode ?? "unknown"));
   return data;
 }
-type BybitPermissions = { spotTrade: boolean; contractTrade: boolean };
+type BybitPermissions = { spotTrade: boolean | null; contractTrade: boolean | null; verified: boolean };
 async function readBybitPermissions(credentials: DemoCredentials): Promise<BybitPermissions> {
-  const response = await bybitGet(credentials, "/v5/user/query-api", {});
+  let response: BybitEnvelope;
+  try {
+    response = await bybitGet(credentials, "/v5/user/query-api", {});
+  } catch (error) {
+    // Bybit's Demo endpoint allowlist does not include the User API category.
+    // 10005 here is an unavailable permission-inspection endpoint, not proof
+    // that the account's Spot order permission is missing. Order submission
+    // remains protected by Bybit's own permission enforcement.
+    if (isDemoPermissionLookupUnavailable(error)) {
+      return { spotTrade: null, contractTrade: null, verified: false };
+    }
+    throw error;
+  }
   const info = response.result ?? {};
   if (Number(info.readOnly) !== 0) throw new Error("bybit_api_key_read_only");
   const permissions = info.permissions ?? {};
   const spotTrade = hasSpotTradePermission(permissions);
   const contractTrade = Array.isArray(permissions.ContractTrade) && permissions.ContractTrade.includes("Order");
   if (!spotTrade) throw new Error("bybit_api_spot_trade_permission_missing");
-  return { spotTrade, contractTrade };
+  return { spotTrade, contractTrade, verified: true };
 }
 
 async function loadStoredDemo(env: Env): Promise<DemoCredentials | null> {
@@ -525,7 +537,7 @@ export class BotController extends DurableObject<Env> {
       const credentials = await loadStoredDemo(this.env);
       if (!credentials) throw new Error("Connect a Bybit Demo account first");
       const permissions = await readBybitPermissions(credentials);
-      if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
+      if (permissions.spotTrade === false) throw new Error("This Demo API key has no Spot trade permission");
       await this.reconcileProtectionOrders(credentials);
       if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
       if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
