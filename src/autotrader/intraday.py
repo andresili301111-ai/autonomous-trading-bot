@@ -48,17 +48,24 @@ class IntradayParameters:
     """Research parameters for 15m entries and 1h regime confirmation."""
 
     atr_period: int = 14
+    adx_period: int = 14
     trend_fast_period: int = 20
     trend_slow_period: int = 50
     range_period: int = 20
     breakout_period: int = 20
     vwap_period: int = 32
-    minimum_volume_ratio: Decimal = Decimal("1.20")
+    minimum_volume_ratio: Decimal = Decimal("1.50")
+    minimum_vwap_volume_ratio: Decimal = Decimal("1.20")
+    minimum_trend_adx: Decimal = Decimal("20")
+    minimum_breakout_adx: Decimal = Decimal("24")
+    minimum_vwap_adx: Decimal = Decimal("18")
+    maximum_range_adx: Decimal = Decimal("18")
     max_holding_bars: int = 12
 
     def __post_init__(self) -> None:
         for name in (
             "atr_period",
+            "adx_period",
             "trend_fast_period",
             "trend_slow_period",
             "range_period",
@@ -73,12 +80,21 @@ class IntradayParameters:
             raise ValueError("max_holding_bars cannot exceed 12")
         if self.trend_fast_period >= self.trend_slow_period:
             raise ValueError("trend_fast_period must be smaller than trend_slow_period")
-        if (
-            not isinstance(self.minimum_volume_ratio, Decimal)
-            or not self.minimum_volume_ratio.is_finite()
-            or self.minimum_volume_ratio <= ZERO
+        for name in (
+            "minimum_volume_ratio",
+            "minimum_vwap_volume_ratio",
+            "minimum_trend_adx",
+            "minimum_breakout_adx",
+            "minimum_vwap_adx",
+            "maximum_range_adx",
         ):
-            raise ValueError("minimum_volume_ratio must be a finite positive Decimal")
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite() or value <= ZERO:
+                raise ValueError(f"{name} must be a finite positive Decimal")
+        if self.maximum_range_adx >= self.minimum_trend_adx:
+            raise ValueError("maximum_range_adx must be below minimum_trend_adx")
+        if self.minimum_breakout_adx < self.minimum_trend_adx:
+            raise ValueError("minimum_breakout_adx cannot be below minimum_trend_adx")
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +293,61 @@ def _volume_ratio(bars: Sequence[Bar], period: int = 20) -> Decimal:
     if baseline <= ZERO:
         return ZERO
     return bars[-1].volume / baseline
+
+
+def _adx(
+    bars: Sequence[Bar], period: int
+) -> tuple[Decimal, Decimal, Decimal] | None:
+    """Return Wilder ADX, +DI and -DI for the latest completed bar."""
+    if len(bars) < period * 2 + 1:
+        return None
+    true_ranges: list[Decimal] = []
+    positive_dm: list[Decimal] = []
+    negative_dm: list[Decimal] = []
+    for previous, current in zip(bars, bars[1:]):
+        up_move = current.high - previous.high
+        down_move = previous.low - current.low
+        positive_dm.append(up_move if up_move > down_move and up_move > ZERO else ZERO)
+        negative_dm.append(down_move if down_move > up_move and down_move > ZERO else ZERO)
+        true_ranges.append(
+            max(
+                current.high - current.low,
+                abs(current.high - previous.close),
+                abs(current.low - previous.close),
+            )
+        )
+
+    smoothed_tr = sum(true_ranges[:period], ZERO)
+    smoothed_plus = sum(positive_dm[:period], ZERO)
+    smoothed_minus = sum(negative_dm[:period], ZERO)
+
+    def directional_values() -> tuple[Decimal, Decimal, Decimal]:
+        if smoothed_tr <= ZERO:
+            return ZERO, ZERO, ZERO
+        plus_di = Decimal(100) * smoothed_plus / smoothed_tr
+        minus_di = Decimal(100) * smoothed_minus / smoothed_tr
+        denominator = plus_di + minus_di
+        dx = (
+            Decimal(100) * abs(plus_di - minus_di) / denominator
+            if denominator > ZERO
+            else ZERO
+        )
+        return plus_di, minus_di, dx
+
+    plus_di, minus_di, first_dx = directional_values()
+    dx_values = [first_dx]
+    for index in range(period, len(true_ranges)):
+        smoothed_tr = smoothed_tr - smoothed_tr / Decimal(period) + true_ranges[index]
+        smoothed_plus = smoothed_plus - smoothed_plus / Decimal(period) + positive_dm[index]
+        smoothed_minus = smoothed_minus - smoothed_minus / Decimal(period) + negative_dm[index]
+        plus_di, minus_di, dx = directional_values()
+        dx_values.append(dx)
+    if len(dx_values) < period:
+        return None
+    adx = _mean(dx_values[:period])
+    for dx in dx_values[period:]:
+        adx = (adx * Decimal(period - 1) + dx) / Decimal(period)
+    return adx, plus_di, minus_di
 
 
 def _higher_timeframe_bias(
