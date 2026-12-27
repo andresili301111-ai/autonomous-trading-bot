@@ -64,7 +64,7 @@ inline long double parse_decimal(const std::string& value, const char* field) {
     if (value.empty()) throw std::invalid_argument(std::string(field) + " is required");
     char* end = nullptr;
     const long double parsed = std::strtold(value.c_str(), &end);
-    if (end == value.c_str() || end == nullptr || *end != '\\0' || !std::isfinite(parsed))
+    if (end == value.c_str() || end == nullptr || *end != 0 || !std::isfinite(parsed))
         throw std::invalid_argument(std::string(field) + " must be a finite decimal string");
     return parsed;
 }
