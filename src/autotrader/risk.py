@@ -16,13 +16,13 @@ ONE = Decimal(1)
 
 
 def _finite_positive(name: str, value: Decimal) -> None:
-    if not value.is_finite() or value <= ZERO:
-        raise ValueError(f"{name} must be finite and positive")
+    if not isinstance(value, Decimal) or not value.is_finite() or value <= ZERO:
+        raise ValueError(f"{name} must be a finite positive Decimal")
 
 
 def _finite_fraction(name: str, value: Decimal) -> None:
-    if not value.is_finite() or not ZERO < value < ONE:
-        raise ValueError(f"{name} must be finite and between 0 and 1")
+    if not isinstance(value, Decimal) or not value.is_finite() or not ZERO < value < ONE:
+        raise ValueError(f"{name} must be a finite Decimal between 0 and 1")
 
 
 class TradingState(str, Enum):
@@ -46,8 +46,12 @@ class RiskLimits:
         _finite_positive("max_position_notional", self.max_position_notional)
         _finite_fraction("max_daily_loss_fraction", self.max_daily_loss_fraction)
         _finite_fraction("max_drawdown_fraction", self.max_drawdown_fraction)
-        if self.max_open_positions < 1:
-            raise ValueError("max_open_positions must be at least 1")
+        if (
+            not isinstance(self.max_open_positions, int)
+            or isinstance(self.max_open_positions, bool)
+            or self.max_open_positions < 1
+        ):
+            raise ValueError("max_open_positions must be a positive integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +65,8 @@ class RiskSnapshot:
     contract_multiplier: Decimal
 
     def __post_init__(self) -> None:
-        if not self.equity.is_finite():
-            raise ValueError("equity must be finite")
+        if not isinstance(self.equity, Decimal) or not self.equity.is_finite():
+            raise ValueError("equity must be a finite Decimal")
         _finite_positive("day_start_equity", self.day_start_equity)
         _finite_positive("peak_equity", self.peak_equity)
         _finite_positive("mark_price", self.mark_price)
@@ -70,12 +74,17 @@ class RiskSnapshot:
         if self.peak_equity < self.equity:
             raise ValueError("peak_equity cannot be below current equity")
         if (
-            not self.current_position_quantity.is_finite()
+            not isinstance(self.current_position_quantity, Decimal)
+            or not self.current_position_quantity.is_finite()
             or self.current_position_quantity < ZERO
         ):
-            raise ValueError("current_position_quantity must be finite and non-negative")
-        if self.open_positions_count < 0:
-            raise ValueError("open_positions_count must be non-negative")
+            raise ValueError("current_position_quantity must be a finite non-negative Decimal")
+        if (
+            not isinstance(self.open_positions_count, int)
+            or isinstance(self.open_positions_count, bool)
+            or self.open_positions_count < 0
+        ):
+            raise ValueError("open_positions_count must be a non-negative integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,9 +98,13 @@ class RiskManager:
     """Checks long-only proposed intents against explicit account limits."""
 
     def __init__(self, limits: RiskLimits) -> None:
+        if not isinstance(limits, RiskLimits):
+            raise TypeError("limits must be RiskLimits")
         self.limits = limits
 
     def evaluate(self, intent: OrderIntent, snapshot: RiskSnapshot) -> RiskDecision:
+        if not isinstance(intent, OrderIntent) or not isinstance(snapshot, RiskSnapshot):
+            return RiskDecision(False, TradingState.HALTED, "invalid risk input")
         if snapshot.equity <= ZERO:
             return RiskDecision(False, TradingState.HALTED, "equity is not positive")
 
@@ -162,10 +175,13 @@ def size_position_by_stop(
     if stop_price >= entry_price:
         raise ValueError("long stop price must be below entry price")
     if (
-        not estimated_round_trip_cost_per_unit.is_finite()
+        not isinstance(estimated_round_trip_cost_per_unit, Decimal)
+        or not estimated_round_trip_cost_per_unit.is_finite()
         or estimated_round_trip_cost_per_unit < ZERO
     ):
-        raise ValueError("estimated_round_trip_cost_per_unit must be finite and non-negative")
+        raise ValueError(
+            "estimated_round_trip_cost_per_unit must be a finite non-negative Decimal"
+        )
 
     stop_distance = (entry_price - stop_price) * contract_multiplier
     risk_per_unit = stop_distance + estimated_round_trip_cost_per_unit
