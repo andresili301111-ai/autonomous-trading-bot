@@ -61,11 +61,11 @@ permissions:
 
 jobs:
   backtest:
-    name: Run Bybit Spot intraday backtest
+    name: Run historical Spot intraday backtest
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SOURCE: ${{ inputs.source || 'auto' }}
+      SOURCE: ${{ inputs.source || 'binance' }}
       SYMBOL: ${{ inputs.symbol || 'BTCUSDT' }}
       DAYS: ${{ inputs.days || '180' }}
       INITIAL_EQUITY: ${{ inputs.initial_equity || '1000' }}
