@@ -230,8 +230,12 @@ class CCXTDemoExecutionAdapter:
                 raise ValueError("leverage cannot be configured on a Spot order")
             contract_size = Decimal(1)
 
-        reference_price = authorization.limit_price or authorization.reference_price
-        if reference_price is None:
+        order_reference_price = (
+            authorization.limit_price
+            if authorization.order_type == "limit"
+            else authorization.reference_price
+        )
+        if order_reference_price is None:
             raise ValueError("a risk-issued reference price is required for pre-submit validation")
         amount = self._format(
             "amount_to_precision",
@@ -241,7 +245,7 @@ class CCXTDemoExecutionAdapter:
         price = self._format(
             "price_to_precision",
             authorization.instrument_id,
-            reference_price,
+            order_reference_price,
         )
         constraints = check_order_constraints(
             market,
@@ -261,13 +265,22 @@ class CCXTDemoExecutionAdapter:
         if authorization.side.value == "buy" and not authorization.reduce_only:
             if authorization.stop_loss_price is None:
                 raise ValueError("new long exposure requires an attached stop-loss price")
+            if authorization.reference_price is None:
+                raise ValueError("new long exposure requires a risk-issued current market reference price")
+            market_reference = self._format(
+                "price_to_precision",
+                authorization.instrument_id,
+                authorization.reference_price,
+            )
             stop_loss = self._format(
                 "price_to_precision",
                 authorization.instrument_id,
                 authorization.stop_loss_price,
             )
-            if stop_loss >= price:
-                raise ValueError("long stop-loss must remain below the rounded reference/order price")
+            if stop_loss >= min(price, market_reference):
+                raise ValueError(
+                    "long stop-loss must remain below both the rounded limit price and current market reference"
+                )
             feature_value = getattr(self.exchange, "feature_value", None)
             if not callable(feature_value):
                 raise NotImplementedError("CCXT exchange feature metadata is required for attached stop-loss")
