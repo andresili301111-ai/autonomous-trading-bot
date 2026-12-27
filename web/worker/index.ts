@@ -1143,7 +1143,7 @@ export class BotController extends DurableObject<Env> {
       if (parent.protection_state === "pending" || ids.length === 0) {
         if (parent.fills_synced !== 1) return false;
         const realtime = await bybitGet(credentials, "/v5/order/realtime", {
-          category:"spot",symbol:parent.symbol,orderLinkId:parent.client_order_id,openOnly:"0",limit:"50"
+          category:"spot",symbol:parent.symbol,orderLinkId:parent.client_order_id,limit:"50"
         });
         if (this.runtime().generation !== generation) return false;
         let venueOrder = realtime.result?.list?.[0];
