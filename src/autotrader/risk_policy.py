@@ -45,6 +45,7 @@ class PortfolioRiskLimits:
 
 @dataclass(frozen=True, slots=True)
 class AccountRiskSnapshot:
+    instrument_id: str
     equity: Decimal
     available_margin: Decimal
     gross_exposure: Decimal
@@ -63,6 +64,8 @@ class AccountRiskSnapshot:
     emergency_stop: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
+            raise ValueError("instrument_id is required")
         for name in ("equity", "available_margin", "mark_price", "contract_multiplier", "daily_start_equity", "peak_equity", "leverage"):
             _positive(name, getattr(self, name))
         for name in ("gross_exposure", "current_instrument_exposure", "current_instrument_quantity"):
@@ -98,6 +101,10 @@ class PortfolioRiskPolicy:
         reject = lambda reason: PolicyDecision(False, ZERO, reason, self.version)
         if not isinstance(snapshot, AccountRiskSnapshot):
             return reject("invalid or missing account risk snapshot")
+        if not isinstance(proposal, SignalProposal):
+            return reject("invalid or missing signal proposal")
+        if proposal.instrument_id != snapshot.instrument_id:
+            return reject("risk snapshot instrument does not match signal instrument")
         if not isinstance(proposal.side, Side):
             return reject("invalid proposal side")
         if snapshot.account_mode != "demo":
