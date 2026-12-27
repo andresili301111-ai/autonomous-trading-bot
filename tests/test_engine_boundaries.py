@@ -906,3 +906,64 @@ def test_lifecycle_accepts_future_returning_shutdown_hooks():
 
     asyncio.run(scenario())
     assert calls == ["start", "shutdown"]
+
+
+def test_lifecycle_retries_only_shutdown_hooks_that_failed():
+    calls: list[str] = []
+    attempts = 0
+
+    async def start_a(): calls.append("start-a")
+    async def start_b(): calls.append("start-b")
+    async def stop_a(): calls.append("stop-a")
+
+    async def stop_b():
+        nonlocal attempts
+        attempts += 1
+        calls.append(f"stop-b-{attempts}")
+        if attempts == 1:
+            raise RuntimeError("temporary cleanup failure")
+
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a, stop_b])
+
+    async def scenario() -> None:
+        await lifecycle.start()
+        with pytest.raises(RuntimeError, match="temporary cleanup failure"):
+            await lifecycle.stop()
+        assert lifecycle.state is EngineState.FAILED
+        await lifecycle.stop()
+        assert lifecycle.state is EngineState.STOPPED
+
+    asyncio.run(scenario())
+    assert calls == [
+        "start-a", "start-b", "stop-b-1", "stop-a", "stop-b-2"
+    ]
+
+
+def test_lifecycle_retries_failed_startup_rollback_hook():
+    calls: list[str] = []
+    attempts = 0
+
+    async def start_a(): calls.append("start-a")
+
+    async def start_b():
+        calls.append("start-b")
+        raise RuntimeError("startup failed")
+
+    async def stop_a():
+        nonlocal attempts
+        attempts += 1
+        calls.append(f"stop-a-{attempts}")
+        if attempts == 1:
+            raise RuntimeError("rollback failed")
+
+    lifecycle = EngineLifecycle(startup=[start_a, start_b], shutdown=[stop_a])
+
+    async def scenario() -> None:
+        with pytest.raises(RuntimeError, match="startup failed"):
+            await lifecycle.start()
+        assert lifecycle.state is EngineState.FAILED
+        await lifecycle.stop()
+        assert lifecycle.state is EngineState.STOPPED
+
+    asyncio.run(scenario())
+    assert calls == ["start-a", "start-b", "stop-a-1", "stop-a-2"]
