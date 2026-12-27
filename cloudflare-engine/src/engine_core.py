@@ -7,7 +7,7 @@ this Python module only evaluates market snapshots and emits bounded proposals.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_UP
 from typing import Any
 
 ZERO = Decimal("0")
@@ -23,6 +23,7 @@ MAX_DAILY_LOSS = Decimal("0.03")
 MAX_DRAWDOWN = Decimal("0.10")
 MAX_ORDER_EQUITY_FRACTION = Decimal("0.20")
 STOP_LOSS_FRACTION = Decimal("0.02")
+TAKE_PROFIT_FRACTION = Decimal("0.04")
 MAX_MARKET_AGE_MS = 10_000
 MAX_ACCOUNT_AGE_MS = 5_000
 
@@ -49,6 +50,12 @@ def _floor_step(value: Decimal, step: Decimal) -> Decimal:
     if step <= ZERO:
         raise ValueError("quantity step must be positive")
     return (value / step).to_integral_value(rounding=ROUND_DOWN) * step
+
+
+def _ceil_step(value: Decimal, step: Decimal) -> Decimal:
+    if step <= ZERO:
+        raise ValueError("price tick must be positive")
+    return (value / step).to_integral_value(rounding=ROUND_UP) * step
 
 
 def _result(signal: str | None, reason: str, **extra: Any) -> dict[str, Any]:
@@ -155,15 +162,17 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
         min_notional = _decimal(market.get("min_notional", "0"), "market.min_notional")
         if quantity < min_qty or quantity * mark < min_notional:
             return _result(None, "approved size is below the exchange minimum")
-        stop_loss = _floor_step(mark * (ONE - STOP_LOSS_FRACTION),
-                                _decimal(market.get("tick_size"), "market.tick_size", positive=True))
-        if stop_loss <= ZERO or stop_loss >= mark:
-            return _result(None, "protective stop price failed validation")
+        tick_size = _decimal(market.get("tick_size"), "market.tick_size", positive=True)
+        stop_loss = _floor_step(mark * (ONE - STOP_LOSS_FRACTION), tick_size)
+        take_profit = _ceil_step(mark * (ONE + TAKE_PROFIT_FRACTION), tick_size)
+        if stop_loss <= ZERO or stop_loss >= mark or take_profit <= mark:
+            return _result(None, "protective TP/SL prices failed validation")
         return {"engine": "python-cloudflare-v1", "strategy": "sma-cross-5-20",
                 "symbol": symbol, "signal": "buy", "allowed": True,
                 "reason": "bullish SMA crossover; Spot risk limits passed",
                 "quantity": format(quantity, "f"), "quote_notional": format(quantity * mark, "f"),
                 "market_unit": "baseCoin", "stop_loss_price": format(stop_loss, "f"),
+                "take_profit_price": format(take_profit, "f"),
                 "reference_price": format(mark, "f"), "fast_sma": str(current_fast),
                 "slow_sma": str(current_slow), "risk_policy": "spot-demo-v1"}
 
