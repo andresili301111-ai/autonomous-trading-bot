@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { isRunCurrent, canBeginStart, canChangeSymbol, withinNotionalCap, protectionCoversQuantity, hasForeignOpenOrders } from "./execution-guards.mjs";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -269,11 +270,19 @@ class BybitApiRejection extends Error {
   code: number;
   constructor(code: number, message: string) { super(message); this.code = code; }
 }
-async function bybitPost(credentials: DemoCredentials, path: string, body: Record<string, unknown>): Promise<BybitEnvelope> {
+class SubmissionGuardRejected extends Error {}
+async function bybitPost(
+  credentials: DemoCredentials,
+  path: string,
+  body: Record<string, unknown>,
+  guard?: () => boolean
+): Promise<BybitEnvelope> {
   const timestamp = String(Date.now());
   const recvWindow = "5000";
   const payload = JSON.stringify(body);
   const signature = hex(await mac(credentials.apiSecret, timestamp + credentials.apiKey + recvWindow + payload));
+  // Check again after asynchronous signing and immediately before sending the order.
+  if (guard && !guard()) throw new SubmissionGuardRejected("Bot run was stopped before the order request");
   const response = await fetch("https://api-demo.bybit.com" + path, {
     method: "POST",
     headers: {
@@ -338,7 +347,7 @@ async function bybitPublicGet(path: string, params: Record<string, string>): Pro
 }
 
 type BotRuntimeRow = {
-  id: number; enabled: number; status: string; symbol: string; order_notional: string;
+  id: number; enabled: number; status: string; run_generation: number; symbol: string; order_notional: string;
   started_at: number | null; updated_at: number; last_tick_at: number | null;
   last_error: string | null; reconciliation_hold: number; daily_date: string | null;
   daily_start_equity: string | null; peak_equity: string | null; account_json: string | null;
@@ -358,7 +367,8 @@ export class BotController extends DurableObject<Env> {
     super(ctx, env);
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
-      sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', run_generation INTEGER NOT NULL DEFAULT 0, symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
+      try { sql.exec("ALTER TABLE bot_runtime ADD COLUMN run_generation INTEGER NOT NULL DEFAULT 0"); } catch {}
       sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN take_profit TEXT"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_order_ids TEXT NOT NULL DEFAULT '[]'"); } catch {}
@@ -380,9 +390,12 @@ export class BotController extends DurableObject<Env> {
       type, message.slice(0, 500), JSON.stringify(payload).slice(0, 8000), Date.now());
   }
   private hold(message: string): void {
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='reconciliation_hold',reconciliation_hold=1,last_error=?,updated_at=? WHERE id=1",
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='reconciliation_hold',reconciliation_hold=1,run_generation=run_generation+1,last_error=?,updated_at=? WHERE id=1",
       message.slice(0, 500), Date.now());
     this.log("safety_hold", message);
+  }
+  private isCurrentRun(generation: number): boolean {
+    return isRunCurrent(this.runtime(), generation);
   }
   async status(): Promise<Record<string, unknown>> {
     await this.ready;
