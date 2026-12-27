@@ -14,7 +14,7 @@ class RuntimeSettings:
     monitor_interval_seconds: int = 600
 
     @classmethod
-    def from_env(cls) -> "RuntimeSettings":
+    def from_env(cls) -> RuntimeSettings:
         database_url = os.environ.get("DATABASE_URL", "").strip()
         api_token = os.environ.get("ENGINE_API_TOKEN", "")
         mode = os.environ.get("TRADING_MODE", "demo").strip().lower()

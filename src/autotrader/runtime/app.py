@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter
@@ -147,7 +148,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         state = "READY" if safe else "SAFETY_HOLD"
         repository.save(state=state, recovery_complete=safe, report=summary)
         app.state.engine_state = state
-    except Exception as error:  # Fail closed; do not persist exception text or exchange secrets.
+    except Exception as error:  # noqa: BLE001 - all venue failures must fail closed.
         repository.save(
             state="SAFETY_HOLD", recovery_complete=False, error_code=type(error).__name__
         )
@@ -206,7 +207,7 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
         try:
             with request.app.state.db_engine.connect() as connection:
                 connection.execute(text("SELECT 1"))
-        except Exception:
+        except SQLAlchemyError:
             return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
         return {"status": "ok", "engine_state": request.app.state.engine_state}
 
