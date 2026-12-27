@@ -13,7 +13,7 @@ Python remains the system orchestrator and owns exchange I/O, strategy/ML, indep
 - Typed QuoteEvent, SignalEvent, and OrderParameters structures.
 - Validation for event timestamps, sequence IDs, finite prices/quantities, quote spread sanity, signal confidence and side.
 - Structural order checks, including positive finite quantity/price, supported side/position side, leverage capped at 2x, and directionally consistent optional stop-loss/take-profit prices.
-- Thread-safe bounded StreamProcessor queue with backpressure, bounded drain, and dropped-event accounting.
+- Thread-safe bounded StreamProcessor queue with single-event and batched quote/signal ingestion, backpressure, bounded drain, and dropped-event accounting.
 - Existing integer order-book depth imbalance primitive.
 
 The native checks are structural preflight checks only. They do not replace the independent Python PortfolioRiskPolicy, venue precision/lot-size checks, capability checks, account-state checks, or exchange-side stop orders. The processor is in-memory and is not a durable event broker.
