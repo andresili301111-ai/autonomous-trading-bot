@@ -49,7 +49,7 @@ class ProtectionConfig:
     stoploss_global: bool = False
     low_profit_lookback: timedelta = timedelta(days=7)
     low_profit_min_trades: int = 4
-    low_profit_min_average: Decimal = Decimal("0")
+    low_profit_min_average: Decimal = Decimal(0)
     low_profit_cooldown: timedelta = timedelta(days=1)
 
     def __post_init__(self) -> None:
