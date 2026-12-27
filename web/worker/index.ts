@@ -381,7 +381,7 @@ type BotRuntimeRow = {
 type BotOrderRow = {
   client_order_id: string; order_id: string | null; symbol: string; side: string;
   quantity: string; status: string; created_at: number; updated_at: number;
-  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; protection_state: string; protection_qty: string; fills_synced: number; filled_quantity: string; average_price: string | null; error: string | null;
+  stop_loss: string | null; take_profit: string | null; protection_order_ids: string; protection_state: string; protection_qty: string; protection_step: string; fills_synced: number; filled_quantity: string; average_price: string | null; error: string | null;
 };
 type BotAccountingRow = {
   net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
@@ -402,12 +402,13 @@ export class BotController extends DurableObject<Env> {
     this.ready = ctx.blockConcurrencyWhile(async () => {
       const sql = ctx.storage.sql;
       sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
-      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', protection_state TEXT NOT NULL DEFAULT 'pending', protection_qty TEXT NOT NULL DEFAULT '0', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, take_profit TEXT, protection_order_ids TEXT NOT NULL DEFAULT '[]', protection_state TEXT NOT NULL DEFAULT 'pending', protection_qty TEXT NOT NULL DEFAULT '0', protection_step TEXT NOT NULL DEFAULT '0', fills_synced INTEGER NOT NULL DEFAULT 0, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN take_profit TEXT"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_order_ids TEXT NOT NULL DEFAULT '[]'"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_state TEXT NOT NULL DEFAULT 'pending'"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN fills_synced INTEGER NOT NULL DEFAULT 0"); } catch {}
       try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_qty TEXT NOT NULL DEFAULT '0'"); } catch {}
+      try { sql.exec("ALTER TABLE bot_orders ADD COLUMN protection_step TEXT NOT NULL DEFAULT '0'"); } catch {}
       sql.exec("UPDATE bot_orders SET protection_state='active' WHERE protection_order_ids!='[]' AND protection_state='pending'");
       try { sql.exec("ALTER TABLE bot_runtime ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"); } catch {}
       sql.exec("CREATE TABLE IF NOT EXISTS bot_fills (exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, value TEXT NOT NULL, fee TEXT NOT NULL, fee_currency TEXT NOT NULL, exec_time INTEGER NOT NULL)");
@@ -1030,8 +1031,8 @@ export class BotController extends DurableObject<Env> {
     const protectedQty = Math.min(stopQty,takeQty);
     if (stopCandidates.length > 0 && takeCandidates.length > 0 && ids.length > 0 && ids.length <= 2 &&
         protectionMatchesQuantity(protectedQty,targetQty,step)) {
-      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,protection_state='active',protection_qty=?,updated_at=? WHERE client_order_id=?",
-        JSON.stringify(ids), String(protectedQty), Date.now(), parent.client_order_id);
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,protection_state='active',protection_qty=?,protection_step=?,updated_at=? WHERE client_order_id=?",
+        JSON.stringify(ids), String(protectedQty), String(step), Date.now(), parent.client_order_id);
       this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed for the current bot-owned inventory", {
         client_order_id:parent.client_order_id, protection_order_ids:ids, protected_quantity:String(protectedQty)
       });
@@ -1049,7 +1050,8 @@ export class BotController extends DurableObject<Env> {
       const ids = JSON.parse(latest.protection_order_ids || "[]") as string[];
       if (!ids.length) return true;
       const protectedQty = decimalUnits(latest.protection_qty ?? "0");
-      const tolerance = decimalUnits("0.00000001");
+      const step = decimalUnits(latest.protection_step ?? "0");
+      const tolerance = step > 0n ? step / 2n : decimalUnits("0.00000001");
       const difference = protectedQty >= netQty ? protectedQty - netQty : netQty - protectedQty;
       return difference > tolerance;
     } catch { return true; }
