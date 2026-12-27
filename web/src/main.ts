@@ -7,6 +7,8 @@ type Health = {
   execution?: string;
   demo_exchange?: string;
   demo_trading?: boolean;
+  bot_status?: string;
+  reconciliation_hold?: boolean;
 };
 type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean;contractTrade:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
 
@@ -40,7 +42,7 @@ function renderWorkspace(email: string) {
         </div>
         <div class="field">
           <label for="budget">BUDGET (USDT)</label>
-          <input id="budget" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Enter demo budget" disabled>
+          <input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled>
         </div>
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
         <div class="controls">
@@ -62,9 +64,22 @@ function renderWorkspace(email: string) {
             <button class="quiet disconnect" id="demo-disconnect" type="button">Disconnect demo account</button>
           </section>
           <div class="secondary-controls">
-            <button id="start" type="button" disabled>Start</button>
+            <button id="start" type="button" disabled>Start Demo</button>
             <button id="stop" type="button" disabled>Stop</button>
           </div>
+          <section class="trading-data" id="trading-data" hidden aria-live="polite">
+            <div class="trading-heading">STRATEGY / SMA 5–20 / SPOT</div>
+            <div class="trading-metrics">
+              <div><span>Realized PnL</span><strong id="realized-pnl">—</strong></div>
+              <div><span>Unrealized PnL</span><strong id="unrealized-pnl">—</strong></div>
+              <div><span>Net PnL</span><strong id="total-pnl">—</strong></div>
+              <div><span>Bot position</span><strong id="bot-position">—</strong></div>
+              <div><span>Trading fees</span><strong id="trading-fees">—</strong></div>
+              <div><span>Accounting</span><strong id="pnl-quality">—</strong></div>
+            </div>
+            <div class="journal-heading">RECENT ORDERS / FILLS</div>
+            <div id="trade-journal" class="trade-journal">No Demo trades yet.</div>
+          </section>
         </div>
         <div class="details">
           <div><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
