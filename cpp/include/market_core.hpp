@@ -60,13 +60,36 @@ struct OrderParameters {
     double take_profit{};
 };
 
-inline long double parse_decimal(const std::string& value, const char* field) {
-    if (value.empty()) throw std::invalid_argument(std::string(field) + " is required");
-    char* end = nullptr;
-    const long double parsed = std::strtold(value.c_str(), &end);
-    if (end == value.c_str() || end == nullptr || *end != 0 || !std::isfinite(parsed))
-        throw std::invalid_argument(std::string(field) + " must be a finite decimal string");
-    return parsed;
+inline bool valid_decimal_text(const std::string& value, bool allow_zero) {
+    if (value.empty()) return false;
+    std::size_t i = 0;
+    if (value[i] == '+') ++i;
+    if (i == value.size() || value[i] == '-') return false;
+
+    bool has_digit = false;
+    bool has_nonzero = false;
+    while (i < value.size() && value[i] >= '0' && value[i] <= '9') {
+        has_digit = true;
+        has_nonzero = has_nonzero || value[i] != '0';
+        ++i;
+    }
+    if (i < value.size() && value[i] == '.') {
+        ++i;
+        while (i < value.size() && value[i] >= '0' && value[i] <= '9') {
+            has_digit = true;
+            has_nonzero = has_nonzero || value[i] != '0';
+            ++i;
+        }
+    }
+    if (!has_digit) return false;
+    if (i < value.size() && (value[i] == 'e' || value[i] == 'E')) {
+        ++i;
+        if (i < value.size() && (value[i] == '+' || value[i] == '-')) ++i;
+        const std::size_t exponent_start = i;
+        while (i < value.size() && value[i] >= '0' && value[i] <= '9') ++i;
+        if (i == exponent_start) return false;
+    }
+    return i == value.size() && (allow_zero || has_nonzero);
 }
 
 inline void validate_quote(const QuoteEvent& q) {
@@ -87,15 +110,10 @@ inline void validate_bar(const BarEvent& bar) {
         throw std::invalid_argument("bar venue and symbol are required");
     if (bar.timestamp_ns <= 0 || bar.sequence == 0)
         throw std::invalid_argument("bar timestamp and sequence must be positive");
-    const auto open = parse_decimal(bar.open, "open");
-    const auto high = parse_decimal(bar.high, "high");
-    const auto low = parse_decimal(bar.low, "low");
-    const auto close = parse_decimal(bar.close, "close");
-    const auto volume = parse_decimal(bar.volume, "volume");
-    if (open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0)
-        throw std::invalid_argument("OHLC prices must be positive and volume non-negative");
-    if (high < open || high < close || high < low || low > open || low > close)
-        throw std::invalid_argument("bar OHLC range is inconsistent");
+    if (!valid_decimal_text(bar.open, false) || !valid_decimal_text(bar.high, false) ||
+        !valid_decimal_text(bar.low, false) || !valid_decimal_text(bar.close, false) ||
+        !valid_decimal_text(bar.volume, true))
+        throw std::invalid_argument("OHLC prices must be positive decimal strings and volume non-negative");
 }
 
 inline void validate_signal(const SignalEvent& s) {
