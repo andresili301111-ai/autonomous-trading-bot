@@ -17,3 +17,18 @@ def test_invalid_side_is_rejected():
     import pytest
     with pytest.raises(ValueError):
         analyze_funding(0.0, [], side="BUY")
+
+
+
+def test_funding_does_not_label_missing_or_single_sample_baseline_normal():
+    assert analyze_funding(0.01, []).classification == "INSUFFICIENT_HISTORY"
+    assert analyze_funding(0.01, [0.001]).classification == "INSUFFICIENT_HISTORY"
+
+
+def test_funding_rejects_non_finite_thresholds_and_non_string_side():
+    import pytest
+
+    with pytest.raises(ValueError, match="thresholds"):
+        analyze_funding(0.01, [0.001, 0.002], elevated_z=float("nan"))
+    with pytest.raises(ValueError, match="side"):
+        analyze_funding(0.01, [0.001, 0.002], side=1)

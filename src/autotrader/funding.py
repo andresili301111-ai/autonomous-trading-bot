@@ -31,14 +31,26 @@ def analyze_funding(current_rate: float, historical_rates: Iterable[float], *,
     current = float(current_rate)
     if not math.isfinite(current):
         raise ValueError("current_rate must be finite")
-    if min_std <= 0 or elevated_z < 0 or extreme_z < elevated_z:
+    if (
+        not all(math.isfinite(value) for value in (min_std, elevated_z, extreme_z))
+        or min_std <= 0
+        or elevated_z < 0
+        or extreme_z < elevated_z
+    ):
         raise ValueError("invalid funding thresholds")
+    if side is not None and not isinstance(side, str):
+        raise ValueError("side must be LONG, SHORT, or None")
     mean = statistics.fmean(values) if values else 0.0
     std = statistics.pstdev(values) if len(values) >= 2 else 0.0
-    z_score = (current - mean) / max(std, min_std) if values else 0.0
+    has_baseline = len(values) >= 2
+    z_score = (current - mean) / max(std, min_std) if has_baseline else 0.0
     magnitude = abs(z_score)
-    classification = ("EXTREME" if magnitude >= extreme_z else
-                      "ELEVATED" if magnitude >= elevated_z else "NORMAL")
+    classification = (
+        "INSUFFICIENT_HISTORY" if not has_baseline else
+        "EXTREME" if magnitude >= extreme_z else
+        "ELEVATED" if magnitude >= elevated_z else
+        "NORMAL"
+    )
     crowding = "LONGS_PAY" if current > 0 else "SHORTS_PAY" if current < 0 else "BALANCED"
     normalized_side = (side or "").upper()
     if normalized_side not in {"", "LONG", "SHORT"}:
