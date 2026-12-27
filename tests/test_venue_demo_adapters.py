@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import pytest
 
+from autotrader.exchanges.protocols import ReadOnlyExchangeAdapter
 from autotrader.exchanges import (
     BinanceSpotDemoAdapter,
     BybitDerivativesDemoAdapter,
@@ -64,6 +65,7 @@ class FakeExchange:
 async def test_binance_adapter_switches_demo_and_reads_market_constraints():
     exchange = FakeExchange()
     adapter = BinanceSpotDemoAdapter(exchange=exchange)
+    assert isinstance(adapter, ReadOnlyExchangeAdapter)
     assert exchange.switched == [("demo", True)]
     markets = await adapter.fetch_markets()
     assert markets[0]["symbol"] == "BTC/USDT"
