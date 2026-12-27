@@ -22,66 +22,90 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
 
 function renderWorkspace(email: string) {
   root!.innerHTML = `
-    <main class="app">
-      <header class="topbar">
-        <a class="brand" href="/" aria-label="Autonomous Trading home"><span class="brand-mark">A<span></span></span><span class="brand-copy"><strong>AUTONOMOUS</strong><small>TRADING SYSTEMS</small></span></a>
-        <div class="topbar-meta"><span class="crumb">PRIVATE WORKSPACE <i>/</i> OVERVIEW</span><span class="session-state"><i></i> SECURE SESSION</span><button class="quiet" id="logout" type="button">Sign out</button></div>
+    <main class="app-shell">
+      <header class="app-header">
+        <a class="brand" href="#overview" aria-label="Autonomous trading workspace">
+          <span class="brand-symbol"><i></i><b>A</b></span>
+          <span class="brand-name"><strong>AUTONOMOUS</strong><small>TRADING WORKSPACE</small></span>
+        </a>
+        <nav class="main-nav" aria-label="Workspace sections">
+          <a class="nav-item active" href="#overview">Overview</a>
+          <a class="nav-item" href="#execution-history">Activity</a>
+          <a class="nav-item" href="#execution-controls">Controls</a>
+        </nav>
+        <div class="header-actions">
+          <span class="environment-pill"><i></i> DEMO ENVIRONMENT</span>
+          <span class="secure-label"><span class="secure-icon">⌑</span> PRIVATE</span>
+          <button class="logout-button" id="logout" type="button" aria-label="Sign out">↗</button>
+        </div>
       </header>
-      <div class="workspace-shell">
-        <aside class="control-rail" aria-label="Execution configuration">
-          <div class="section-kicker">CONTROL DESK <span>01</span></div>
-          <section class="panel config-panel">
-            <div class="panel-heading"><div><span class="panel-index">A / CONFIGURATION</span><h1>Execution setup</h1></div><span class="environment-tag">DEMO</span></div>
-            <div class="field"><label for="exchange">EXCHANGE</label><select id="exchange" disabled><option value="bybit-demo">Bybit Demo</option><option value="binance-testnet">Binance Testnet</option><option value="okx-demo">OKX Demo Trading</option></select></div>
-            <div class="field"><label for="symbol">MARKET / SPOT</label><input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled></div>
-            <div class="field"><label for="budget">ORDER NOTIONAL <span>USDT</span></label><input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled></div>
-            <p class="notice" id="notice" role="status">Demo exchange connection is not configured. No orders can be placed.</p>
-            <div class="controls">
-              <button class="quiet connection-toggle" id="connect" type="button">Hide connection form</button>
-              <form id="demo-form" class="demo-form">
-                <div class="form-heading"><span class="panel-index">B / EXCHANGE AUTH</span><span class="form-lock">ENCRYPTED STORAGE</span></div>
-                <label for="demo-api-key">BYBIT DEMO API KEY</label><input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
-                <label for="demo-api-secret">BYBIT DEMO API SECRET</label><input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
-                <p class="form-note">Create this key in Bybit Global Demo Trading, not Live, Testnet or Bybit EU. Use HMAC. Enable account read access and Spot Trade only; do not enable transfers or withdrawals. The key is encrypted before storage and is never shown again.</p>
-                <button class="primary" id="demo-submit" type="submit">Verify and connect <span>↗</span></button>
-              </form>
-              <section class="account-data" id="account-data" hidden aria-live="polite">
-                <div class="account-heading"><span class="panel-index">C / ACCOUNT SNAPSHOT</span><span class="account-live"><i></i> SYNCED</span></div>
-                <div><span>Demo equity</span><strong id="demo-equity">—</strong></div><div><span>Wallet balance</span><strong id="demo-wallet">—</strong></div><div><span>Spot assets</span><strong id="demo-positions">—</strong></div><div><span>Open orders</span><strong id="demo-orders">—</strong></div><div><span>Trade permissions</span><strong id="demo-permissions">—</strong></div>
-                <button class="quiet disconnect" id="demo-disconnect" type="button">Disconnect demo account</button>
-              </section>
-              <div class="action-stack"><div class="secondary-controls"><button id="start" type="button" disabled>Start strategy <span>→</span></button><button id="stop" type="button" disabled>Stop</button></div><button id="reconcile" class="quiet reconcile" type="button" disabled>Reconcile exchange state</button></div>
+      <div class="workspace-grid">
+        <aside class="control-column" id="execution-controls">
+          <div class="column-caption"><span>WORKSPACE</span><span>01 — 03</span></div>
+          <section class="account-card" id="account-data" hidden aria-live="polite">
+            <div class="account-card-top"><span class="eyebrow-label">BYBIT / DEMO ACCOUNT</span><span class="sync-state"><i></i> SYNCED</span></div>
+            <div class="equity-label">Total equity</div>
+            <strong class="equity-value" id="demo-equity">—</strong>
+            <div class="account-divider"></div>
+            <div class="account-facts">
+              <div><span>Wallet balance</span><strong id="demo-wallet">—</strong></div>
+              <div><span>Spot assets</span><strong id="demo-positions">—</strong></div>
+              <div><span>Open orders</span><strong id="demo-orders">—</strong></div>
+              <div><span>Permissions</span><strong id="demo-permissions">—</strong></div>
             </div>
+            <button class="text-action" id="demo-disconnect" type="button">Disconnect account <span>↗</span></button>
           </section>
-          <section class="panel rail-status"><div class="panel-heading compact"><div><span class="panel-index">D / SERVICE HEALTH</span><h2>Connection status</h2></div></div><div class="details"><div><span>Exchange</span><strong id="exchange-status">Not connected</strong></div><div><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div><div><span>Execution</span><strong id="execution-status">Disabled</strong></div></div></section>
+          <section class="control-card">
+            <div class="card-heading"><div><span class="eyebrow-label">02 / EXECUTION</span><h1>Strategy controls</h1></div><span class="demo-tag">SPOT</span></div>
+            <div class="field"><label for="exchange">EXCHANGE</label><select id="exchange" disabled><option value="bybit-demo">Bybit Demo</option><option value="binance-testnet">Binance Testnet</option><option value="okx-demo">OKX Demo Trading</option></select></div>
+            <div class="field"><label for="symbol">MARKET</label><div class="input-shell"><span class="field-prefix">◈</span><input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled></div></div>
+            <div class="field"><label for="budget">ORDER SIZE <span>USDT</span></label><div class="input-shell"><input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled><span class="input-suffix">USDT</span></div></div>
+            <div class="execution-note" id="notice" role="status">Demo exchange connection is not configured. No orders can be placed.</div>
+            <div class="strategy-actions"><div class="run-actions"><button class="run-button" id="start" type="button" disabled><span class="run-icon">▶</span> Start strategy</button><button class="stop-button" id="stop" type="button" disabled aria-label="Stop strategy">Ⅱ</button></div><button class="reconcile-button" id="reconcile" type="button" disabled>Reconcile exchange state <span>↗</span></button></div>
+          </section>
+          <section class="connection-card">
+            <div class="connection-heading"><div><span class="eyebrow-label">01 / EXCHANGE ACCESS</span><h2>Connect account</h2></div><span class="lock-mark">⌑</span></div>
+            <button class="connection-toggle" id="connect" type="button">Hide connection form <span>−</span></button>
+            <form id="demo-form" class="demo-form">
+              <label for="demo-api-key">API KEY</label><input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256" placeholder="Enter Demo API key">
+              <label for="demo-api-secret">API SECRET</label><input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256" placeholder="Enter Demo API secret">
+              <p class="form-note">Use a Bybit Global Demo key with account read and Spot Trade permissions. No transfer or withdrawal access. Credentials are encrypted before storage.</p>
+              <button class="verify-button" id="demo-submit" type="submit">Verify &amp; connect <span>↗</span></button>
+            </form>
+          </section>
+          <section class="service-card">
+            <div class="service-heading"><span class="eyebrow-label">SYSTEM STATUS</span><span class="service-live"><i></i> LIVE CHECK</span></div>
+            <div class="service-row"><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
+            <div class="service-row"><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div>
+            <div class="service-row"><span>Execution</span><strong id="execution-status">Disabled</strong></div>
+          </section>
         </aside>
-        <section class="main-stage" aria-label="Trading overview">
-          <section class="overview-heading">
-            <div><div class="eyebrow"><span></span> PRIVATE INSTANCE / DEMO ENVIRONMENT</div><h2>Trading overview</h2><p>Live system state, account exposure and execution history. Values appear only when confirmed by connected services.</p></div>
-            <div class="status-line"><span class="dot" id="status-dot"></span><div><small>STRATEGY STATUS</small><strong id="bot-status" aria-live="polite">Checking status</strong></div></div>
+        <main class="main-column" id="overview">
+          <section class="page-intro">
+            <div class="intro-copy"><div class="breadcrumb"><span>PRIVATE WORKSPACE</span><i>/</i><b>OVERVIEW</b></div><div class="intro-title-row"><h2>Trading overview</h2><span class="live-clock"><i></i> UPDATED <b id="updated">—</b></span></div><p>One view of your strategy, account exposure and execution state.</p></div>
+            <div class="strategy-identity"><span class="strategy-emblem">S<span>↗</span></span><div><small>ACTIVE STRATEGY</small><strong>SMA <i>5 / 20</i></strong></div></div>
           </section>
-          <section class="overview-context">
-            <div><span class="context-label">ACTIVE VENUE</span><strong>BYBIT <i>DEMO SPOT</i></strong></div><div><span class="context-label">STRATEGY MODEL</span><strong>SMA <i>5 / 20</i></strong></div><div><span class="context-label">RISK MODE</span><strong>BOUNDED <i>25 USDT / ORDER</i></strong></div><div><span class="context-label">LAST REFRESH</span><strong id="updated">—</strong></div>
+          <section class="status-banner">
+            <div class="status-indicator"><i class="dot" id="status-dot"></i><div><small>STRATEGY STATUS</small><strong id="bot-status" aria-live="polite">Checking status</strong></div></div>
+            <div class="banner-divider"></div><div class="banner-detail"><small>TRADING VENUE</small><strong>BYBIT <i>DEMO SPOT</i></strong></div><div class="banner-detail"><small>RISK LIMIT</small><strong>25 USDT <i>/ ORDER</i></strong></div><div class="banner-end"><span>PRIVATE INSTANCE</span><b>TEST MODE</b></div>
+          </section>
+          <section class="overview-empty" aria-live="polite">
+            <div class="empty-visual" aria-hidden="true"><div class="visual-orbit orbit-a"></div><div class="visual-orbit orbit-b"></div><div class="visual-orbit orbit-c"></div><div class="visual-core"><i></i></div><span class="visual-point point-a"></span><span class="visual-point point-b"></span><div class="visual-coordinate">MARKET SIGNAL / STANDBY</div></div>
+            <div class="empty-copy"><span class="eyebrow-label">AWAITING VERIFIED DATA</span><h3>Your trading workspace,<br><em>ready when you are.</em></h3><p>Connect the Bybit Demo account and confirm the trading engine. Verified balances, performance and order activity will populate this view automatically.</p><div class="empty-tags"><span><i></i> NO MOCK DATA</span><span>DEMO ONLY</span><span>RISK CONTROLS ACTIVE</span></div></div>
           </section>
           <section class="trading-data" id="trading-data" hidden aria-live="polite">
-            <div class="data-section-heading"><div><span class="panel-index">01 / PERFORMANCE</span><h3>Strategy telemetry</h3></div><span class="data-source"><i></i> EXCHANGE-SOURCED</span></div>
-            <div class="trading-metrics">
-              <article class="metric-card metric-primary"><span>Net PnL</span><strong id="total-pnl">—</strong><small>Realized + unrealized</small></article>
-              <article class="metric-card"><span>Realized PnL</span><strong id="realized-pnl">—</strong><small>Closed positions</small></article>
-              <article class="metric-card"><span>Unrealized PnL</span><strong id="unrealized-pnl">—</strong><small>Open exposure</small></article>
-              <article class="metric-card"><span>Bot position</span><strong id="bot-position">—</strong><small>Managed base quantity</small></article>
-              <article class="metric-card"><span>Trading fees</span><strong id="trading-fees">—</strong><small>Recorded by currency</small></article>
-              <article class="metric-card"><span>Accounting quality</span><strong id="pnl-quality">—</strong><small>Ledger completeness</small></article>
+            <div class="performance-header"><div><span class="eyebrow-label">01 / PERFORMANCE</span><h3>Strategy performance</h3></div><span class="verified-source"><i></i> VERIFIED ENGINE DATA</span></div>
+            <div class="performance-layout">
+              <article class="pnl-feature"><div class="pnl-feature-top"><span>NET PROFIT &amp; LOSS</span><span class="pnl-period">ALL TIME</span></div><strong id="total-pnl">—</strong><div class="pnl-feature-bottom"><span>Realized + unrealized</span><span class="pnl-unit">USDT</span></div><div class="pnl-decoration" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+              <div class="performance-stats"><article class="stat-tile"><span>Realized PnL</span><strong id="realized-pnl">—</strong><small>Closed positions</small></article><article class="stat-tile"><span>Unrealized PnL</span><strong id="unrealized-pnl">—</strong><small>Open exposure</small></article><article class="stat-tile"><span>Bot position</span><strong id="bot-position">—</strong><small>Managed base quantity</small></article><article class="stat-tile"><span>Trading fees</span><strong id="trading-fees">—</strong><small>Recorded by currency</small></article></div>
             </div>
-            <div class="journal-panel"><div class="data-section-heading journal-title"><div><span class="panel-index">02 / EXECUTION HISTORY</span><h3>Recent orders &amp; fills</h3></div><span class="journal-caption">LATEST ACTIVITY</span></div><div id="trade-journal" class="trade-journal">No Demo trades yet.</div></div>
+            <div class="integrity-line"><span>ACCOUNTING INTEGRITY</span><strong id="pnl-quality">—</strong><i></i><span>Bot ledger completeness</span></div>
+            <section class="journal-panel" id="execution-history"><div class="journal-heading"><div><span class="eyebrow-label">02 / ORDER LIFECYCLE</span><h3>Recent activity</h3></div><span class="journal-live"><i></i> DEMO EXECUTION</span></div><div class="journal-columns"><span>ORDER / FILL</span><span>STATUS / DETAILS</span><span>ACTION</span></div><div id="trade-journal" class="trade-journal">No Demo trades yet.</div></section>
           </section>
-          <section class="overview-empty" aria-live="polite"><div class="empty-mark"><span></span><i></i></div><span class="panel-index">SYSTEM VIEW / AWAITING DATA</span><h3>Workspace ready for connection</h3><p>Connect the Demo account and confirm the trading engine. Account figures, strategy telemetry and order history will appear here from verified service responses — no sample data is displayed.</p><div class="empty-foot"><span>NO SYNTHETIC METRICS</span><span>PRIVATE / DEMO ONLY</span></div></section>
-          <footer class="page-footer"><span>${escapeHtml(email)}</span><span>PRIVATE INSTANCE <i>·</i> <b>DEMO ONLY</b></span></footer>
-        </section>
+          <footer class="page-footer"><span>AUTONOMOUS TRADING WORKSPACE</span><span>PRIVATE INSTANCE <i>·</i> DEMO ENVIRONMENT</span></footer>
+        </main>
       </div>
-    </main>`;
-
-  const botStatus = document.querySelector<HTMLElement>("#bot-status")!;
+    </main>`; = document.querySelector<HTMLElement>("#bot-status")!;
   const dot = document.querySelector<HTMLElement>("#status-dot")!;
   const notice = document.querySelector<HTMLElement>("#notice")!;
   const exchangeStatus = document.querySelector<HTMLElement>("#exchange-status")!;
