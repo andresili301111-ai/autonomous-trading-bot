@@ -34,7 +34,10 @@ INTERVAL_MS = {"15": 15 * 60 * 1000, "60": 60 * 60 * 1000}
 def request_json(path: str, params: dict[str, str]) -> dict:
     global API_BASE_USED
     override = os.getenv("BYBIT_API_BASE", "").strip().rstrip("/")
-    bases = tuple(dict.fromkeys(([override] if override else []) + list(API_BASES)))
+    preferred = [override] if override else []
+    if API_BASE_USED and API_BASE_USED not in preferred:
+        preferred.append(API_BASE_USED)
+    bases = tuple(dict.fromkeys(preferred + list(API_BASES)))
     failures: list[str] = []
     query = urlencode(params)
     for base in bases:
