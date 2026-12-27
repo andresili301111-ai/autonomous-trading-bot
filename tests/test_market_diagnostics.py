@@ -11,8 +11,8 @@ def bar(minute: int, volume: str = "10") -> Bar:
     return Bar(
         symbol="BTC/USDT",
         timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=minute),
-        open=Decimal("100"), high=Decimal("101"), low=Decimal("99"),
-        close=Decimal("100"), volume=Decimal(volume),
+        open=Decimal(100), high=Decimal(101), low=Decimal(99),
+        close=Decimal(100), volume=Decimal(volume),
     )
 
 
