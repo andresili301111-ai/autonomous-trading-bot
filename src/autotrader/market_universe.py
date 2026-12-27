@@ -99,8 +99,27 @@ def _precision(value: Any) -> int | None:
     return max(0, -normalized.as_tuple().exponent)
 
 
-def _side_depth(levels: Sequence[Any]) -> Decimal | None:
-    """Sum visible price * amount for valid levels; malformed side fails closed."""
+def _side_depth(
+    levels: Sequence[Any],
+    *,
+    market: Mapping[str, Any],
+) -> Decimal | None:
+    """Sum visible depth in quote currency using the market's contract model."""
+    is_spot = market.get("spot") is True
+    is_linear = market.get("linear") is True
+    is_inverse = market.get("inverse") is True
+    contract_size = _decimal(market.get("contractSize"))
+    if is_spot:
+        mode = "spot"
+    elif is_linear and not is_inverse and contract_size is not None and contract_size > 0:
+        mode = "linear"
+    elif is_inverse and not is_linear and contract_size is not None and contract_size > 0:
+        mode = "inverse"
+    else:
+        # Derivative amounts are contracts, not necessarily base-asset units.
+        # Unknown contract metadata cannot safely be converted to quote depth.
+        return None
+
     total = Decimal(0)
     for level in levels:
         if not isinstance(level, (list, tuple)) or len(level) < 2:
@@ -108,7 +127,13 @@ def _side_depth(levels: Sequence[Any]) -> Decimal | None:
         price, amount = _decimal(level[0]), _decimal(level[1])
         if price is None or amount is None or price <= 0 or amount <= 0:
             return None
-        total += price * amount
+        if mode == "spot":
+            total += price * amount
+        elif mode == "linear":
+            total += price * amount * contract_size
+        else:
+            # Inverse contractSize is denominated in quote currency per contract.
+            total += amount * contract_size
     return total
 
 
@@ -140,8 +165,9 @@ class MarketUniverseScanner:
         return dict(await asyncio.gather(*(one(symbol) for symbol in symbols)))
 
     async def _fetch_orderbook_depths(
-        self, symbols: Sequence[str], limit: int
+        self, markets: Mapping[str, Mapping[str, Any]], limit: int
     ) -> dict[str, tuple[Decimal | None, Decimal | None]]:
+        symbols = tuple(markets)
         fetch_book = getattr(self.exchange, "fetch_order_book", None)
         if not callable(fetch_book):
             raise NotImplementedError(
@@ -158,7 +184,11 @@ class MarketUniverseScanner:
             bids, asks = book.get("bids"), book.get("asks")
             if not isinstance(bids, (list, tuple)) or not isinstance(asks, (list, tuple)):
                 return symbol, (None, None)
-            return symbol, (_side_depth(bids), _side_depth(asks))
+            market = markets[symbol]
+            return symbol, (
+                _side_depth(bids, market=market),
+                _side_depth(asks, market=market),
+            )
 
         return dict(await asyncio.gather(*(one(symbol) for symbol in symbols)))
 
@@ -222,8 +252,11 @@ class MarketUniverseScanner:
             ))
 
         if filters.min_orderbook_depth_quote > 0 and candidates:
+            candidate_markets = {
+                item.symbol: selected[item.symbol] for item in candidates
+            }
             depths = await self._fetch_orderbook_depths(
-                [item.symbol for item in candidates], filters.orderbook_limit
+                candidate_markets, filters.orderbook_limit
             )
             filtered: list[MarketCandidate] = []
             for item in candidates:
