@@ -1485,21 +1485,27 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
     if (command === "/start" || command === "/help") {
       if (command === "/start") {
         await telegramCall(env,"setMyCommands",{commands:[
-          {command:"start",description:"Открыть панель команд"},
-          {command:"status",description:"Состояние торгового бота"},
-          {command:"activity",description:"Активность и последний цикл"},
-          {command:"connect",description:"Подключить Bybit Demo"},
-          {command:"balance",description:"Баланс аккаунта"},
-          {command:"positions",description:"Открытые позиции"},
-          {command:"orders",description:"Открытые ордера"},
-          {command:"pnl",description:"Прибыль и убыток бота"},
-          {command:"startbot",description:"Запустить стратегию Demo"},
-          {command:"stop",description:"Остановить новые сделки"},
-          {command:"pause",description:"Поставить торговлю на паузу"},
-          {command:"kill",description:"Аварийная остановка"},
-          {command:"reconcile",description:"Сверить состояние с биржей"},
-          {command:"journal",description:"Последние события"},
-          {command:"disconnect",description:"Отключить Bybit Demo"}
+          {command:"start",description:"Главное меню и команды"},
+          {command:"help",description:"Полный список команд"},
+          {command:"status",description:"Состояние бота и движка"},
+          {command:"activity",description:"Последняя активность и циклы"},
+          {command:"connect",description:"Безопасное подключение Bybit Demo"},
+          {command:"disconnect",description:"Отключить биржевой аккаунт"},
+          {command:"balance",description:"Баланс и активы аккаунта"},
+          {command:"positions",description:"Открытые позиции и экспозиция"},
+          {command:"orders",description:"Активные биржевые ордера"},
+          {command:"pnl",description:"Прибыль, убыток и комиссии"},
+          {command:"report",description:"Полный финансовый отчёт"},
+          {command:"trades",description:"Последние исполнения и сделки"},
+          {command:"risk",description:"Риск-контроль и блокировки"},
+          {command:"engine",description:"Состояние Python-движка"},
+          {command:"settings",description:"Параметры стратегии"},
+          {command:"startbot",description:"Запустить Demo-стратегию"},
+          {command:"pause",description:"Пауза новых входов"},
+          {command:"stop",description:"Штатная остановка бота"},
+          {command:"kill",description:"Аварийно остановить входы"},
+          {command:"reconcile",description:"Сверить ордера и позиции"},
+          {command:"journal",description:"Подробный журнал событий"}
         ]});
       }
       reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
@@ -1507,20 +1513,26 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "🧪 Режим: Bybit Demo\n\n" +
         "<b>Управление</b>\n" +
         "/status — состояние системы\n" +
-        "/startbot BTCUSDT 10 — запуск стратегии\n" +
+        "/activity — последний цикл и события\n" +
+        "/engine — Python-движок\n" +
+        "/startbot BTCUSDT 10 — запуск Demo-стратегии\n" +
         "/pause — пауза новых входов\n" +
         "/stop — штатная остановка\n" +
-        "/kill — аварийная остановка\n" +
+        "/kill — аварийная остановка входов\n" +
         "/reconcile — сверка с биржей\n\n" +
-        "<b>Аккаунт</b>\n" +
-        "/connect — подключить API\n" +
-        "/balance — баланс\n" +
-        "/positions — позиции\n" +
-        "/orders — ордера\n" +
-        "/pnl — прибыль и убыток\n" +
+        "<b>Аккаунт и отчёты</b>\n" +
+        "/connect — безопасное подключение API\n" +
+        "/balance — баланс и активы\n" +
+        "/positions — открытые позиции\n" +
+        "/orders — открытые ордера\n" +
+        "/trades — последние исполнения\n" +
+        "/pnl — прибыль и убыток бота\n" +
+        "/report — полный отчёт\n" +
+        "/risk — риск-контроль\n" +
+        "/settings — настройки стратегии\n" +
         "/journal — журнал событий\n" +
         "/disconnect — отключить аккаунт\n\n" +
-        "<i>Стратегия первой версии: SMA(5/20), Spot, только Demo.</i>";
+        "<i>Bybit Demo · Spot · SMA(5/20). Live-торговля не включена.</i>";
     } else if (command === "/connect") {
       reply = "<b>🔐 Подключение Bybit Demo</b>\n\n" +
         "Открой защищённую страницу подключения, войди в личную панель и добавь Demo API Key и Secret:\n" +
@@ -1595,6 +1607,72 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         (total >= 0 ? "📈" : "📉") + " Итого: <b>" + telegramMoney(total) + " USDT</b>\n" +
         "Учёт комиссий: <b>" + (t.pnl_complete ? "полный" : "неполный") + "</b>\n\n" +
         "<i>Это P&amp;L, учтённый для позиции самого бота, а не доходность всего биржевого аккаунта.</i>";
+    } else if (command === "/engine") {
+      const health = await env.PYTHON_ENGINE.health();
+      reply = "<b>◈ PYTHON ENGINE</b>\n\n" +
+        "Статус: <b>" + (health.ready === true ? "🟢 READY" : "🔴 UNAVAILABLE") + "</b>\n" +
+        "Движок: <b>" + htmlEscape(health.engine ?? "—") + "</b>\n" +
+        "Стратегия: <b>" + htmlEscape(health.strategy ?? "—") + "</b>\n" +
+        "Режим: <b>Demo only</b>";
+    } else if (command === "/risk") {
+      const state:any = await controller.status();
+      const trading:any = state.trading ?? {};
+      reply = "<b>◈ RISK &amp; SAFETY REPORT</b>\n\n" +
+        "Контроль безопасности: <b>" + (state.reconciliation_hold ? "⛔ HOLD" : "🟢 CLEAR") + "</b>\n" +
+        "Статус бота: <b>" + htmlEscape(state.status ?? "unknown") + "</b>\n" +
+        "Инструмент: <b>" + htmlEscape(state.symbol ?? "—") + "</b>\n" +
+        "Размер входа: <b>" + htmlEscape(state.order_notional_usdt ?? "—") + " USDT</b>\n" +
+        "Позиция бота: <b>" + htmlEscape(trading.position_qty ?? "0") + "</b>\n" +
+        "Учёт P&amp;L: <b>" + (trading.pnl_complete ? "полный" : "неполный") + "</b>" +
+        (state.last_error ? "\n\n⚠️ <b>Последняя ошибка:</b> " + htmlEscape(state.last_error) : "");
+    } else if (command === "/report") {
+      const [state,journal,engine] = await Promise.all([
+        controller.status(), controller.journal(50), env.PYTHON_ENGINE.health()
+      ]);
+      let account:any = null;
+      try { account = await telegramAccount(env); } catch {}
+      const trading:any = state.trading ?? {};
+      const acct:any = account?.account ?? {};
+      const fills = Array.isArray(journal.fills) ? journal.fills : [];
+      const orders = Array.isArray(account?.openOrders) ? account.openOrders : [];
+      const positions = Array.isArray(account?.positions) ? account.positions.filter((p:any)=>Number(p.size ?? 0)>0) : [];
+      const age = Number(state.last_tick_at ?? 0) > 0 ? Math.max(0,Math.floor((Date.now()-Number(state.last_tick_at))/1000)) + " сек. назад" : "нет данных";
+      const total = Number(trading.total_pnl_quote ?? 0);
+      reply = "<b>╔══ ПОЛНЫЙ ОТЧЁТ БОТА ══╗</b>\n" +
+        (state.running ? "🟢" : "⚪") + " Состояние: <b>" + htmlEscape(state.status ?? "unknown") + "</b>\n" +
+        "Биржа: <b>" + (account ? "Bybit Demo" : "не подключена / недоступна") + "</b>\n" +
+        "Python engine: <b>" + (engine.ready === true ? "READY" : "UNAVAILABLE") + "</b>\n\n" +
+        "<b>СТРАТЕГИЯ</b>\n" +
+        "Алгоритм: SMA(5/20) · Spot\n" +
+        "Пара: <b>" + htmlEscape(state.symbol ?? "—") + "</b>\n" +
+        "Размер входа: <b>" + htmlEscape(state.order_notional_usdt ?? "—") + " USDT</b>\n" +
+        "Последний цикл: <b>" + age + "</b>\n\n" +
+        "<b>ФИНАНСЫ БОТА</b>\n" +
+        "Реализованный P&amp;L: <b>" + telegramMoney(trading.realized_pnl_quote) + " USDT</b>\n" +
+        "Нереализованный P&amp;L: <b>" + telegramMoney(trading.unrealized_pnl_quote) + " USDT</b>\n" +
+        (total >= 0 ? "📈" : "📉") + " Общий P&amp;L: <b>" + telegramMoney(total) + " USDT</b>\n" +
+        "Комиссии учтены: <b>" + (trading.pnl_complete ? "да" : "не полностью") + "</b>\n" +
+        "Позиция бота: <b>" + htmlEscape(trading.position_qty ?? "0") + "</b>\n\n" +
+        "<b>БИРЖЕВОЙ АККАУНТ</b>\n" +
+        "Equity: <b>" + (account ? telegramMoney(acct.totalEquity) + " USDT" : "—") + "</b>\n" +
+        "Баланс кошелька: <b>" + (account ? telegramMoney(acct.totalWalletBalance) + " USDT" : "—") + "</b>\n" +
+        "Открытых позиций: <b>" + positions.length + "</b>\n" +
+        "Открытых ордеров: <b>" + orders.length + "</b>\n\n" +
+        "<b>КОНТРОЛЬ</b>\n" +
+        "Reconciliation: <b>" + (state.reconciliation_hold ? "⛔ HOLD" : "🟢 CLEAR") + "</b>\n" +
+        "Записей исполнений в журнале: <b>" + fills.length + "</b>\n" +
+        "Последний цикл: <b>" + age + "</b>" +
+        (state.last_error ? "\n\n⚠️ <b>Последняя ошибка:</b> " + htmlEscape(state.last_error) : "") +
+        "\n\n<i>Отчёт собран из текущего состояния контроллера и Bybit Demo. Исторический P&amp;L всего аккаунта не подменяется данными бота.</i>";
+    } else if (command === "/trades") {
+      const journal:any = await controller.journal(12);
+      const fills = journal.fills ?? [];
+      reply = "<b>◈ ПОСЛЕДНИЕ ИСПОЛНЕНИЯ</b>\n\n" + (fills.length ?
+        fills.slice(0,12).map((f:any)=>"• <b>"+htmlEscape(f.symbol ?? "—")+"</b> "+htmlEscape(f.side ?? "—")+
+          "\n  Количество: "+htmlEscape(f.quantity ?? f.exec_qty ?? "—")+
+          "\n  Цена: "+htmlEscape(f.price ?? f.exec_price ?? "—")+
+          "\n  Время: "+htmlEscape(f.exec_time ?? f.created_at ?? "—")).join("\n\n") :
+        "Исполнений в журнале пока нет.");
     } else if (command === "/reconcile") {
       const state = await controller.reconcile();
       reply = "🔄 <b>Сверка завершена</b>\n\nСтатус: <b>" + htmlEscape(state.status) + "</b>\n" +
