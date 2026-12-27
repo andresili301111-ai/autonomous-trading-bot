@@ -105,7 +105,9 @@ function renderWorkspace(email: string) {
           <footer class="page-footer"><span>AUTONOMOUS TRADING WORKSPACE</span><span>PRIVATE INSTANCE <i>·</i> DEMO ENVIRONMENT</span></footer>
         </main>
       </div>
-    </main>`; = document.querySelector<HTMLElement>("#bot-status")!;
+    </main>`;
+
+  const botStatus = document.querySelector<HTMLElement>("#bot-status")!;
   const dot = document.querySelector<HTMLElement>("#status-dot")!;
   const notice = document.querySelector<HTMLElement>("#notice")!;
   const exchangeStatus = document.querySelector<HTMLElement>("#exchange-status")!;
