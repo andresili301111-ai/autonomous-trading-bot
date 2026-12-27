@@ -1,16 +1,16 @@
 """Strategy/ML proposals and risk-issued execution authorizations."""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from enum import StrEnum
+from enum import Enum
 from uuid import UUID, uuid4
 
 from autotrader.contracts import Side
 
 
-class AccountMode(StrEnum):
+class AccountMode(str, Enum):
     DEMO = "demo"
 
 
@@ -23,7 +23,7 @@ class SignalProposal:
     model_id: str
     feature_timestamp: datetime
     rationale: str
-    proposal_id: UUID = uuid4()
+    proposal_id: UUID = field(default_factory=uuid4)
 
     def __post_init__(self) -> None:
         if not self.instrument_id.strip() or not self.model_id.strip():
@@ -34,11 +34,13 @@ class SignalProposal:
             raise ValueError("confidence must be between 0 and 1")
         if self.feature_timestamp.tzinfo is None or self.feature_timestamp.utcoffset() is None:
             raise ValueError("feature_timestamp must be timezone-aware")
+        if not self.rationale.strip():
+            raise ValueError("rationale is required")
 
 
 @dataclass(frozen=True, slots=True)
 class ExecutionAuthorization:
-    """Only this risk-issued capability may cross into the execution coordinator."""
+    """Short-lived Demo-scoped decision produced only after risk evaluation."""
 
     proposal_id: UUID
     instrument_id: str
@@ -51,7 +53,9 @@ class ExecutionAuthorization:
     risk_policy_version: str
 
     def __post_init__(self) -> None:
-        if self.approved_quantity <= 0 or not self.approved_quantity.is_finite():
+        if self.account_mode is not AccountMode.DEMO:
+            raise ValueError("only Demo authorizations are supported")
+        if not self.approved_quantity.is_finite() or self.approved_quantity <= 0:
             raise ValueError("approved_quantity must be finite and positive")
         if self.expires_at <= self.issued_at:
             raise ValueError("authorization must expire after issuance")
@@ -65,6 +69,4 @@ class ExecutionAuthorization:
         if ttl_seconds < 1:
             raise ValueError("ttl_seconds must be positive")
         return cls(proposal.proposal_id, proposal.instrument_id, proposal.side, quantity,
-                   AccountMode.DEMO, now, now.replace(microsecond=now.microsecond) +
-                   __import__("datetime").timedelta(seconds=ttl_seconds), uuid4(), policy_version)
-
+                   AccountMode.DEMO, now, now + timedelta(seconds=ttl_seconds), uuid4(), policy_version)
