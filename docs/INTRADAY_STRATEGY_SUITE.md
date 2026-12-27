@@ -33,8 +33,10 @@ any future code reuse or distribution.
 
 - Signal timeframe: 15-minute completed candles.
 - Regime confirmation: 1-hour completed candles.
-- Maximum planned holding time: 12 bars (3 hours); individual strategies may
-  use a shorter limit.
+- Research proposal holding-time cap: at most 12 bars (3 hours); individual
+  strategies may use a shorter cap. This is metadata only in this PR: the
+  deployed Cloudflare Spot executor does not yet enforce a time-based market
+  exit, so these proposals must not be enabled for unattended execution yet.
 - No scalping and no multi-day swing positions in this suite.
 - Spot: long entries only. Futures: long and short proposals.
 - A signal is generated after candle close. Execution must occur no earlier
