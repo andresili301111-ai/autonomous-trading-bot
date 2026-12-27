@@ -249,7 +249,7 @@ class NativeCCXTMarketDataPort:
             except self._asyncio.CancelledError:
                 cancelled = True
                 raise
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - forward provider failures to the stream consumer
                 await queue.put(error)
             finally:
                 if not cancelled:
