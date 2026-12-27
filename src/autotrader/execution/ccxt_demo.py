@@ -138,7 +138,10 @@ class CCXTDemoExecutionAdapter:
         raw = markets.get(symbol)
         if not isinstance(raw, Mapping):
             raise LookupError(f"market metadata is unavailable for {symbol}")
-        if raw.get(self.market_type) is not True:
+        market_flag = raw.get(self.market_type)
+        if not isinstance(market_flag, bool):
+            raise TypeError(f"{symbol} has no boolean {self.market_type} market flag")
+        if not market_flag:
             raise ValueError(f"{symbol} is not a {self.market_type} market on this adapter")
         return self.market_adapter._market_record(symbol, raw)
 
@@ -261,7 +264,7 @@ class CCXTDemoExecutionAdapter:
     async def submit(self, authorization: ExecutionAuthorization) -> str:
         try:
             amount, order_price, params = await self._prepare_order(authorization)
-        except Exception as error:  # noqa: BLE001 - no create_order request has been sent yet.
+        except Exception as error:
             raise OrderNotSubmitted(
                 f"Demo order was not submitted: {type(error).__name__}"
             ) from error
@@ -275,7 +278,7 @@ class CCXTDemoExecutionAdapter:
                 format(order_price, "f") if order_price is not None else None,
                 params,
             )
-        except Exception as error:  # noqa: BLE001 - unclassified errors may have an unknown venue outcome.
+        except Exception as error:
             definitive_names = {
                 "InvalidOrder",
                 "InsufficientFunds",
