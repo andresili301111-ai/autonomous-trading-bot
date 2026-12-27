@@ -271,3 +271,25 @@ def test_lifecycle_startup_failure_rolls_back_only_completed_hooks_once() -> Non
 
     asyncio.run(scenario())
     assert calls == ["start-a", "start-b", "stop-a"]
+
+
+
+def test_event_bus_close_releases_publishers_waiting_on_full_queue() -> None:
+    async def scenario() -> None:
+        bus = EventBus(maxsize=1)
+        first = EventEnvelope(EventType.MARKET_DATA, "test", {"n": 1})
+        second = EventEnvelope(EventType.MARKET_DATA, "test", {"n": 2})
+        await bus.publish(first)
+        blocked_publisher = asyncio.create_task(bus.publish(second))
+        await asyncio.sleep(0)
+        assert not blocked_publisher.done()
+
+        bus.close()
+        with pytest.raises(RuntimeError, match="event bus is closed"):
+            await asyncio.wait_for(blocked_publisher, timeout=1)
+
+        consumer = bus.consume()
+        assert (await anext(consumer)).event_id == first.event_id
+        await consumer.aclose()
+
+    asyncio.run(scenario())
