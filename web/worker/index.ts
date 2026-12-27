@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders } from "./order_safety.ts";
 import { hasSpotTradePermission } from "./demo_capabilities.ts";
+import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -43,14 +44,8 @@ function b64(bytes: Uint8Array): string {
   return btoa(s).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 function unb64(s: string): Uint8Array {
-  // Accept both 32-byte hex secrets and unpadded base64url secrets.
-  // Hex is convenient to generate with: openssl rand -hex 32.
-  if (/^[0-9a-fA-F]{64}$/.test(s)) {
-    return Uint8Array.from(s.match(/.{2}/g)!, pair => Number.parseInt(pair, 16));
-  }
-  const normalized = s.replace(/-/g, "+").replace(/_/g, "/");
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) throw new Error("demo_credentials_encryption_key_invalid");
-  return Uint8Array.from(atob(normalized + "=".repeat((4 - normalized.length % 4) % 4)), c => c.charCodeAt(0));
+  const v = s.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(v + "=".repeat((4 - v.length % 4) % 4)), c => c.charCodeAt(0));
 }
 async function mac(secret: string, value: string): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -153,7 +148,7 @@ async function ownerKey(env: Env): Promise<string> {
 async function encryptionKey(env: Env): Promise<CryptoKey> {
   const encoded = env.DEMO_CREDENTIALS_ENCRYPTION_KEY;
   if (!encoded) throw new Error("demo_credentials_encryption_not_configured");
-  const raw = unb64(encoded);
+  const raw = decodeEncryptionKeyBytes(encoded);
   if (raw.length !== 32) throw new Error("demo_credentials_encryption_key_invalid");
   return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
