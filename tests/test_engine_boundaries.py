@@ -327,3 +327,96 @@ def test_execution_keeps_proposal_reserved_after_ambiguous_adapter_failure() -> 
         asyncio.run(coordinator.submit(first))
     with pytest.raises(ValueError, match="unknown outcome"):
         asyncio.run(coordinator.submit(second))
+
+
+
+def test_pipeline_halts_after_ambiguous_submission_until_reconciliation_is_confirmed() -> None:
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        def __init__(self):
+            self.submissions = 0
+        async def submit(self, authorization):
+            self.submissions += 1
+            if self.submissions == 1:
+                raise TimeoutError("venue response timed out")
+            return "demo-order-reconciled"
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        adapter = DemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+        )
+        with pytest.raises(ReconciliationRequiredError, match="outcome is unknown"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert adapter.submissions == 1
+
+        pipeline.confirm_reconciled()
+        outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert outcomes[0].approved
+        assert adapter.submissions == 2
+        bus.close()
+
+    asyncio.run(scenario())
+
+
+def test_pipeline_halts_if_acknowledgement_cannot_be_persisted() -> None:
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        def __init__(self):
+            self.submissions = 0
+        async def submit(self, authorization):
+            self.submissions += 1
+            return "venue-order-ack-failed"
+
+    class FailingEventStore:
+        def __init__(self):
+            self.count = 0
+        def append(self, event):
+            self.count += 1
+            if event.event_type is EventType.ORDER_ACKNOWLEDGED:
+                raise OSError("database unavailable")
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        adapter = DemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+            event_store=FailingEventStore(),
+        )
+        with pytest.raises(ReconciliationRequiredError, match="order was submitted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert adapter.submissions == 1
+        assert pipeline._reconciliation_required
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert adapter.submissions == 1
+        bus.close()
+
+    asyncio.run(scenario())
