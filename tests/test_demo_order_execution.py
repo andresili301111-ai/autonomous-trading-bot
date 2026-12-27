@@ -640,13 +640,13 @@ async def test_reconciliation_updates_known_order_fill_totals_when_order_is_not_
     assert order.status == "partially_filled"
     assert order.quantity == Decimal("0.1")
     assert order.filled_quantity == Decimal("0.04")
-    assert order.average_price == Decimal("99")
+    assert order.average_price == Decimal(99)
     assert len(store.list_fills()) == 1
 
     # Repeated reconciliation is idempotent and keeps the same aggregate.
     await lifecycle.reconcile()
     order = store.list_orders()[0]
     assert order.filled_quantity == Decimal("0.04")
-    assert order.average_price == Decimal("99")
+    assert order.average_price == Decimal(99)
     assert len(store.list_fills()) == 1
     store.close()
