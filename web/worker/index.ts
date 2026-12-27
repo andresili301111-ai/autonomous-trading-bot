@@ -1633,6 +1633,10 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   try {
     let reply = "";
     if (command === "/start" || command === "/help") {
+      // Do not rely on the next cron tick: Telegram must deliver callback_query
+      // updates before any inline keyboard buttons can work.
+      const webhook = await ensureTelegramWebhook(env);
+      if (!webhook?.configured) throw new Error("telegram_webhook_not_configured");
       await syncTelegramMenu(env,chatId);
       reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
         "🟢 Доступ: только владелец\n🧪 Режим: Bybit Demo\n\n" +
