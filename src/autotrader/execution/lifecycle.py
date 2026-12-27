@@ -10,6 +10,7 @@ from uuid import uuid4
 from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.signals import AccountMode, ExecutionAuthorization
 from autotrader.execution.coordinator import ExecutionCoordinator
+from autotrader.execution.errors import DefinitiveDemoOrderRejection, ExecutionRejected
 from autotrader.persistence.models import FillRecord, OrderRecord, PositionRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
 
