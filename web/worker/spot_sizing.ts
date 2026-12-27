@@ -27,3 +27,16 @@ export function sizeSpotLimitQtyAtAsk(
   if (notional < minNotionalUnits || notional > approvedQuoteUnits) return 0n;
   return quantity;
 }
+
+/**
+ * A Spot limit entry with attached market TP/SL must fit both the limit
+ * entry cap and the contingent market-exit cap published by Bybit.
+ * Missing either cap is not a trustworthy basis for submitting the order.
+ */
+export function maxSpotEntryQtyWithMarketProtection(
+  maxLimitQtyUnits: bigint,
+  maxMarketQtyUnits: bigint
+): bigint {
+  if (maxLimitQtyUnits <= 0n || maxMarketQtyUnits <= 0n) return 0n;
+  return maxLimitQtyUnits < maxMarketQtyUnits ? maxLimitQtyUnits : maxMarketQtyUnits;
+}

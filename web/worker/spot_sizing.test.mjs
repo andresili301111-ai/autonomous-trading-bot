@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
+import { maxSpotEntryQtyWithMarketProtection, sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 
 const SCALE = 10n ** 18n;
 function units(value) {
@@ -43,4 +43,14 @@ test("enforces exchange maximum quantity", () => {
 test("fails closed for invalid sizing inputs", () => {
   assert.equal(sizeSpotLimitQtyAtAsk(units("10"), 0n, units("0.001"), 0n, 0n), 0n);
   assert.equal(sizeSpotLimitQtyAtAsk(units("10"), units("100"), 0n, 0n, 0n), 0n);
+});
+
+test("caps protected Spot limit entry by the smaller market TP/SL exit limit", () => {
+  assert.equal(maxSpotEntryQtyWithMarketProtection(units("1"), units("0.5")), units("0.5"));
+  assert.equal(maxSpotEntryQtyWithMarketProtection(units("0.25"), units("0.5")), units("0.25"));
+});
+
+test("fails closed when either Bybit order-type quantity cap is unavailable", () => {
+  assert.equal(maxSpotEntryQtyWithMarketProtection(units("1"), 0n), 0n);
+  assert.equal(maxSpotEntryQtyWithMarketProtection(0n, units("1")), 0n);
 });
