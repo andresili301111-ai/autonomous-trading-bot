@@ -551,3 +551,57 @@ def test_pipeline_distinguishes_definite_rejection_from_unknown_order_outcome():
         bus.close()
 
     asyncio.run(scenario())
+
+
+
+def test_pipeline_halts_after_ambiguous_cancel_response():
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class CancelTimeoutAdapter:
+        account_mode = AccountMode.DEMO
+
+        def __init__(self):
+            self.reconcile_calls = 0
+
+        async def submit(self, authorization):
+            return "demo-order"
+
+        async def cancel_order(self, venue_order_id, instrument_id):
+            raise TimeoutError("cancel response timed out")
+
+        async def reconcile(self):
+            self.reconcile_calls += 1
+            if self.reconcile_calls == 1:
+                return {"complete": True, "history_complete": True,
+                        "open_orders": (), "positions": (), "recent_fills": ()}
+            return {"complete": False, "history_complete": False,
+                    "open_orders": (), "positions": (),
+                    "reason": "cancelled order history not confirmed"}
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(CancelTimeoutAdapter()),
+            events=bus,
+        )
+        await pipeline.reconcile()
+        with pytest.raises(ReconciliationRequiredError, match="cancel outcome is unknown"):
+            await pipeline.cancel_order("demo-order", "BTC/USDT")
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        consumer = bus.consume()
+        emitted = [await anext(consumer) for _ in range(3)]
+        assert emitted[-1].event_type is EventType.ORDER_CANCEL_UNKNOWN
+        await consumer.aclose()
+        bus.close()
+
+    asyncio.run(scenario())
