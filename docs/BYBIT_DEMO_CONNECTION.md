@@ -12,7 +12,7 @@ The current Cloudflare execution slice is documented in [CLOUDFLARE_DEMO_ENGINE.
 
 Current limits: Spot only, one USDT-quoted symbol, one-minute SMA(5/20) entry, 25 USDT maximum per order, 100 USDT per position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown, 2% stop-loss and 4% take-profit. Futures and trained ML are not enabled.
 
-Start is a user action in the PWA. Stop prevents new entries and cancels pending entry orders, but deliberately leaves protective OCO orders active for an existing position. If the exchange state cannot be reconciled, the controller enters a safety hold and will not submit another order.
+Start is a user action in the PWA. Stop prevents new entries and cancels pending entry orders, but deliberately leaves protective OCO orders active for an existing position. If the exchange state cannot be reconciled, the controller enters a safety hold and will not submit another order. Credential replacement or disconnect is blocked while the bot is running, a position exists, an order/fill is unresolved, or protective OCO orders remain active.
 
 ## Permissions and credentials
 
