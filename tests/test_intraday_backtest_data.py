@@ -81,7 +81,7 @@ def test_binance_klines_are_converted_to_close_timestamp_bars() -> None:
     assert len(bars) == 2
     assert bars[0].close == Decimal(101)
     assert bars[0].volume == Decimal("12.5")
-    assert int(bars[0].timestamp.timestamp() * 1000) == start_ms + interval_ms - 1
+    assert round(bars[0].timestamp.timestamp() * 1000) == start_ms + interval_ms - 1
     runner.validate_contiguous(bars, "15")
 
 
