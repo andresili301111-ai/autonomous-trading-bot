@@ -287,6 +287,7 @@ function renderWorkspace(email: string) {
     if (!confirmed) return;
     testOrderButton.disabled = true;
     notice.textContent = "Queueing one explicitly confirmed Bybit Demo test entry…";
+    let queuedMessage = "";
     try {
       const response = await fetch("/api/bot/test-order",{
         method:"POST",credentials:"same-origin",cache:"no-store",
@@ -294,13 +295,14 @@ function renderWorkspace(email: string) {
       });
       const result = await response.json() as {error?:string;queued?:boolean;symbol?:string;order_notional_usdt?:string};
       if (!response.ok) throw new Error(result.error ?? "demo_test_order_failed");
-      notice.textContent = "One Demo test entry queued for " + String(result.symbol ?? symbol) +
+      queuedMessage = "One Demo test entry queued for " + String(result.symbol ?? symbol) +
         " (configured cap " + String(result.order_notional_usdt ?? budget) +
         " USDT). It will pass the normal risk gates on the next engine tick. Check Order Lifecycle for accepted/rejected/filled status.";
+      await checkStatus();
       await loadBotData();
+      notice.textContent = queuedMessage;
     } catch(error) {
       notice.textContent = error instanceof Error ? error.message : "Could not queue the Demo test order.";
-    } finally {
       await checkStatus();
     }
   });
