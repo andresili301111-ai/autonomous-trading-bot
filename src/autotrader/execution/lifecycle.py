@@ -114,7 +114,7 @@ class DemoOrderLifecycle:
             trade_id = str(trade["id"])
             timestamp = trade.get("timestamp")
             if not isinstance(timestamp, int) or isinstance(timestamp, bool):
-                raise ValueError("trade timestamp is required for durable fill history")
+                raise TypeError("trade timestamp must be an integer millisecond value")
             occurred_at = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
             fee = _decimal(trade.get("fee") or "0", "trade.fee")
             record = FillRecord(
