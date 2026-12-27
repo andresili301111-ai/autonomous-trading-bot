@@ -19,7 +19,11 @@ def test_stoploss_guard_blocks_only_new_entries_for_pair():
     blocked = manager.evaluate_entry("BTC/USDT", now=NOW, closed_trades=history)
     allowed = manager.evaluate_entry("ETH/USDT", now=NOW, closed_trades=history)
     assert not blocked.allowed
-    assert blocked.locked_until == NOW + timedelta(hours=3)
+    assert blocked.locked_until == NOW + timedelta(hours=1)
+    expired = manager.evaluate_entry(
+        "BTC/USDT", now=NOW + timedelta(hours=1), closed_trades=history
+    )
+    assert expired.allowed
     assert "stoploss guard" in blocked.reasons[0]
     assert allowed.allowed
 
