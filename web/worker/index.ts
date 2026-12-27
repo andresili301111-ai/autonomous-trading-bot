@@ -653,6 +653,7 @@ export class BotController extends DurableObject<Env> {
   private async reconcileOrders(credentials: DemoCredentials): Promise<void> {
     const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') ORDER BY created_at ASC");
     for (const order of active) await this.reconcileOrder(credentials, order.client_order_id);
+    await this.reconcileProtectionOrders(credentials);
   }
   private async reconcileOrder(credentials: DemoCredentials, clientOrderId: string): Promise<void> {
     const local = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
@@ -680,22 +681,145 @@ export class BotController extends DurableObject<Env> {
     };
     const venueStatus = String(order.orderStatus ?? "unknown");
     const localStatus = statusMap[venueStatus] ?? "unknown";
-    this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,stop_loss=? WHERE client_order_id=?",
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,stop_loss=?,take_profit=? WHERE client_order_id=?",
       String(order.orderId ?? local.order_id ?? ""), localStatus, String(order.cumExecQty ?? "0"),
-      String(order.avgPrice ?? ""), Date.now(), String(order.stopLoss ?? local.stop_loss ?? ""), clientOrderId);
+      String(order.avgPrice ?? ""), Date.now(), String(order.stopLoss ?? local.stop_loss ?? ""), String(order.takeProfit ?? local.take_profit ?? ""), clientOrderId);
     const executions = await bybitGet(credentials, "/v5/execution/list", {
       category:"spot", orderLinkId:clientOrderId, limit:"100"
     });
     const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
     for (const fill of fills) this.persistFill(local, fill);
     const filled = Number(order.cumExecQty ?? 0);
-    if (local.side === "Buy" && filled > 0 && Number(order.stopLoss ?? 0) <= 0) {
-      this.hold("A filled Spot entry has no exchange-confirmed attached Stop Loss");
-      return;
+    if (local.side === "Buy" && filled > 0) {
+      if (Number(order.stopLoss ?? local.stop_loss ?? 0) <= 0 || Number(order.takeProfit ?? local.take_profit ?? 0) <= 0) {
+        this.hold("A filled Spot entry has no exchange-confirmed attached TP/SL bracket");
+        return;
+      }
+      await this.ensureProtectionOrders(credentials, local, order);
     }
     this.log("order_reconciled", "Order state refreshed from Bybit Demo", {
       client_order_id:clientOrderId, venue_status:venueStatus, filled:String(order.cumExecQty ?? "0")
     });
+  }
+  private async ensureProtectionOrders(credentials: DemoCredentials, parent: BotOrderRow, venueOrder: any): Promise<void> {
+    const current = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
+    let known: string[] = [];
+    try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
+    if (known.length) return;
+    const response = await bybitGet(credentials, "/v5/order/realtime", {
+      category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
+    });
+    const candidates = Array.isArray(response.result?.list) ? response.result.list.filter((item:any) => {
+      const created = Number(item.createdTime ?? item.updatedTime ?? 0);
+      const qty = Number(item.qty ?? 0);
+      return item.side === "Sell" && qty > 0 &&
+        (!created || created >= parent.created_at - 10_000) &&
+        qty <= Number(venueOrder.cumExecQty ?? parent.quantity) + 1e-8;
+    }) : [];
+    const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
+    const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
+    const closeEnough = (value:number, expected:number) => Number.isFinite(value) && Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
+    const hasStop = candidates.some((item:any) =>
+      closeEnough(Number(item.triggerPrice ?? 0), stopPrice) ||
+      closeEnough(Number(item.stopLoss ?? 0), stopPrice));
+    const hasTake = candidates.some((item:any) =>
+      closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
+      closeEnough(Number(item.takeProfit ?? 0), takePrice));
+    const ids = Array.from(new Set(candidates.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
+    if (hasStop && hasTake && ids.length > 0) {
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
+        JSON.stringify(ids), Date.now(), parent.client_order_id);
+      this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed", {
+        client_order_id:parent.client_order_id, protection_order_ids:ids
+      });
+    } else if (Date.now() - parent.created_at > 20_000) {
+      this.hold("Bybit accepted the Spot entry but its attached TP/SL OCO orders could not be verified");
+    }
+  }
+  private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
+    const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_order_ids!='[]'");
+    for (const parent of parents) {
+      let ids: string[] = [];
+      try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
+      if (!ids.length) continue;
+      let allTerminal = true;
+      for (const id of ids) {
+        const realtime = await bybitGet(credentials, "/v5/order/realtime", {
+          category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder"
+        });
+        let child = realtime.result?.list?.[0] ?? null;
+        if (!child) {
+          const history = await bybitGet(credentials, "/v5/order/history", {
+            category:"spot", symbol:parent.symbol, orderId:id, orderFilter:"tpslOrder", limit:"10"
+          });
+          child = history.result?.list?.[0] ?? null;
+        }
+        if (!child) {
+          this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
+          return;
+        }
+        const executions = await bybitGet(credentials, "/v5/execution/list", {
+          category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
+        });
+        const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
+        for (const fill of fills) this.persistFill(parent, fill);
+        const status = String(child.orderStatus ?? "unknown");
+        if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
+      }
+      if (allTerminal) {
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
+          Date.now(), parent.client_order_id);
+        if (Number(this.accounting().net_qty) > 1e-10) {
+          this.hold("Spot TP/SL OCO orders are terminal while bot-owned inventory remains; manual review required");
+          return;
+        }
+        this.log("protection_closed", "Spot TP/SL OCO completed and bot-owned inventory reconciled", {
+          client_order_id:parent.client_order_id
+        });
+      }
+    }
+  }
+  private async cancelProtectionForPosition(credentials: DemoCredentials, symbol: string): Promise<boolean> {
+    await this.reconcileProtectionOrders(credentials);
+    if (Number(this.accounting().net_qty) <= 1e-10) return false;
+    const parent = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND symbol=? AND protection_order_ids!='[]' ORDER BY created_at DESC LIMIT 1", symbol)[0];
+    if (!parent) {
+      this.hold("Cannot exit a bot-owned Spot position because its protective OCO identifiers are missing");
+      return false;
+    }
+    let ids: string[] = [];
+    try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
+    if (!ids.length) {
+      this.hold("Protective OCO order identifiers are invalid");
+      return false;
+    }
+    for (const id of ids) {
+      try {
+        await bybitPost(credentials, "/v5/order/cancel", {
+          category:"spot", symbol, orderId:id, orderFilter:"tpslOrder"
+        });
+      } catch {
+        // A triggered OCO leg may already be terminal; the history check below decides.
+      }
+      const history = await bybitGet(credentials, "/v5/order/history", {
+        category:"spot", symbol, orderId:id, orderFilter:"tpslOrder", limit:"10"
+      });
+      const child = history.result?.list?.[0] ?? null;
+      const status = String(child?.orderStatus ?? "");
+      if (!child || !["Cancelled","Deactivated","Filled","Rejected","PartiallyFilledCanceled"].includes(status)) {
+        this.hold("Could not confirm cancellation of the protective Spot OCO order before exit");
+        return false;
+      }
+      const executions = await bybitGet(credentials, "/v5/execution/list", {
+        category:"spot", symbol, orderId:id, limit:"100"
+      });
+      const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
+      for (const fill of fills) this.persistFill(parent, fill);
+    }
+    if (Number(this.accounting().net_qty) <= 1e-10) return false;
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
+      Date.now(), parent.client_order_id);
+    return true;
   }
   private persistFill(local: BotOrderRow, fill: any): void {
     const execId = String(fill.execId ?? "");
