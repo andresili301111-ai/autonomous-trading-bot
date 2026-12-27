@@ -318,7 +318,7 @@ async function bybitGetAll(credentials: DemoCredentials, path: string, params: R
   throw new Error("Bybit execution history exceeded the safe pagination limit");
 }
 async function bybitFindProtectionOrder(credentials: DemoCredentials, symbol: string, orderId: string): Promise<any | null> {
-  for (const filter of ["OcoOrder", "tpslOrder"]) {
+  for (const filter of ["OcoOrder", "tpslOrder", "StopOrder"]) {
     const realtime = await bybitGet(credentials, "/v5/order/realtime", {
       category:"spot", symbol, orderId, orderFilter:filter
     });
@@ -471,10 +471,11 @@ export class BotController extends DurableObject<Env> {
     if (!canChangeSymbol(state.symbol, symbol, netQtyBeforeStart, pendingProtection)) {
       throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
     }
-    const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
+    const [normalOrders, tpslOrders, ocoOrders, stopOrders] = await Promise.all([
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"})
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"StopOrder",limit:"50"})
     ]);
     const managedOrderIds = new Set<string>();
     for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
@@ -485,7 +486,7 @@ export class BotController extends DurableObject<Env> {
     for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
       try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
-    const protectionOrders = [...tpslOrders, ...ocoOrders];
+    const protectionOrders = [...tpslOrders, ...ocoOrders, ...stopOrders];
     if (hasForeignOpenOrders(normalOrders, protectionOrders, managedOrderIds, managedProtectionIds)) {
       throw new Error("Close unrelated open Spot orders across the Demo account before starting the bot");
     }
@@ -891,10 +892,11 @@ export class BotController extends DurableObject<Env> {
     this.log("order_reconciled", "Bybit Demo order state and fills reconciled", {client_order_id:clientOrderId,status:mapped,filled_quantity:String(order.cumExecQty ?? "0")});
   }
   private async assertNoForeignOrders(credentials: DemoCredentials): Promise<boolean> {
-    const [normal, tpsl, oco] = await Promise.all([
+    const [normal, tpsl, oco, stop] = await Promise.all([
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"})
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"}),
+      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"StopOrder",limit:"50"})
     ]);
     const managedOrderIds = new Set<string>();
     for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
@@ -905,7 +907,7 @@ export class BotController extends DurableObject<Env> {
     for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
       try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
-    if (hasForeignOpenOrders(normal, [...tpsl,...oco], managedOrderIds, managedProtectionIds)) {
+    if (hasForeignOpenOrders(normal, [...tpsl,...oco,...stop], managedOrderIds, managedProtectionIds)) {
       this.hold("An unmanaged Spot order appeared on the Demo account, including another symbol; automatic trading paused");
       return false;
     }
