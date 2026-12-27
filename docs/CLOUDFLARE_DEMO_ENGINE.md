@@ -12,7 +12,8 @@
 
 - One Spot symbol at a time, USDT-quoted; default BTCUSDT.
 - 1-minute closed candles, SMA(5)/SMA(20) bullish crossover for entries.
-- Entries are Spot Limit IOC orders with exchange-side paired Take Profit / Stop Loss OCO: 4% take-profit and 2% stop-loss from the reference price.
+- Entries are Spot Limit IOC orders sized from the executable best ask, not the last-traded price. The ask must be within 0.25% of the latest traded price.
+- Exchange-side paired Take Profit / Stop Loss OCO is attached to the entry: 2% stop-loss and 4% take-profit measured from the executable entry ask.
 - A bearish SMA crossover does not issue an unprotected market sell. The open position is exited by the exchange-managed OCO bracket. The next entry is blocked until OCO child orders and actual fills reconcile.
 - No Futures, leverage, shorting, Live account or cross-exchange routing.
 
@@ -39,7 +40,9 @@ Limits are operator-owned in the Python engine. UI configuration can lower the o
 - Parent order states and executions are reconciled. Execution records are deduplicated by `execId`.
 - Attached TP/SL child order IDs are discovered and stored. If the OCO pair cannot be confirmed, new entries are disabled.
 - If an OCO leg fills, actual execution records update inventory, weighted-average cost basis, realized PnL and fee totals by currency. The OCO sibling must reach a terminal state before the next entry.
-- If an unrelated manual order appears on the managed symbol, the bot enters a safety hold.
+- Unmanaged Spot orders are checked account-wide across normal, TP/SL, OCO and conditional order filters. An unrelated manual order on any symbol enters a safety hold.
+- Parent fills must be fully represented by persisted unique execution IDs before another entry is considered.
+- Pending/active/closed protection state is durable. Both OCO legs are reconciled from realtime and history, including terminal children; partial exits must leave protective order quantity equal to remaining bot-owned inventory within the venue lot step.
 - Start/Stop, cancel, manual reconciliation, credential rotation and final order submission are serialized. Generation checks prevent a stale market-data tick from submitting after Stop/restart.
 - Stop disables new entries and cancels pending bot entry orders. It deliberately leaves active OCO protection in place for any open bot position; a stopped bot continues a read-only reconciliation alarm until the position and child orders are terminal.
 - API key replacement/disconnect is blocked while the bot is running, a position exists, an order/fill is unresolved, or OCO protection is still active.
