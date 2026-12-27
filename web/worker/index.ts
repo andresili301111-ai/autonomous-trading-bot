@@ -568,8 +568,8 @@ export class BotController extends DurableObject<Env> {
             error instanceof Error ? error.message.slice(0,300) : "cancel_failed", Date.now(), order.client_order_id);
         }
       }
-    } else if (active.length) failures++;
-    if (credentials && active.length) {
+    } else if (active.length || Number(this.accounting().net_qty) > 1e-10) failures++;
+    if (credentials) {
       try { await this.reconcileOrders(credentials); } catch { failures++; }
     }
     const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
