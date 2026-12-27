@@ -129,3 +129,19 @@ async def test_public_rest_and_websocket_methods_are_delegated():
     assert (await adapter.fetch_ohlcv("BTC/USDT", "1m"))[0][4] == "1.5"
     assert (await adapter.watch_ticker("BTC/USDT"))["last"] == "100"
     assert (await adapter.watch_order_book("BTC/USDT"))["asks"][0][0] == 101
+
+
+def test_demo_credentials_load_from_environment_without_printing(monkeypatch):
+    monkeypatch.setenv("BYBIT_DEMO_API_KEY", "demo-key")
+    monkeypatch.setenv("BYBIT_DEMO_API_SECRET", "demo-secret")
+    credentials = DemoCredentials.from_env("BYBIT_DEMO")
+    assert credentials.api_key == "demo-key"
+    assert credentials.secret == "demo-secret"
+    assert credentials.password is None
+
+
+def test_demo_credentials_fail_when_environment_is_incomplete(monkeypatch):
+    monkeypatch.delenv("BYBIT_DEMO_API_KEY", raising=False)
+    monkeypatch.delenv("BYBIT_DEMO_API_SECRET", raising=False)
+    with pytest.raises(ValueError, match="missing BYBIT_DEMO_API_KEY"):
+        DemoCredentials.from_env("BYBIT_DEMO")
