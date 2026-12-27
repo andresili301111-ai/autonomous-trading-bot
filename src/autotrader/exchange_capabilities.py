@@ -38,7 +38,7 @@ def create_test_client(
     exchange_id: str,
     *,
     market_type: str = "spot",
-    environment: TradingEnvironment = TradingEnvironment.TESTNET,
+    environment: TradingEnvironment = TradingEnvironment.DEMO,
     exchange_config: Mapping[str, Any] | None = None,
     exchange_factory: Callable[..., Any] | None = None,
 ) -> Any:
@@ -102,6 +102,8 @@ def inspect_capabilities(
     """Read CCXT's capability flags without making any private or trading request."""
     if market_type not in {"spot", "swap", "future"}:
         raise ValueError("market_type must be spot, swap, or future")
+    if not isinstance(environment, TradingEnvironment):
+        raise ValueError("environment must be TESTNET or DEMO")
 
     raw_has = getattr(exchange, "has", {}) or {}
     operations = (
