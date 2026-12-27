@@ -449,3 +449,43 @@ def test_excess_requested_leverage_still_blocks_a_risk_reducing_sell():
     )
     assert not decision.allowed
     assert "requested order leverage" in decision.reason
+
+
+def test_order_lookup_is_not_limited_to_the_recent_500_orders(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'order-lookup.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+    records = [
+        OrderRecord(
+            id=str(uuid4()),
+            venue="bybit",
+            venue_order_id=f"venue-{index}",
+            client_order_id=f"client-{index}",
+            instrument_id="BTC/USDT",
+            side="buy",
+            order_type="limit",
+            status="closed",
+            quantity=Decimal("0.001"),
+            filled_quantity=Decimal("0.001"),
+            updated_at=now + timedelta(seconds=index),
+        )
+        for index in range(501)
+    ]
+    with store._sessions.begin() as session:
+        session.add_all(records)
+
+    # The normal history view is intentionally paginated to the newest 500.
+    assert len(store.list_orders(venue="bybit", limit=500)) == 500
+    assert store.find_order(venue="bybit", venue_order_id="venue-0") is not None
+    assert store.find_order(venue="bybit", client_order_id="client-0") is not None
+    store.close()
+
+
+def test_order_lookup_requires_exactly_one_identity(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'order-lookup-validation.db'}")
+    store.initialize()
+    with pytest.raises(ValueError, match="exactly one"):
+        store.find_order(venue="bybit")
+    with pytest.raises(ValueError, match="exactly one"):
+        store.find_order(venue="bybit", venue_order_id="v1", client_order_id="c1")
+    store.close()
