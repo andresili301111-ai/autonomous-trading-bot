@@ -595,7 +595,10 @@ export class BotController extends DurableObject<Env> {
               error instanceof Error ? error.message.slice(0,300) : "cancel_failed", Date.now(), order.client_order_id);
           }
         }
-      } else if (active.length || decimalUnits(this.accounting().net_qty) > 0n) failures++;
+      } else {
+        const unresolvedProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
+        if (active.length || unresolvedProtection > 0 || decimalUnits(this.accounting().net_qty) > 0n) failures++;
+      }
       if (credentials) {
         try {
           const reconciled = await this.reconcileOrders(credentials);
