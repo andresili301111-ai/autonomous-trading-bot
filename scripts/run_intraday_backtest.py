@@ -360,7 +360,7 @@ def run(args: argparse.Namespace) -> dict:
             source = "binance"
 
     (
-        now_ms, tick_size, quantity_step, minimum_quantity, minimum_notional,
+        _now_ms, tick_size, quantity_step, minimum_quantity, minimum_notional,
         bars_15m, bars_1h,
     ) = data
     if len(bars_15m) < 500 or len(bars_1h) < 54:
@@ -478,12 +478,13 @@ def run(args: argparse.Namespace) -> dict:
             "Historical performance is not a forecast or guarantee of future returns.",
         ],
     }
-    if fallback_reason:
-        report["bybit_fallback_reason"] = fallback_reason
+    if source == "binance":
         report["data_source_note"] = (
             "Binance Spot candles are a proxy for Bybit strategy research, not a "
             "Bybit execution test. Validate shortlisted strategies on Bybit Demo."
         )
+    if fallback_reason:
+        report["bybit_fallback_reason"] = fallback_reason
     return report
 
 
