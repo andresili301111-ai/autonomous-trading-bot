@@ -49,7 +49,7 @@ def test_risk_policy_rejects_live_mode_and_emergency_stop():
 
 def test_risk_policy_enforces_exposure_and_daily_loss():
     policy = PortfolioRiskPolicy(PortfolioRiskLimits())
-    assert not policy.evaluate(proposal("buy", "1"), snapshot()).allowed
+    assert not policy.evaluate(proposal(Side.BUY, "1"), snapshot()).allowed
     loss = snapshot(equity=Decimal(9600))
     assert not policy.evaluate(proposal(), loss).allowed
     assert policy.evaluate(proposal(Side.SELL), snapshot(
