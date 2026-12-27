@@ -342,6 +342,8 @@ class IntradayBacktestEngine:
                             entry_index=index,
                         )
                         trades_today += 1
+                    else:
+                        unfilled_signals += 1
                 except ValueError:
                     # Risk gates, minimum lot sizing and cash constraints reject
                     # the entry. No synthetic order or fill is created.
@@ -402,6 +404,8 @@ class IntradayBacktestEngine:
                     close_price=last.close_price,
                     equity=cash,
                 )
+            if peak_equity > ZERO:
+                max_drawdown = max(max_drawdown, (peak_equity - cash) / peak_equity)
 
         final_equity = cash
         net_profit = final_equity - self.config.initial_equity
