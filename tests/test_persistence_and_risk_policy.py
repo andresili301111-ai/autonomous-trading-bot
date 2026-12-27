@@ -396,3 +396,15 @@ def test_pretrade_gate_requires_explicit_leverage_for_linear_derivatives():
     )
     assert not result.approved
     assert "explicit leverage" in result.reason
+
+
+def test_limit_buy_stop_loss_must_be_below_current_market_reference():
+    policy = PortfolioRiskPolicy(PortfolioRiskLimits())
+    signal = proposal(
+        stop_loss_price=Decimal(105),
+        order_type="limit",
+        limit_price=Decimal(110),
+    )
+    decision = policy.evaluate(signal, snapshot(mark_price=Decimal(100)))
+    assert not decision.allowed
+    assert "current market reference" in decision.reason
