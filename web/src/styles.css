@@ -129,3 +129,34 @@ footer { margin-top: auto; padding-top: 44px; display: flex; justify-content: sp
   .journal-row { grid-template-columns:minmax(0,1fr) auto; }
   .journal-cancel { grid-column:2; }
 }
+
+
+/* Light professional terminal palette */
+:root { color-scheme: light; color: #17212b; background: #edf1f4; }
+body { background: #edf1f4; color: #17212b; }
+.brand, .workspace, .status-line strong { color: #17212b; }
+.mode, .field label, .demo-form label, .login label { color: #667482; }
+.dot { background: #aab4bf; }
+.dot.online { background: #25845b; }
+button { border-color: #c8d1da; color: #f8fafc; background: #263746; }
+button:hover:not(:disabled) { color: #17212b; background: #e2e8ee; border-color: #aab6c2; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #477fa8; outline-offset: 2px; }
+button:disabled { color: #8793a0; background: #e4e9ee; border-color: #d3dbe2; }
+button.quiet { color: #5e6d7b; }
+button.quiet:hover { color: #17212b; }
+.field input, .field select, .demo-form input, .login input { border: 1px solid #c7d0d9; color: #17212b; background: #fff; }
+.field input::placeholder { color: #9aa5b0; }
+.notice { color: #526170; }
+.secondary-controls button { color: #263746; background: #e5ebf0; border-color: #c5cfd8; }
+.secondary-controls button:hover:not(:disabled) { color: #fff; background: #263746; }
+.secondary-controls button:disabled { color: #8793a0; background: #e4e9ee; border-color: #d3dbe2; }
+.details, .account-data, .trading-data { border-top-color: #d5dde4; }
+.details > div, .account-data > div, .trading-metrics, .trading-metrics > div, .trade-journal, .journal-row, .journal-fill { border-color: #d5dde4; }
+.details span, .account-data span, .trading-metrics span { color: #687786; }
+.details strong, .account-data strong, .trading-metrics strong, .journal-row strong { color: #263746; }
+footer, .journal-fill, .trade-journal { color: #758392; }
+.demo-form { border-color: #cbd4dc; background: #f7f9fb; }
+.demo-form .form-note, .trading-heading, .journal-heading { color: #667482; }
+.login input:focus { border-color: #477fa8; }
+#login-error { color: #a23d3d; }
+.failure p { color: #526170; }
