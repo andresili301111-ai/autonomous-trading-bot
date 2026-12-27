@@ -131,6 +131,8 @@ def test_entry_fills_at_next_bar_open_and_take_profit_is_executed() -> None:
     trade = result.trades[0]
     assert trade.entry_timestamp == bars_15m[60].timestamp
     assert trade.entry_price == Decimal("100.1")
+    assert trade.quantity * trade.entry_price <= Decimal(25)
+    assert trade.quantity * trade.entry_price >= Decimal(5)
     assert trade.exit_reason == "take_profit"
     assert trade.exit_price > trade.entry_price
     assert trade.net_pnl > Decimal(0)
