@@ -360,7 +360,7 @@ def run(args: argparse.Namespace) -> dict:
             source = "binance"
 
     (
-        _now_ms, tick_size, quantity_step, minimum_quantity, minimum_notional,
+        _, tick_size, quantity_step, minimum_quantity, minimum_notional,
         bars_15m, bars_1h,
     ) = data
     if len(bars_15m) < 500 or len(bars_1h) < 54:
