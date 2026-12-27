@@ -101,6 +101,14 @@ function renderWorkspace(email: string) {
   const demoForm = document.querySelector<HTMLFormElement>("#demo-form")!;
   const accountPanel = document.querySelector<HTMLElement>("#account-data")!;
   const demoSubmit = document.querySelector<HTMLButtonElement>("#demo-submit")!;
+  const startButton = document.querySelector<HTMLButtonElement>("#start")!;
+  const stopButton = document.querySelector<HTMLButtonElement>("#stop")!;
+  const budgetInput = document.querySelector<HTMLInputElement>("#budget")!;
+  const symbolInput = document.querySelector<HTMLInputElement>("#symbol")!;
+  const tradingPanel = document.querySelector<HTMLElement>("#trading-data")!;
+  let demoReady = false;
+  let engineReady = false;
+  let botHold = false;
   let polling = false;
   let disposed = false;
   let accountLoaded = false;
@@ -116,9 +124,14 @@ function renderWorkspace(email: string) {
       });
       if (!response.ok) throw new Error("Health check failed");
       const health = await response.json() as Health;
-      const engineReady = health.trading_engine === "connected";
-      const demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
+      engineReady = health.trading_engine === "connected";
+      demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
       const running = health.execution === "running";
+      botHold = health.reconciliation_hold === true;
+      budgetInput.disabled = !demoReady || !engineReady || running;
+      symbolInput.disabled = !demoReady || !engineReady || running;
+      startButton.disabled = !demoReady || !engineReady || running || botHold;
+      stopButton.disabled = !running;
       connectButton.textContent = demoReady ? "Demo account connected" : "Connect demo account";
       accountPanel.hidden = !demoReady;
       botStatus.textContent = running ? "Running" : "Stopped";
@@ -126,9 +139,17 @@ function renderWorkspace(email: string) {
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
-      notice.textContent = demoReady
-        ? "Bybit Demo connected. Account data is read-only; trading engine is unavailable and no orders can be placed."
-        : "Demo exchange connection is not configured. No orders can be placed.";
+      notice.textContent = botHold
+        ? "SAFETY HOLD: an order or account state needs reconciliation. Restart is disabled."
+        : running
+          ? "Bybit Demo strategy is running. Spot only; max 25 USDT per order; 2% attached stop-loss on entries."
+          : demoReady && engineReady
+            ? "Bybit Demo and Python SMA engine are ready. Start runs a real Demo Spot strategy; no live endpoints are used."
+            : demoReady
+              ? "Bybit Demo connected. Waiting for the Python strategy engine."
+              : "Demo exchange connection is not configured. No orders can be placed."; 
+      tradingPanel.hidden = !demoReady || !engineReady;
+      if (demoReady && engineReady) void loadBotData();
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
@@ -139,6 +160,8 @@ function renderWorkspace(email: string) {
       exchangeStatus.textContent = "Unknown";
       engineStatus.textContent = "Unknown";
       executionStatus.textContent = "Stopped";
+      startButton.disabled = true;
+      stopButton.disabled = true;
       connectButton.disabled = false;
       accountPanel.hidden = true;
       notice.textContent = "Cannot reach the service. Trading controls remain locked.";
