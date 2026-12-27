@@ -23,6 +23,7 @@ from autotrader.intraday_backtest import IntradayBacktestConfig, IntradayBacktes
 
 API_BASES = (
     "https://api.bybit.eu",
+    "https://api-demo.bybit.com",
     "https://api.bytick.eu",
     "https://api.bybit.com",
     "https://api.bytick.com",
