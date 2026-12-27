@@ -14,7 +14,7 @@ from typing import Any
 def _positive_decimal(value: Any, field: str) -> Decimal | None:
     if value is None:
         return None
-    if isinstance(value, bool) or isinstance(value, float):
+    if isinstance(value, (bool, float)):
         raise ValueError(f"{field} must be a Decimal, integer, or decimal string")
     try:
         result = value if isinstance(value, Decimal) else Decimal(str(value))
@@ -36,7 +36,7 @@ class MarketOrderConstraints:
     max_cost: Decimal | None
 
     @classmethod
-    def from_ccxt_market(cls, market: Mapping[str, Any]) -> "MarketOrderConstraints":
+    def from_ccxt_market(cls, market: Mapping[str, Any]) -> MarketOrderConstraints:
         if not isinstance(market, Mapping):
             raise TypeError("market must be a mapping")
         limits = market.get("limits") or {}
