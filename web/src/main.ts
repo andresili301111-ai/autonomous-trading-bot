@@ -57,7 +57,7 @@ function renderWorkspace(email: string) {
             <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
             <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
             <input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
-            <p class="form-note">Create the key while switched to Bybit Demo Trading (not Live or Testnet). Use a system-generated HMAC key; RSA keys are not supported. Enable account read access and Spot Trade. Do not enable transfers or withdrawals. This app calls Demo endpoints only; the key is encrypted before storage and never shown again.</p>
+            <p class="form-note">Create the key while switched to Bybit Global Demo Trading on bybit.com (not Live, Testnet, or Bybit EU). This build calls api-demo.bybit.com; Bybit EU is a separate API environment and is not supported here. Use a system-generated HMAC key; RSA keys are not supported. Enable account read access and Spot Trade. Do not enable transfers or withdrawals. This app calls Demo endpoints only; the key is encrypted before storage and never shown again.</p>
             <button class="primary" id="demo-submit" type="submit">Verify and connect</button>
           </form>
           <section class="account-data" id="account-data" hidden aria-live="polite">
@@ -307,12 +307,13 @@ function renderWorkspace(email: string) {
         : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
         : reason === "bybit_rejected_credentials_or_permissions" ? "Bybit rejected the Demo key or it lacks account-read permissions. Confirm this is a Bybit Demo key, not a Live key."
         : reason === "bybit_http_403" ? "Bybit Demo refused the request from the Cloudflare server (HTTP 403). This is a network or regional access block, not proof that your API key is wrong."
+        : reason === "bybit_http_404" ? "The configured Global Demo API endpoint returned 404. This build uses api-demo.bybit.com and does not support the separate Bybit EU API environment."
         : reason === "bybit_http_451" ? "Bybit Demo is unavailable to this server location (HTTP 451). The app cannot complete the connection from the current region."
         : reason === "bybit_http_429" ? "Bybit Demo rate-limited the connection attempt. Wait briefly and try again."
         : reason.startsWith("bybit_http_5") ? "Bybit Demo is temporarily returning a server error. Try again later."
         : reason === "bybit_network_timeout" ? "The request to Bybit Demo timed out. The server could not reach the Demo API in time."
         : reason === "bybit_network_unreachable" ? "The Cloudflare server could not reach the Bybit Demo API."
-        : reason === "bybit_api_10003" ? "Bybit says the API key is invalid for this environment. Make sure both credentials were created inside Bybit Demo, not Live Trading."
+        : reason === "bybit_api_10003" ? "Bybit rejected this key at the Global Demo endpoint. Make sure it was created in Bybit Global Demo on bybit.com, not Live, Testnet, or Bybit EU."
         : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key and that it is an HMAC key (RSA keys are not supported)."
         : reason === "bybit_api_10005" ? "Bybit denied the API permissions. Enable account read access and the required Demo Spot trade permission."
         : reason === "bybit_api_10010" ? "Bybit rejected the request because the Worker server IP is not on this key's IP allowlist. Your home/computer IP is not the Worker egress IP; this deployment has no dedicated static egress IP configured."
