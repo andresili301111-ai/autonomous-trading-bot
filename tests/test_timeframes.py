@@ -50,6 +50,48 @@ def test_aggregate_complete_five_minute_bar():
     assert bar.volume == Decimal(10)
 
 
+def test_full_source_count_is_not_enough_until_target_bucket_closes():
+    bars = make_bars()
+    start = bars[0].timestamp
+    still_forming = aggregate_ohlcv(
+        bars,
+        source_timeframe="1m",
+        target_timeframe="5m",
+        as_of=start + timedelta(minutes=4, seconds=59),
+    )
+    closed = aggregate_ohlcv(
+        bars,
+        source_timeframe="1m",
+        target_timeframe="5m",
+        as_of=start + timedelta(minutes=5),
+    )
+    assert still_forming == ()
+    assert len(closed) == 1
+
+
+def test_include_partial_explicitly_allows_current_bucket():
+    bars = make_bars()
+    result = aggregate_ohlcv(
+        bars,
+        source_timeframe="1m",
+        target_timeframe="5m",
+        include_partial=True,
+        as_of=bars[0].timestamp + timedelta(minutes=4, seconds=30),
+    )
+    assert len(result) == 1
+    assert result[0].volume == Decimal(10)
+
+
+def test_as_of_must_be_timezone_aware():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        aggregate_ohlcv(
+            make_bars(),
+            source_timeframe="1m",
+            target_timeframe="5m",
+            as_of=datetime(2026, 1, 1),
+        )
+
+
 def test_incomplete_bucket_is_omitted_by_default_and_opt_in_partial():
     bars = make_bars(4)
     assert aggregate_ohlcv(
