@@ -526,7 +526,10 @@ export class BotController extends DurableObject<Env> {
       }
     } else if (active.length) failures++;
     if (credentials) {
-      try { await this.reconcileOrders(credentials); } catch { failures++; }
+      try {
+        const reconciled = await this.reconcileOrders(credentials);
+        if (!reconciled) failures++;
+      } catch { failures++; }
     }
     const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     const botQty = Number(this.accounting().net_qty);
@@ -534,7 +537,9 @@ export class BotController extends DurableObject<Env> {
     let protectionIds: string[] = [];
     try { protectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
     const unresolvedProtection = botQty > 1e-10 && (!credentials || protectionIds.length === 0);
-    if (failures || remaining > 0 || unresolvedProtection) this.hold("Stop could not confirm all orders terminal and full-size TP/SL protection for bot-owned inventory; reconcile before restarting");
+    if (failures || remaining > 0 || unresolvedProtection || this.runtime().reconciliation_hold === 1) {
+      this.hold("Stop could not confirm all orders terminal and full-size TP/SL protection for bot-owned inventory; reconcile before restarting");
+    }
     else {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
       this.log("bot_stopped", "New entries disabled; managed orders are terminal");
@@ -560,7 +565,7 @@ export class BotController extends DurableObject<Env> {
     await this.ready;
     const credentials = await loadStoredDemo(this.env);
     if (!credentials) throw new Error("Bybit Demo account is not connected");
-    await this.reconcileOrders(credentials);
+    const reconciled = await this.reconcileOrders(credentials);
     const state = this.runtime();
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
@@ -574,7 +579,7 @@ export class BotController extends DurableObject<Env> {
     const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
       String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing") ||
       String(state.last_error ?? "").includes("full-size TP/SL protection");
-    const ocoRecovered = ocoError && ((pendingProtection === 0 && netQty <= 1e-10) ||
+    const ocoRecovered = ocoError && reconciled && ((pendingProtection === 0 && netQty <= 1e-10) ||
       (netQty > 1e-10 && latestProtectionIds.length > 0));
     if (state.reconciliation_hold === 1 && (recoverable || ocoRecovered) && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
@@ -605,8 +610,8 @@ export class BotController extends DurableObject<Env> {
     const credentials = await loadStoredDemo(this.env);
     if (!this.isCurrentRun(generation)) return;
     if (!credentials) { this.hold("Demo credentials are missing"); return; }
-    await this.reconcileOrders(credentials);
-    if (!this.isCurrentRun(generation)) return;
+    const reconciled = await this.reconcileOrders(credentials);
+    if (!reconciled || !this.isCurrentRun(generation)) return;
     if (!(await this.assertNoForeignOrders(credentials))) return;
     if (!this.isCurrentRun(generation)) return;
     state = this.runtime();
@@ -801,12 +806,14 @@ export class BotController extends DurableObject<Env> {
     }
   }
   private async reconcileOrders(credentials: DemoCredentials): Promise<boolean> {
+    const generation = this.runtime().run_generation;
     const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) ORDER BY created_at ASC");
     for (const order of active) {
       await this.reconcileOrder(credentials, order.client_order_id);
-      if (this.runtime().reconciliation_hold === 1) return false;
+      if (this.runtime().run_generation !== generation) return false;
     }
-    return await this.reconcileProtectionOrders(credentials);
+    const protectionOk = await this.reconcileProtectionOrders(credentials);
+    return protectionOk && this.runtime().run_generation === generation;
   }
   private async reconcileOrder(credentials: DemoCredentials, clientOrderId: string): Promise<void> {
     const local = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
@@ -862,6 +869,7 @@ export class BotController extends DurableObject<Env> {
     this.log("order_reconciled", "Bybit Demo order state and fills reconciled", {client_order_id:clientOrderId,status:mapped,filled_quantity:String(order.cumExecQty ?? "0")});
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<boolean> {
+    const generation = this.runtime().run_generation;
     const accounting = this.accounting();
     const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
     if (Number(accounting.net_qty) > 1e-10 && latestEntry &&
@@ -922,7 +930,7 @@ export class BotController extends DurableObject<Env> {
         return false;
       }
     }
-    return this.runtime().reconciliation_hold === 0;
+    return this.runtime().run_generation === generation;
   }
   private persistFill(local: BotOrderRow, fill: any): void {
     const execId = String(fill.execId ?? "");
