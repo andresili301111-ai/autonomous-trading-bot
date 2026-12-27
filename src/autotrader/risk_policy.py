@@ -160,6 +160,8 @@ class PortfolioRiskPolicy:
             return reject("daily loss or drawdown limit reached; reduce-only mode")
         if snapshot.leverage > self.limits.max_leverage:
             return reject("account leverage exceeds configured maximum")
+        if proposal.leverage is not None and proposal.leverage > self.limits.max_leverage:
+            return reject("requested order leverage exceeds configured maximum")
         if proposal.side is Side.SELL:
             if proposal.proposed_quantity > snapshot.current_instrument_quantity:
                 return reject("sell would increase or reverse exposure; shorting not authorized by this policy")
@@ -168,9 +170,10 @@ class PortfolioRiskPolicy:
             return reject("maximum open positions reached")
         if proposal.stop_loss_price is None:
             return reject("a proposal-specific stop-loss price is required for new long exposure")
-        if proposal.stop_loss_price >= snapshot.mark_price:
-            return reject("long stop-loss must be below current mark price")
-        unit_notional = snapshot.mark_price * snapshot.contract_multiplier
+        order_price = proposal.limit_price or snapshot.mark_price
+        if proposal.stop_loss_price >= order_price:
+            return reject("long stop-loss must be below the order price")
+        unit_notional = order_price * snapshot.contract_multiplier
         requested_notional = proposal.proposed_quantity * unit_notional
         if requested_notional > self.limits.max_order_notional:
             return reject("maximum order notional exceeded")
@@ -181,7 +184,7 @@ class PortfolioRiskPolicy:
             return reject("maximum position notional exceeded")
         if snapshot.gross_exposure + requested_notional > self.limits.max_total_exposure:
             return reject("maximum portfolio exposure exceeded")
-        stop_risk = proposal.proposed_quantity * (snapshot.mark_price - proposal.stop_loss_price) * snapshot.contract_multiplier
+        stop_risk = proposal.proposed_quantity * (order_price - proposal.stop_loss_price) * snapshot.contract_multiplier
         if stop_risk > snapshot.equity * self.limits.max_position_risk_fraction:
             return reject("position stop-loss risk exceeds equity risk cap")
         required_margin = requested_notional / snapshot.leverage

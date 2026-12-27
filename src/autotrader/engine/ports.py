@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Protocol, runtime_checkable
+from uuid import UUID
 
 from autotrader.engine.events import EventEnvelope
 from autotrader.engine.signals import AccountMode, ExecutionAuthorization, SignalProposal
@@ -27,7 +28,13 @@ class ModelPort(Protocol):
 class DemoExecutionPort(Protocol):
     account_mode: AccountMode
     async def submit(self, authorization: ExecutionAuthorization) -> str: ...
+    async def cancel_order(self, venue_order_id: str, instrument_id: str) -> object: ...
+    async def fetch_order(self, venue_order_id: str, instrument_id: str) -> object: ...
+    async def fetch_my_trades(
+        self, instrument_id: str | None, *, since: int | None = None, limit: int = 100
+    ) -> Sequence[Mapping[str, object]]: ...
     async def reconcile(self) -> Mapping[str, object]: ...
+    def release_definitive_rejection(self, proposal_id: UUID) -> None: ...
 
 
 @runtime_checkable

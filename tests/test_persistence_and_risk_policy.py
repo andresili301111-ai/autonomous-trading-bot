@@ -180,7 +180,7 @@ def test_pretrade_gate_supports_linear_contract_multiplier():
             "cost": {"min": "5", "max": "1000"},
         },
     }
-    signal = proposal(qty="1", stop_loss_price=Decimal(49000))
+    signal = proposal(qty="1", stop_loss_price=Decimal(49000), leverage=Decimal(2))
     state = snapshot(
         contract_multiplier=Decimal("0.001"),
         market_metadata=market,
@@ -353,3 +353,40 @@ def test_pretrade_gate_rejects_unclassified_market_type():
     result = gate.authorize(proposal(), snapshot(market_metadata=market))
     assert not result.approved
     assert "unclassified" in result.reason
+
+
+
+def test_pretrade_gate_validates_limit_price_instead_of_only_mark_price():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    market = {
+        "symbol": "BTC/USDT", "type": "spot", "spot": True, "active": True,
+        "limits": {
+            "amount": {"min": "0.0001", "max": "1"},
+            "price": {"min": "1", "max": "50000"},
+            "cost": {"min": "5", "max": "1000"},
+        },
+    }
+    signal = proposal(
+        qty="0.001",
+        stop_loss_price=Decimal(49000),
+        order_type="limit",
+        limit_price=Decimal(51000),
+    )
+    result = gate.authorize(signal, snapshot(market_metadata=market))
+    assert not result.approved
+    assert "price_above_maximum" in result.reason
+
+
+def test_pretrade_gate_requires_explicit_leverage_for_linear_derivatives():
+    gate = IndependentRiskGate.from_portfolio_policy(PortfolioRiskPolicy(PortfolioRiskLimits()))
+    market = {
+        "symbol": "BTC/USDT", "type": "swap", "swap": True,
+        "linear": True, "inverse": False, "active": True, "contractSize": "0.001",
+        "limits": {"amount": {"min": "1"}, "cost": {"min": "5"}},
+    }
+    result = gate.authorize(
+        proposal(qty="1", stop_loss_price=Decimal(49000)),
+        snapshot(contract_multiplier=Decimal("0.001"), market_metadata=market),
+    )
+    assert not result.approved
+    assert "explicit leverage" in result.reason

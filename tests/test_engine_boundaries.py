@@ -15,6 +15,7 @@ from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.risk_gate import IndependentRiskGate
 from autotrader.engine.signals import AccountMode, ExecutionAuthorization, SignalProposal
 from autotrader.execution.coordinator import ExecutionCoordinator
+from autotrader.execution.errors import OrderNotSubmitted
 
 
 def make_proposal() -> SignalProposal:
@@ -136,6 +137,9 @@ def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
         account_mode = AccountMode.DEMO
         async def submit(self, authorization):
             return "venue-demo-123"
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
 
     class EventStore:
         def __init__(self):
@@ -157,13 +161,15 @@ def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
             events=bus,
             event_store=store,
         )
+        await pipeline.reconcile()
         outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert len(outcomes) == 1 and outcomes[0].approved
         assert outcomes[0].venue_order_id == "venue-demo-123"
-        assert len(store.events) == 3
+        assert len(store.events) == 5
         consumer = bus.consume()
-        emitted = [await anext(consumer) for _ in range(3)]
+        emitted = [await anext(consumer) for _ in range(5)]
         assert [event.event_type for event in emitted] == [
+            EventType.RECONCILIATION_STARTED, EventType.RECONCILIATION_COMPLETED,
             EventType.SIGNAL_PROPOSED, EventType.RISK_APPROVED,
             EventType.ORDER_ACKNOWLEDGED,
         ]
@@ -201,6 +207,9 @@ def test_pipeline_requires_fresh_risk_snapshot_after_successful_submission() -> 
         async def submit(self, authorization):
             self.submissions += 1
             return f"demo-order-{self.submissions}"
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
 
     async def scenario() -> None:
         bus = EventBus(maxsize=10)
@@ -214,12 +223,13 @@ def test_pipeline_requires_fresh_risk_snapshot_after_successful_submission() -> 
             execution=ExecutionCoordinator(adapter),
             events=bus,
         )
+        await pipeline.reconcile()
         outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert adapter.submissions == 1
         assert [outcome.approved for outcome in outcomes] == [True, False]
         assert "fresh account risk snapshot required" in outcomes[1].reason
         consumer = bus.consume()
-        emitted = [await anext(consumer) for _ in range(5)]
+        emitted = [await anext(consumer) for _ in range(7)]
         assert emitted[-1].event_type is EventType.RISK_REJECTED
         await consumer.aclose()
         bus.close()
@@ -347,6 +357,15 @@ def test_pipeline_halts_after_ambiguous_submission_until_reconciliation_is_confi
                 raise TimeoutError("venue response timed out")
             return "demo-order-reconciled"
 
+        async def reconcile(self):
+            return {
+                "complete": True,
+                "history_complete": True,
+                "open_orders": (),
+                "positions": (),
+                "recent_fills": (),
+            }
+
     async def scenario() -> None:
         bus = EventBus(maxsize=10)
         adapter = DemoAdapter()
@@ -359,13 +378,14 @@ def test_pipeline_halts_after_ambiguous_submission_until_reconciliation_is_confi
             execution=ExecutionCoordinator(adapter),
             events=bus,
         )
+        await pipeline.reconcile()
         with pytest.raises(ReconciliationRequiredError, match="outcome is unknown"):
             await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         with pytest.raises(ReconciliationRequiredError, match="halted"):
             await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert adapter.submissions == 1
 
-        pipeline.confirm_reconciled()
+        await pipeline.reconcile()
         outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert outcomes[0].approved
         assert adapter.submissions == 2
@@ -388,6 +408,9 @@ def test_pipeline_halts_if_acknowledgement_cannot_be_persisted() -> None:
         async def submit(self, authorization):
             self.submissions += 1
             return "venue-order-ack-failed"
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
 
     class FailingEventStore:
         def __init__(self):
@@ -410,6 +433,7 @@ def test_pipeline_halts_if_acknowledgement_cannot_be_persisted() -> None:
             events=bus,
             event_store=FailingEventStore(),
         )
+        await pipeline.reconcile()
         with pytest.raises(ReconciliationRequiredError, match="order was submitted"):
             await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert adapter.submissions == 1
@@ -417,6 +441,113 @@ def test_pipeline_halts_if_acknowledgement_cannot_be_persisted() -> None:
         with pytest.raises(ReconciliationRequiredError, match="halted"):
             await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert adapter.submissions == 1
+        bus.close()
+
+    asyncio.run(scenario())
+
+
+
+def test_pipeline_keeps_trading_halted_when_reconciliation_history_is_incomplete():
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class IncompleteDemoAdapter:
+        account_mode = AccountMode.DEMO
+
+        def __init__(self):
+            self.reconcile_calls = 0
+
+        async def submit(self, authorization):
+            raise TimeoutError("unknown venue outcome")
+
+        async def reconcile(self):
+            self.reconcile_calls += 1
+            if self.reconcile_calls == 1:
+                return {
+                    "complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": (),
+                }
+            return {
+                "complete": False,
+                "history_complete": False,
+                "open_orders": (),
+                "positions": (),
+                "reason": "closed-order history is unavailable",
+            }
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=20)
+        adapter = IncompleteDemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+        )
+        await pipeline.reconcile()
+        with pytest.raises(ReconciliationRequiredError):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        with pytest.raises(ReconciliationRequiredError, match="history is unavailable"):
+            await pipeline.reconcile()
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        bus.close()
+
+    asyncio.run(scenario())
+
+
+
+def test_pipeline_distinguishes_definite_rejection_from_unknown_order_outcome():
+    from autotrader.engine.pipeline import TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class RejectingDemoAdapter:
+        account_mode = AccountMode.DEMO
+
+        def __init__(self):
+            self.submissions = 0
+
+        async def submit(self, authorization):
+            self.submissions += 1
+            raise OrderNotSubmitted("local precision check rejected the order")
+
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=20)
+        adapter = RejectingDemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+        )
+        await pipeline.reconcile()
+        first = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert len(first) == 1 and not first[0].approved
+        assert first[0].reason.startswith("local precision")
+        second = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert len(second) == 1 and not second[0].approved
+        assert adapter.submissions == 2
+        consumer = bus.consume()
+        events = [await anext(consumer) for _ in range(8)]
+        assert events[4].event_type is EventType.ORDER_REJECTED
+        assert events[7].event_type is EventType.ORDER_REJECTED
+        await consumer.aclose()
         bus.close()
 
     asyncio.run(scenario())

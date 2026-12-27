@@ -1,0 +1,309 @@
+"""Persist Demo order state and deduplicated fills across process restarts."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+from autotrader.engine.events import EventEnvelope, EventType
+from autotrader.engine.signals import AccountMode, ExecutionAuthorization
+from autotrader.execution.coordinator import ExecutionCoordinator
+from autotrader.persistence.models import FillRecord, OrderRecord, PositionRecord
+from autotrader.persistence.store import SqlAlchemyEventStore
+
+
+def _decimal(value: object, field: str) -> Decimal:
+    if isinstance(value, bool):
+        raise TypeError(f"{field} must be a decimal value")
+    result = value if isinstance(value, Decimal) else Decimal(str(value))
+    if not result.is_finite():
+        raise ValueError(f"{field} must be finite")
+    return result
+
+
+class DemoOrderLifecycle:
+    """Coordinates Demo execution with durable order, fill and position records."""
+
+    account_mode = AccountMode.DEMO
+
+    def __init__(
+        self,
+        execution: ExecutionCoordinator,
+        store: SqlAlchemyEventStore,
+        *,
+        venue: str,
+        account_id: str,
+    ) -> None:
+        if not venue or not account_id:
+            raise ValueError("venue and account_id are required")
+        self._execution = execution
+        self._store = store
+        self._venue = venue
+        self._account_id = account_id
+
+    def _find_order(self, venue_order_id: str) -> OrderRecord | None:
+        return next(
+            (
+                order for order in self._store.list_orders(venue=self._venue)
+                if order.venue_order_id == venue_order_id
+            ),
+            None,
+        )
+
+    def _persist_authorized_order(
+        self,
+        authorization: ExecutionAuthorization,
+        venue_order_id: str,
+    ) -> OrderRecord:
+        client_order_id = authorization.proposal_id.hex
+        existing = next(
+            (
+                order for order in self._store.list_orders(venue=self._venue)
+                if order.client_order_id == client_order_id
+            ),
+            None,
+        )
+        record = OrderRecord(
+            id=existing.id if existing is not None else str(uuid4()),
+            venue=self._venue,
+            venue_order_id=venue_order_id,
+            client_order_id=client_order_id,
+            instrument_id=authorization.instrument_id,
+            side=authorization.side.value,
+            order_type=authorization.order_type,
+            status="open",
+            quantity=authorization.approved_quantity,
+            filled_quantity=Decimal(0),
+            average_price=None,
+            updated_at=datetime.now(timezone.utc),
+        )
+        return self._store.upsert_order(record)
+
+    def _persist_order_snapshot(self, snapshot, *, fallback_client_id: str | None = None) -> OrderRecord:
+        if not snapshot.side or not snapshot.order_type:
+            raise ValueError("venue order snapshot requires side and order type")
+        existing = self._find_order(snapshot.venue_order_id)
+        client_order_id = (
+            (existing.client_order_id if existing is not None else None)
+            or snapshot.client_order_id
+            or fallback_client_id
+            or f"external:{snapshot.venue_order_id}"
+        )
+        record = OrderRecord(
+            id=existing.id if existing is not None else str(uuid4()),
+            venue=self._venue,
+            venue_order_id=snapshot.venue_order_id,
+            client_order_id=client_order_id,
+            instrument_id=snapshot.symbol,
+            side=snapshot.side,
+            order_type=snapshot.order_type,
+            status=snapshot.status,
+            quantity=snapshot.amount,
+            filled_quantity=snapshot.filled,
+            average_price=snapshot.average_price,
+            updated_at=datetime.now(timezone.utc),
+        )
+        return self._store.upsert_order(record)
+
+    def _persist_fills(self, trades, *, venue_order_id: str, local_order: OrderRecord) -> int:
+        persisted = 0
+        for trade in trades:
+            if str(trade.get("order") or "") != venue_order_id:
+                continue
+            trade_id = str(trade["id"])
+            timestamp = trade.get("timestamp")
+            if not isinstance(timestamp, int) or isinstance(timestamp, bool):
+                raise ValueError("trade timestamp is required for durable fill history")
+            occurred_at = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
+            fee = _decimal(trade.get("fee") or "0", "trade.fee")
+            record = FillRecord(
+                id=str(uuid4()),
+                venue=self._venue,
+                venue_fill_id=trade_id,
+                order_id=local_order.id,
+                instrument_id=str(trade["symbol"]),
+                quantity=_decimal(trade["amount"], "trade.amount"),
+                price=_decimal(trade["price"], "trade.price"),
+                fee=fee,
+                occurred_at=occurred_at,
+            )
+            persisted += int(self._store.record_fill(record))
+        return persisted
+
+    def _persist_reconciliation_fills(self, trades) -> int:
+        groups: dict[str, list[dict]] = {}
+        for trade in trades:
+            raw_order_id = str(trade.get("order") or "")
+            group_id = raw_order_id or f"external-fill:{trade['id']}"
+            groups.setdefault(group_id, []).append(dict(trade))
+
+        persisted = 0
+        for group_id, group in groups.items():
+            total_quantity = sum(
+                (_decimal(trade["amount"], "trade.amount") for trade in group),
+                start=Decimal(0),
+            )
+            total_cost = sum(
+                (
+                    _decimal(trade["amount"], "trade.amount")
+                    * _decimal(trade["price"], "trade.price")
+                    for trade in group
+                ),
+                start=Decimal(0),
+            )
+            if total_quantity <= 0:
+                raise ValueError("reconciliation fill group must have positive quantity")
+            first = group[0]
+            existing = self._find_order(group_id)
+            if existing is not None and not existing.client_order_id.startswith("external:"):
+                persisted += self._persist_fills(
+                    group,
+                    venue_order_id=group_id,
+                    local_order=existing,
+                )
+                continue
+
+            local_order = existing
+            if local_order is None:
+                local_order = self._store.upsert_order(OrderRecord(
+                    id=str(uuid4()),
+                    venue=self._venue,
+                    venue_order_id=group_id,
+                    client_order_id=f"external:{group_id}",
+                    instrument_id=str(first["symbol"]),
+                    side=str(first["side"]),
+                    order_type="market",
+                    status="external_fills_only",
+                    quantity=total_quantity,
+                    filled_quantity=total_quantity,
+                    average_price=total_cost / total_quantity,
+                    updated_at=datetime.now(timezone.utc),
+                ))
+            for trade in group:
+                trade["order"] = group_id
+            persisted += self._persist_fills(
+                group,
+                venue_order_id=group_id,
+                local_order=local_order,
+            )
+
+            all_fills = self._store.list_fills(venue=self._venue, limit=10_000)
+            order_fills = [fill for fill in all_fills if fill.order_id == local_order.id]
+            cumulative_quantity = sum(
+                (fill.quantity for fill in order_fills),
+                start=Decimal(0),
+            )
+            cumulative_cost = sum(
+                (fill.quantity * fill.price for fill in order_fills),
+                start=Decimal(0),
+            )
+            if cumulative_quantity > 0:
+                self._store.upsert_order(OrderRecord(
+                    id=local_order.id,
+                    venue=self._venue,
+                    venue_order_id=group_id,
+                    client_order_id=local_order.client_order_id,
+                    instrument_id=local_order.instrument_id,
+                    side=local_order.side,
+                    order_type=local_order.order_type,
+                    status="external_fills_only",
+                    quantity=cumulative_quantity,
+                    filled_quantity=cumulative_quantity,
+                    average_price=cumulative_cost / cumulative_quantity,
+                    updated_at=datetime.now(timezone.utc),
+                ))
+        return persisted
+
+    async def submit(self, authorization: ExecutionAuthorization) -> str:
+        """Submit once, then durably record the accepted venue order."""
+        venue_order_id = await self._execution.submit(authorization)
+        self._persist_authorized_order(authorization, venue_order_id)
+        return venue_order_id
+
+    async def refresh_order(self, venue_order_id: str, instrument_id: str):
+        """Refresh status and persist every newly observed fill exactly once."""
+        snapshot = await self._execution.fetch_order(venue_order_id, instrument_id)
+        local_order = self._persist_order_snapshot(snapshot)
+        trades = await self._execution.fetch_my_trades(instrument_id, limit=1000)
+        self._persist_fills(trades, venue_order_id=venue_order_id, local_order=local_order)
+        return snapshot
+
+    async def fetch_order(self, venue_order_id: str, instrument_id: str):
+        """Protocol-compatible order query which also persists fills."""
+        return await self.refresh_order(venue_order_id, instrument_id)
+
+    async def fetch_my_trades(
+        self,
+        instrument_id: str | None,
+        *,
+        since: int | None = None,
+        limit: int = 100,
+    ):
+        return await self._execution.fetch_my_trades(instrument_id, since=since, limit=limit)
+
+    def release_definitive_rejection(self, proposal_id) -> None:
+        self._execution.release_definitive_rejection(proposal_id)
+
+    async def cancel_order(self, venue_order_id: str, instrument_id: str):
+        """Cancel an open order, then query final state to preserve any partial fills."""
+        await self._execution.cancel_order(venue_order_id, instrument_id)
+        return await self.refresh_order(venue_order_id, instrument_id)
+
+    async def reconcile(self):
+        """Persist the current venue snapshot without claiming incomplete history is complete."""
+        report = await self._execution.reconcile()
+        balances = report.get("balances")
+        if isinstance(balances, Mapping):
+            self._store.append(EventEnvelope(
+                EventType.ACCOUNT_BALANCE_SNAPSHOT,
+                "demo-reconciliation",
+                {
+                    "venue": self._venue,
+                    "account_id": self._account_id,
+                    "balances": dict(balances),
+                    "scope": report.get("scope", "unknown"),
+                },
+            ))
+        for snapshot in report.get("open_orders", ()):
+            self._persist_order_snapshot(snapshot)
+        self._persist_reconciliation_fills(report.get("recent_fills", ()))
+        for position in report.get("positions", ()):
+            if not isinstance(position, dict):
+                raise TypeError("venue position report must be a mapping")
+            symbol = position.get("symbol")
+            side = str(position.get("side") or "").lower()
+            raw_quantity = position.get("contracts")
+            if not symbol or raw_quantity is None:
+                continue
+            quantity = _decimal(raw_quantity, "position.contracts")
+            if quantity < 0:
+                raise ValueError("position contracts must not be negative")
+            if quantity == 0:
+                if side in {"long", "short"}:
+                    self._store.delete_position(
+                        venue=self._venue,
+                        account_id=self._account_id,
+                        instrument_id=str(symbol),
+                        side=side,
+                    )
+                continue
+            if side not in {"long", "short"}:
+                raise ValueError("active position report requires long/short side")
+            entry_price = _decimal(position.get("entryPrice"), "position.entryPrice")
+            mark_price = _decimal(position.get("markPrice"), "position.markPrice")
+            leverage = _decimal(position.get("leverage"), "position.leverage")
+            self._store.upsert_position(PositionRecord(
+                id=str(uuid4()),
+                venue=self._venue,
+                account_id=self._account_id,
+                instrument_id=str(symbol),
+                market_type=str(position.get("type") or "swap"),
+                side=side,
+                quantity=quantity,
+                entry_price=entry_price,
+                mark_price=mark_price,
+                leverage=leverage,
+                updated_at=datetime.now(timezone.utc),
+            ))
+        return report

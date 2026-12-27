@@ -25,6 +25,7 @@ class EventType(str, Enum):
     RECONCILIATION_STARTED = "portfolio.reconciliation_started"
     RECONCILIATION_COMPLETED = "portfolio.reconciliation_completed"
     RECONCILIATION_FAILED = "portfolio.reconciliation_failed"
+    ACCOUNT_BALANCE_SNAPSHOT = "portfolio.account_balance_snapshot"
     ENGINE_HEALTH_CHANGED = "operations.engine_health_changed"
     EMERGENCY_STOP = "risk.emergency_stop"
 

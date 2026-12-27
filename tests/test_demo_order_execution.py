@@ -1,0 +1,529 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from autotrader.contracts import Side
+from autotrader.engine.signals import ExecutionAuthorization, SignalProposal
+from autotrader.exchanges import (
+    BinanceSpotDemoAdapter,
+    BybitDerivativesDemoAdapter,
+    DemoCredentials,
+    OKXDerivativesDemoAdapter,
+)
+from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter, DemoOrderSnapshot
+from autotrader.execution.errors import DefinitiveDemoOrderRejection, OrderNotSubmitted
+from autotrader.execution.coordinator import ExecutionCoordinator
+from autotrader.execution.lifecycle import DemoOrderLifecycle
+from autotrader.persistence.store import SqlAlchemyEventStore
+
+
+class InsufficientFunds(Exception):
+    pass
+
+
+class FakeExchange:
+    id = "binance"
+
+    def __init__(self):
+        self.switched = []
+        self.created = []
+        self.cancelled = []
+        self.position_settings = []
+        self.margin_settings = []
+        self.leverage_settings = []
+        self.order_status = "open"
+        self.order_filled = "0"
+        self.order_average = None
+        self.trades = []
+        self.order_error = None
+
+    def enable_demo_trading(self, enabled):
+        self.switched.append(enabled)
+
+    def set_sandbox_mode(self, enabled):
+        self.switched.append(enabled)
+
+    def amount_to_precision(self, symbol, amount):
+        return format(Decimal(amount).quantize(Decimal("0.0001")), "f")
+
+    def price_to_precision(self, symbol, price):
+        return format(Decimal(price).quantize(Decimal("0.01")), "f")
+
+    async def load_markets(self):
+        return {
+            "BTC/USDT": {
+                "id": "BTCUSDT", "symbol": "BTC/USDT", "base": "BTC", "quote": "USDT",
+                "type": "spot", "spot": True, "swap": False, "future": False,
+                "linear": None, "inverse": None, "active": True,
+                "precision": {"amount": 4, "price": 2},
+                "limits": {
+                    "amount": {"min": "0.0001", "max": "10"},
+                    "price": {"min": "1", "max": "100000"},
+                    "cost": {"min": "5", "max": "100000"},
+                },
+                "contractSize": None,
+            }
+        }
+
+    async def create_order(self, symbol, order_type, side, amount, price, params):
+        self.created.append((symbol, order_type, side, amount, price, params))
+        if self.order_error is not None:
+            raise self.order_error("venue rejected test order")
+        return {
+            "id": "demo-order-1", "clientOrderId": params.get("clientOrderId"),
+            "symbol": symbol, "side": side, "type": order_type, "status": "open",
+            "amount": amount, "filled": "0", "remaining": amount,
+            "average": None, "cost": None, "timestamp": 1798360000000,
+        }
+
+    async def cancel_order(self, order_id, symbol):
+        self.cancelled.append((order_id, symbol))
+        self.order_status = "canceled"
+        return await self.fetch_order(order_id, symbol)
+
+    async def fetch_order(self, order_id, symbol):
+        return {
+            "id": order_id, "clientOrderId": "client-demo-id",
+            "symbol": symbol, "side": "buy", "type": "market",
+            "status": self.order_status, "amount": "0.1",
+            "filled": self.order_filled, "remaining": str(Decimal("0.1") - Decimal(self.order_filled)),
+            "average": self.order_average, "cost": None, "timestamp": 1798360000000,
+        }
+
+    async def fetch_balance(self):
+        return {"total": {"USDT": "1000"}}
+
+    async def fetch_open_orders(self, symbol=None):
+        return []
+
+    async def fetch_positions(self):
+        return []
+
+    async def fetch_my_trades(self, symbol=None, since=None, limit=None):
+        return self.trades
+
+    async def close(self):
+        return None
+
+
+class FakeBybitDerivatives(FakeExchange):
+    id = "bybit"
+
+    async def load_markets(self):
+        return {
+            "BTC/USDT:USDT": {
+                "id": "BTCUSDT", "symbol": "BTC/USDT:USDT", "base": "BTC", "quote": "USDT",
+                "type": "swap", "spot": False, "swap": True, "future": False,
+                "linear": True, "inverse": False, "active": True,
+                "precision": {"amount": 0, "price": 1},
+                "limits": {
+                    "amount": {"min": "1", "max": "100000"},
+                    "price": {"min": "1", "max": "1000000"},
+                    "cost": {"min": "5", "max": "1000000"},
+                },
+                "contractSize": "0.001",
+            }
+        }
+
+    async def set_position_mode(self, hedged, symbol):
+        self.position_settings.append((hedged, symbol))
+
+    async def set_margin_mode(self, margin_mode, symbol):
+        self.margin_settings.append((margin_mode, symbol))
+
+    async def set_leverage(self, leverage, symbol, params):
+        self.leverage_settings.append((leverage, symbol, params))
+
+
+def make_proposal(**changes):
+    values = {
+        "instrument_id": "BTC/USDT",
+        "side": Side.BUY,
+        "proposed_quantity": Decimal("0.1"),
+        "confidence": Decimal("0.9"),
+        "model_id": "unit-test",
+        "feature_timestamp": datetime.now(timezone.utc),
+        "rationale": "test order",
+    }
+    values.update(changes)
+    return SignalProposal(**values)
+
+
+def make_authorization(**changes):
+    proposal = make_proposal(**changes)
+    return ExecutionAuthorization.issue(
+        proposal,
+        proposal.proposed_quantity,
+        "test-risk-v1",
+        reference_price=Decimal(100),
+    )
+
+
+@pytest.mark.asyncio
+async def test_demo_adapter_submits_market_order_with_decimal_safe_precision():
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    adapter = CCXTDemoExecutionAdapter(market)
+    order_id = await adapter.submit(make_authorization())
+    assert order_id == "demo-order-1"
+    assert exchange.switched == [True]
+    assert len(exchange.created) == 1
+    symbol, order_type, side, amount, price, params = exchange.created[0]
+    assert (symbol, order_type, side) == ("BTC/USDT", "market", "buy")
+    assert amount == "0.1000"
+    assert price is None
+    assert params["clientOrderId"]
+    assert len(params["clientOrderId"]) == 32
+    await market.close()
+
+
+@pytest.mark.asyncio
+async def test_demo_execution_requires_explicit_private_demo_credentials():
+    with pytest.raises(PermissionError, match="Demo credentials"):
+        CCXTDemoExecutionAdapter(BinanceSpotDemoAdapter(exchange=FakeExchange()))
+
+
+@pytest.mark.asyncio
+async def test_limit_order_is_rounded_and_sent_with_time_in_force():
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    proposal = make_proposal(
+        order_type="limit",
+        limit_price=Decimal("99.999"),
+        time_in_force="IOC",
+        post_only=True,
+    )
+    authorization = ExecutionAuthorization.issue(
+        proposal, proposal.proposed_quantity, "risk-v1", reference_price=Decimal(100)
+    )
+    await CCXTDemoExecutionAdapter(market).submit(authorization)
+    _, order_type, _, amount, price, params = exchange.created[0]
+    assert order_type == "limit"
+    assert amount == "0.1000"
+    assert price == "100.00"
+    assert params["timeInForce"] == "IOC"
+    assert params["postOnly"] is True
+
+
+@pytest.mark.asyncio
+async def test_derivative_order_sets_leverage_margin_and_hedge_mode_reduce_only():
+    exchange = FakeBybitDerivatives()
+    market = BybitDerivativesDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    proposal = make_proposal(
+        instrument_id="BTC/USDT:USDT",
+        side=Side.SELL,
+        proposed_quantity=Decimal(10),
+        order_type="limit",
+        limit_price=Decimal(1000),
+        reduce_only=True,
+        position_mode="hedged",
+        position_side="LONG",
+        leverage=Decimal(2),
+        margin_mode="isolated",
+    )
+    authorization = ExecutionAuthorization.issue(
+        proposal, proposal.proposed_quantity, "risk-v1", reference_price=Decimal(1000)
+    )
+    order_id = await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert order_id == "demo-order-1"
+    assert exchange.position_settings == [(True, "BTC/USDT:USDT")]
+    assert exchange.margin_settings == [("isolated", "BTC/USDT:USDT")]
+    assert exchange.leverage_settings == [(2, "BTC/USDT:USDT", {"marginMode": "isolated"})]
+    params = exchange.created[0][5]
+    assert params["reduceOnly"] is True
+    assert params["positionIdx"] == 1
+    assert params["timeInForce"] == "GTC"
+
+
+@pytest.mark.asyncio
+async def test_derivative_execution_rejects_inverse_contracts():
+    exchange = FakeBybitDerivatives()
+
+    async def inverse_markets():
+        markets = await FakeBybitDerivatives.load_markets(exchange)
+        market = markets["BTC/USDT:USDT"]
+        market["linear"] = False
+        market["inverse"] = True
+        return markets
+
+    exchange.load_markets = inverse_markets
+    market = BybitDerivativesDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    proposal = make_proposal(
+        instrument_id="BTC/USDT:USDT",
+        proposed_quantity=Decimal(10),
+        leverage=Decimal(2),
+    )
+    authorization = ExecutionAuthorization.issue(
+        proposal, proposal.proposed_quantity, "risk-v1", reference_price=Decimal(1000)
+    )
+    with pytest.raises(ValueError, match="inverse"):
+        await CCXTDemoExecutionAdapter(market).submit(authorization)
+
+
+@pytest.mark.asyncio
+async def test_order_status_normalizes_partial_fill_without_losing_remaining_quantity():
+    order = DemoOrderSnapshot.from_ccxt({
+        "id": "o-1", "symbol": "BTC/USDT", "side": "buy", "type": "limit",
+        "status": "open", "amount": "1", "filled": "0.4", "remaining": "0.6",
+        "average": "100", "timestamp": 1798360000000,
+    })
+    assert order.status == "partially_filled"
+    assert order.filled == Decimal("0.4")
+    assert order.remaining == Decimal("0.6")
+    assert order.average_price == Decimal(100)
+
+
+@pytest.mark.asyncio
+async def test_order_lifecycle_persists_partial_fills_idempotently(tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    execution = ExecutionCoordinator(CCXTDemoExecutionAdapter(market))
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'orders.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        execution,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    authorization = make_authorization()
+    venue_order_id = await lifecycle.submit(authorization)
+    assert venue_order_id == "demo-order-1"
+    assert store.list_orders()[0].status == "open"
+
+    exchange.order_filled = "0.04"
+    exchange.order_average = "99"
+    exchange.trades = [{
+        "id": "fill-1", "order": "demo-order-1", "symbol": "BTC/USDT",
+        "side": "buy", "amount": "0.04", "price": "99", "cost": "3.96",
+        "fee": {"cost": "0.001"}, "timestamp": 1798360000000,
+    }]
+    snapshot = await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
+    assert snapshot.status == "partially_filled"
+    order = store.list_orders()[0]
+    assert order.status == "partially_filled"
+    assert order.filled_quantity == Decimal("0.04")
+    assert order.average_price == Decimal(99)
+    assert len(store.list_fills()) == 1
+
+    await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
+    assert len(store.list_fills()) == 1
+
+    exchange.order_status = "canceled"
+    canceled = await lifecycle.cancel_order(venue_order_id, "BTC/USDT")
+    assert canceled.status == "canceled"
+    assert canceled.filled == Decimal("0.04")
+    assert store.list_orders()[0].status == "canceled"
+    store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_definitive_venue_rejection_is_not_reported_as_unknown():
+    exchange = FakeExchange()
+    exchange.order_error = InsufficientFunds
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    adapter = CCXTDemoExecutionAdapter(market)
+    with pytest.raises(DefinitiveDemoOrderRejection, match="InsufficientFunds"):
+        await adapter.submit(make_authorization())
+
+
+@pytest.mark.asyncio
+async def test_pre_submit_precision_failure_is_typed_as_not_submitted():
+    exchange = FakeExchange()
+
+    def zero_amount(symbol, amount):
+        return "0.0000"
+
+    exchange.amount_to_precision = zero_amount
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    with pytest.raises(OrderNotSubmitted, match="ValueError"):
+        await CCXTDemoExecutionAdapter(market).submit(make_authorization())
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_does_not_claim_complete_historical_coverage():
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    report = await CCXTDemoExecutionAdapter(market).reconcile()
+    assert report["complete"] is False
+    assert report["history_complete"] is False
+    assert report["scope"] == "open_orders_recent_fills_and_current_positions"
+
+
+def test_signal_order_parameters_require_consistent_limit_and_position_modes():
+    with pytest.raises(ValueError, match="limit orders require"):
+        make_proposal(order_type="limit")
+    with pytest.raises(ValueError, match="hedged position mode requires"):
+        make_proposal(position_mode="hedged")
+    with pytest.raises(ValueError, match="one-way position mode requires"):
+        make_proposal(position_side="LONG")
+
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_persists_external_fill_without_claiming_complete_history(tmp_path):
+    exchange = FakeExchange()
+    exchange.trades = [{
+        "id": "external-fill-1", "order": "external-order-1", "symbol": "BTC/USDT",
+        "side": "buy", "amount": "0.02", "price": "101", "cost": "2.02",
+        "fee": {"cost": "0.001"}, "timestamp": 1798360000000,
+    }]
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    execution = ExecutionCoordinator(CCXTDemoExecutionAdapter(market))
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'reconcile.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        execution,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    report = await lifecycle.reconcile()
+    assert report["complete"] is False
+    balance_events = store.read_after(event_type="portfolio.account_balance_snapshot")
+    assert len(balance_events) == 1
+    assert balance_events[0].payload["balances"]["USDT"] == "1000"
+    orders = store.list_orders()
+    assert len(orders) == 1
+    assert orders[0].venue_order_id == "external-order-1"
+    assert orders[0].status == "external_fills_only"
+    assert orders[0].filled_quantity == Decimal("0.02")
+    assert len(store.list_fills()) == 1
+    await lifecycle.reconcile()
+    assert len(store.list_fills()) == 1
+    assert store.list_orders()[0].filled_quantity == Decimal("0.02")
+    exchange.trades.append({
+        "id": "external-fill-2", "order": "external-order-1", "symbol": "BTC/USDT",
+        "side": "buy", "amount": "0.03", "price": "103", "cost": "3.09",
+        "fee": {"cost": "0.001"}, "timestamp": 1798360001000,
+    })
+    await lifecycle.reconcile()
+    assert len(store.list_fills()) == 2
+    assert store.list_orders()[0].filled_quantity == Decimal("0.05")
+    store.close()
+
+
+
+class FakeOKXDerivatives(FakeBybitDerivatives):
+    id = "okx"
+
+
+@pytest.mark.asyncio
+async def test_okx_demo_hedged_short_position_parameters_are_mapped():
+    exchange = FakeOKXDerivatives()
+    market = OKXDerivativesDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret", "demo-passphrase"),
+        exchange=exchange,
+    )
+    proposal = make_proposal(
+        instrument_id="BTC/USDT:USDT",
+        side=Side.BUY,
+        proposed_quantity=Decimal(10),
+        order_type="limit",
+        limit_price=Decimal(1000),
+        reduce_only=True,
+        position_mode="hedged",
+        position_side="SHORT",
+        leverage=Decimal(2),
+        margin_mode="cross",
+    )
+    authorization = ExecutionAuthorization.issue(
+        proposal, proposal.proposed_quantity, "risk-v1", reference_price=Decimal(1000)
+    )
+    await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert exchange.switched == [True]
+    params = exchange.created[0][5]
+    assert params["reduceOnly"] is True
+    assert params["posSide"] == "short"
+    assert params["clientOrderId"]
+
+
+
+@pytest.mark.asyncio
+async def test_durable_demo_lifecycle_can_be_wired_directly_into_trading_pipeline(tmp_path):
+    from autotrader.engine.pipeline import TradingPipeline
+    from autotrader.engine.risk_gate import IndependentRiskGate
+    from autotrader.engine.event_bus import EventBus
+
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    adapter = CCXTDemoExecutionAdapter(market)
+
+    async def complete_initial_reconciliation():
+        return {
+            "complete": True,
+            "history_complete": True,
+            "open_orders": (),
+            "positions": (),
+            "recent_fills": (),
+        }
+
+    adapter.reconcile = complete_initial_reconciliation
+    coordinator = ExecutionCoordinator(adapter)
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'pipeline.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        coordinator,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    bus = EventBus(maxsize=10)
+    pipeline = TradingPipeline(
+        strategy=Strategy(),
+        risk_gate=IndependentRiskGate(
+            lambda signal, state: (True, signal.proposed_quantity, "approved"),
+            policy_version="test-risk-v1",
+        ),
+        execution=lifecycle,
+        events=bus,
+        event_store=store,
+    )
+    await pipeline.reconcile()
+    outcomes = await pipeline.process_snapshot(
+        {"last": 100},
+        {"mark_price": Decimal(100), "equity": Decimal(1000)},
+    )
+    assert outcomes[0].approved
+    assert outcomes[0].venue_order_id == "demo-order-1"
+    assert len(store.list_orders(venue="binance")) == 1
+    assert store.list_orders(venue="binance")[0].status == "open"
+    bus.close()
+    store.close()

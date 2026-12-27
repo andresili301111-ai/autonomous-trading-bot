@@ -1,10 +1,12 @@
 """Authorization-only execution coordinator with idempotency protection."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
+from uuid import UUID
 
-from autotrader.engine.signals import AccountMode, ExecutionAuthorization
 from autotrader.engine.ports import DemoExecutionPort
+from autotrader.engine.signals import AccountMode, ExecutionAuthorization
 
 
 class ExecutionCoordinator:
@@ -31,5 +33,51 @@ class ExecutionCoordinator:
             raise ValueError("proposal has already been submitted or has an unknown outcome")
         self._consumed.add(key)
         self._submitted_proposals.add(proposal_key)
-        return await self._adapter.submit(authorization)
+        venue_order_id = await self._adapter.submit(authorization)
+        if not isinstance(venue_order_id, str) or not venue_order_id.strip():
+            raise RuntimeError("Demo adapter returned no venue order id; reconcile before retrying")
+        return venue_order_id
 
+    async def cancel_order(self, venue_order_id: str, instrument_id: str) -> object:
+        if not venue_order_id or not instrument_id:
+            raise ValueError("venue_order_id and instrument_id are required")
+        cancel = getattr(self._adapter, "cancel_order", None)
+        if not callable(cancel):
+            raise NotImplementedError("Demo adapter does not implement order cancellation")
+        return await cancel(venue_order_id, instrument_id)
+
+    async def fetch_order(self, venue_order_id: str, instrument_id: str) -> object:
+        if not venue_order_id or not instrument_id:
+            raise ValueError("venue_order_id and instrument_id are required")
+        fetch = getattr(self._adapter, "fetch_order", None)
+        if not callable(fetch):
+            raise NotImplementedError("Demo adapter does not implement order status queries")
+        return await fetch(venue_order_id, instrument_id)
+
+    async def reconcile(self) -> Mapping[str, object]:
+        reconcile = getattr(self._adapter, "reconcile", None)
+        if not callable(reconcile):
+            raise NotImplementedError("Demo adapter does not implement reconciliation")
+        result = await reconcile()
+        if not isinstance(result, Mapping):
+            raise TypeError("Demo reconciliation must return a mapping")
+        return result
+
+
+
+    async def fetch_my_trades(
+        self,
+        instrument_id: str | None,
+        *,
+        since: int | None = None,
+        limit: int = 100,
+    ) -> tuple[Mapping[str, object], ...]:
+        fetch = getattr(self._adapter, "fetch_my_trades", None)
+        if not callable(fetch):
+            raise NotImplementedError("Demo adapter does not implement fill history")
+        return await fetch(instrument_id, since=since, limit=limit)
+
+
+    def release_definitive_rejection(self, proposal_id: UUID) -> None:
+        """Release idempotency reservation only when no venue order was accepted."""
+        self._submitted_proposals.discard(str(proposal_id))

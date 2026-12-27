@@ -1,0 +1,35 @@
+# Demo order execution and lifecycle
+
+## Scope
+
+The read-only exchange adapters remain separate from the order-capable layer. CCXTDemoExecutionAdapter wraps an authenticated adapter whose account mode is Demo and whose CCXT environment switch has already been enabled. It refuses adapters without explicit Demo credentials.
+
+Implemented in this increment:
+
+- Market and order values are rounded through CCXT amount_to_precision and price_to_precision, then checked again against active status and amount/price/cost limits before submission.
+- Market and limit order submission use short-lived risk-issued authorizations and deterministic client order IDs derived from the proposal UUID.
+- Derivative submission requires explicit leverage, margin mode and position mode. It calls CCXT set_position_mode, set_margin_mode and set_leverage before creating the order.
+- Derivative sells must be reduce-only; inverse/unclassified contracts are rejected by this adapter until inverse settlement accounting is implemented.
+- Cancel and fetch-order operations preserve partial-fill quantities and remaining quantity.
+- Definitive pre-submit failures and venue rejections are distinguished from network/unknown outcomes. Only a definitive rejection releases the proposal's idempotency reservation; ambiguous outcomes keep the trading hold active.
+- DemoOrderLifecycle persists accepted orders and deduplicated trade fills in SQLAlchemy. Repeated fill reports are idempotent.
+
+## Reconciliation safety
+
+TradingPipeline requires startup reconciliation by default and will not call the strategy before a complete report has been accepted. The adapter can fetch current open orders, bounded recent fills and current positions. This is not proof of complete order/fill history. Its reconciliation report deliberately sets complete=false and history_complete=false. TradingPipeline therefore keeps its execution hold active and will not resume from this report alone. DemoOrderLifecycle persists accepted orders, partial fills and explicit position reports; unmatched venue fills are recorded as external-fill-only orders, without inventing their original total order size. A later venue-specific reconciliation implementation must establish full coverage, persist all relevant order/fill/position reports, and only then return complete=true.
+
+## Venue configuration
+
+- Binance Demo: BINANCE_DEMO_API_KEY and BINANCE_DEMO_API_SECRET.
+- Bybit Demo: BYBIT_DEMO_API_KEY and BYBIT_DEMO_API_SECRET.
+- OKX Demo: OKX_DEMO_API_KEY, OKX_DEMO_API_SECRET and OKX_DEMO_API_PASSPHRASE.
+
+Do not put credentials in the repository or logs. Use GitHub Actions secrets or a local secret manager. The public smoke run from the GitHub-hosted runner reported region blocks for Binance and Bybit; that is an unverified environment result, not a reason to bypass exchange restrictions.
+
+## Upstream design references
+
+- CCXT provides the maintained unified API for create/cancel order, clientOrderId, reduceOnly, timeInForce, leverage and margin-mode methods: https://github.com/ccxt/ccxt and https://docs.ccxt.com/docs/manual.
+- Hummingbot's connector lifecycle is a reference for tracking accepted orders through fills and terminal states: https://hummingbot.org/connectors/connectors/architecture/order_lifecycle/.
+- NautilusTrader's execution reconciliation is a reference for treating incomplete reports as unresolved and blocking strategy startup: https://nautilustrader.io/docs/latest/concepts/execution/reconciliation/.
+
+These are architectural references; no upstream implementation is copied wholesale.
