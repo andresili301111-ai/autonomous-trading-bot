@@ -119,6 +119,7 @@ function renderWorkspace(email: string) {
   let polling = false;
   let disposed = false;
   let accountLoading = false;
+  let demoConnectError = "";
 
   async function checkStatus() {
     if (polling || disposed || document.visibilityState === "hidden") return;
@@ -148,7 +149,7 @@ function renderWorkspace(email: string) {
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
-      notice.textContent = botHold
+      notice.textContent = demoConnectError || (botHold
         ? "SAFETY HOLD: an order or account state needs reconciliation. Restart is disabled."
         : health.bot_status === "degraded" && health.bot_last_error
           ? "Last cycle failed; the scheduled engine will retry safely: " + health.bot_last_error
@@ -158,7 +159,7 @@ function renderWorkspace(email: string) {
             ? "Bybit Demo and Python SMA engine are ready. Start runs a real Demo Spot strategy; no live endpoints are used."
             : demoReady
               ? "Bybit Demo connected. Waiting for the Python strategy engine."
-              : "Demo exchange connection is not configured. No orders can be placed."; 
+              : "Demo exchange connection is not configured. No orders can be placed.");
       tradingPanel.hidden = !demoReady || !engineReady;
       if (demoReady && engineReady) void loadBotData();
       updated.textContent = new Intl.DateTimeFormat(undefined, {
@@ -293,11 +294,19 @@ function renderWorkspace(email: string) {
       (document.querySelector<HTMLInputElement>("#demo-api-key")!).value="";
       (document.querySelector<HTMLInputElement>("#demo-api-secret")!).value="";
       demoForm.hidden=true;
+      demoConnectError = "";
       notice.textContent="Bybit Demo key verified. Read access and the reported trade permissions are confirmed. The trading engine is not connected yet; no orders have been placed.";
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
-      notice.textContent=reason.startsWith("Stop and reconcile the Demo bot")?"Credential changes are blocked while a position, order or OCO bracket is active. "+reason:reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+      demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
+        : reason === "demo_credentials_encryption_not_configured" ? "Demo credential encryption is not configured on the server."
+        : reason === "bybit_api_key_read_only" ? "This key is read-only. Create a Bybit Demo key with read and trade permissions."
+        : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
+        : reason === "bybit_rejected_credentials_or_permissions" ? "Bybit rejected the Demo key or it lacks account-read permissions. Confirm this is a Bybit Demo key, not a Live key."
+        : reason === "demo_connection_failed" ? "The server could not complete the Bybit Demo connection. This is not yet enough information to identify whether the cause is the key, permissions, or Bybit network access."
+        : "Bybit Demo connection failed: " + reason;
+      notice.textContent = demoConnectError;
     } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
   });
   document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{
