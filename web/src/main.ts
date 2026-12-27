@@ -43,7 +43,7 @@ function renderWorkspace(email: string) {
         <aside class="control-column" id="execution-controls">
           <div class="column-caption"><span>WORKSPACE</span><span>01 — 03</span></div>
           <section class="account-card" id="account-data" hidden aria-live="polite">
-            <div class="account-card-top"><span class="eyebrow-label">BYBIT / DEMO ACCOUNT</span><span class="sync-state"><i></i> SYNCED</span></div>
+            <div class="account-card-top"><span class="eyebrow-label">BYBIT / DEMO ACCOUNT</span><span class="sync-state"><i></i> CONNECTED</span></div>
             <div class="equity-label">Total equity</div>
             <strong class="equity-value" id="demo-equity">—</strong>
             <div class="account-divider"></div>
@@ -74,7 +74,7 @@ function renderWorkspace(email: string) {
             </form>
           </section>
           <section class="service-card">
-            <div class="service-heading"><span class="eyebrow-label">SYSTEM STATUS</span><span class="service-live"><i></i> LIVE CHECK</span></div>
+            <div class="service-heading"><span class="eyebrow-label">SYSTEM STATUS</span><span class="service-live"><i></i> STATUS</span></div>
             <div class="service-row"><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
             <div class="service-row"><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div>
             <div class="service-row"><span>Execution</span><strong id="execution-status">Disabled</strong></div>
@@ -83,7 +83,7 @@ function renderWorkspace(email: string) {
         <main class="main-column" id="overview">
           <section class="page-intro">
             <div class="intro-copy"><div class="breadcrumb"><span>PRIVATE WORKSPACE</span><i>/</i><b>OVERVIEW</b></div><div class="intro-title-row"><h2>Trading overview</h2><span class="live-clock"><i></i> UPDATED <b id="updated">—</b></span></div><p>One view of your strategy, account exposure and execution state.</p></div>
-            <div class="strategy-identity"><span class="strategy-emblem">S<span>↗</span></span><div><small>ACTIVE STRATEGY</small><strong>SMA <i>5 / 20</i></strong></div></div>
+            <div class="strategy-identity"><span class="strategy-emblem">S<span>↗</span></span><div><small>STRATEGY MODEL</small><strong>SMA <i>5 / 20</i></strong></div></div>
           </section>
           <section class="status-banner">
             <div class="status-indicator"><i class="dot" id="status-dot"></i><div><small>STRATEGY STATUS</small><strong id="bot-status" aria-live="polite">Checking status</strong></div></div>
@@ -91,7 +91,7 @@ function renderWorkspace(email: string) {
           </section>
           <section class="overview-empty" aria-live="polite">
             <div class="empty-visual" aria-hidden="true"><div class="visual-orbit orbit-a"></div><div class="visual-orbit orbit-b"></div><div class="visual-orbit orbit-c"></div><div class="visual-core"><i></i></div><span class="visual-point point-a"></span><span class="visual-point point-b"></span><div class="visual-coordinate">MARKET SIGNAL / STANDBY</div></div>
-            <div class="empty-copy"><span class="eyebrow-label">AWAITING VERIFIED DATA</span><h3>Your trading workspace,<br><em>ready when you are.</em></h3><p>Connect the Bybit Demo account and confirm the trading engine. Verified balances, performance and order activity will populate this view automatically.</p><div class="empty-tags"><span><i></i> NO MOCK DATA</span><span>DEMO ONLY</span><span>RISK CONTROLS ACTIVE</span></div></div>
+            <div class="empty-copy"><span class="eyebrow-label">AWAITING VERIFIED DATA</span><h3>Your trading workspace,<br><em>ready when you are.</em></h3><p>Connect the Bybit Demo account and confirm the trading engine. Verified balances, performance and order activity will populate this view automatically.</p><div class="empty-tags"><span><i></i> NO MOCK DATA</span><span>DEMO ONLY</span><span>LIVE ROUTING DISABLED</span></div></div>
           </section>
           <section class="trading-data" id="trading-data" hidden aria-live="polite">
             <div class="performance-header"><div><span class="eyebrow-label">01 / PERFORMANCE</span><h3>Strategy performance</h3></div><span class="verified-source"><i></i> VERIFIED ENGINE DATA</span></div>
