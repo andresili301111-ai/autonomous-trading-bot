@@ -7,10 +7,10 @@ requires persistence and venue reconciliation.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
-from typing import Mapping
 
 
 class MarketKind(str, Enum):
@@ -52,13 +52,13 @@ class TrackedOrder:
         )):
             raise ValueError("order identity fields, including account_id, are required")
         if not isinstance(self.market_kind, MarketKind):
-            raise ValueError("market_kind must be a MarketKind")
+            raise TypeError("market_kind must be a MarketKind")
         if self.side not in {"buy", "sell"}:
             raise ValueError("side must be 'buy' or 'sell'")
         if self.position_side is not None and not isinstance(self.position_side, PositionSide):
             raise ValueError("position_side must be a PositionSide")
         if not isinstance(self.reduce_only, bool):
-            raise ValueError("reduce_only must be a bool")
+            raise TypeError("reduce_only must be a bool")
         _valid_decimal(self.quantity, "quantity")
         _valid_decimal(self.filled, "filled", allow_zero=True)
         if self.filled > self.quantity:
