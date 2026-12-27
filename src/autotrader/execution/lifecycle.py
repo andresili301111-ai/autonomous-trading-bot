@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -131,12 +132,12 @@ class DemoOrderLifecycle:
             persisted += int(self._store.record_fill(record))
         return persisted
 
-    def _refresh_known_order_fill_totals(self, order: OrderRecord) -> None:
+    def _refresh_known_order_fill_totals(self, order: OrderRecord) -> OrderRecord:
         """Bring a known order's fill aggregate forward without regressing venue state."""
         fills = self._store.list_fills(venue=self._venue, limit=10_000)
         order_fills = [fill for fill in fills if fill.order_id == order.id]
         if not order_fills:
-            return
+            return order
 
         recorded_quantity = sum(
             (fill.quantity for fill in order_fills),
@@ -160,7 +161,7 @@ class DemoOrderLifecycle:
         elif filled_quantity > 0 and status == "open":
             status = "partially_filled"
 
-        self._store.upsert_order(OrderRecord(
+        refreshed = OrderRecord(
             id=order.id,
             venue=order.venue,
             venue_order_id=order.venue_order_id,
@@ -173,7 +174,9 @@ class DemoOrderLifecycle:
             filled_quantity=filled_quantity,
             average_price=average_price,
             updated_at=datetime.now(timezone.utc),
-        ))
+        )
+        self._store.upsert_order(refreshed)
+        return refreshed
 
     def _persist_reconciliation_fills(self, trades) -> int:
         groups: dict[str, list[dict]] = {}
@@ -272,6 +275,20 @@ class DemoOrderLifecycle:
         local_order = self._persist_order_snapshot(snapshot)
         trades = await self._execution.fetch_my_trades(instrument_id, limit=1000)
         self._persist_fills(trades, venue_order_id=venue_order_id, local_order=local_order)
+        refreshed_order = self._refresh_known_order_fill_totals(local_order)
+        if refreshed_order is not local_order:
+            return replace(
+                snapshot,
+                status=refreshed_order.status,
+                filled=refreshed_order.filled_quantity,
+                remaining=max(Decimal(0), refreshed_order.quantity - refreshed_order.filled_quantity),
+                average_price=refreshed_order.average_price,
+                cost=(
+                    refreshed_order.average_price * refreshed_order.filled_quantity
+                    if refreshed_order.average_price is not None
+                    else snapshot.cost
+                ),
+            )
         return snapshot
 
     async def fetch_order(self, venue_order_id: str, instrument_id: str):

@@ -668,3 +668,49 @@ async def test_limit_long_stop_loss_above_current_market_reference_is_rejected()
         await CCXTDemoExecutionAdapter(market).submit(authorization)
     assert "long stop-loss must remain below both" in str(error.value.__cause__)
     assert exchange.created == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_order_uses_trade_fills_when_order_snapshot_is_stale(tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    execution = ExecutionCoordinator(CCXTDemoExecutionAdapter(market))
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'stale-order-snapshot.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        execution,
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    venue_order_id = await lifecycle.submit(make_authorization())
+
+    # The order endpoint still reports zero fills, while the trade endpoint
+    # already exposes the partial execution.
+    exchange.order_filled = "0"
+    exchange.order_average = None
+    exchange.trades = [{
+        "id": "stale-snapshot-fill-1", "order": venue_order_id, "symbol": "BTC/USDT",
+        "side": "buy", "amount": "0.04", "price": "99", "cost": "3.96",
+        "fee": {"cost": "0.001"}, "timestamp": 1798360000000,
+    }]
+    snapshot = await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
+
+    assert snapshot.status == "partially_filled"
+    assert snapshot.filled == Decimal("0.04")
+    assert snapshot.remaining == Decimal("0.06")
+    assert snapshot.average_price == Decimal(99)
+    order = store.list_orders()[0]
+    assert order.status == "partially_filled"
+    assert order.filled_quantity == Decimal("0.04")
+    assert order.average_price == Decimal(99)
+    assert len(store.list_fills()) == 1
+
+    # A repeated refresh is idempotent and keeps the trade-derived aggregate.
+    snapshot = await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
+    assert snapshot.filled == Decimal("0.04")
+    assert len(store.list_fills()) == 1
+    store.close()
