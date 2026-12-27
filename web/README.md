@@ -12,7 +12,7 @@ Configure these resources before using the connection form:
 
 1. D1 binding `AUTH_DB` and the SQL migrations in `web/migrations`.
 2. Encrypted Worker secret `APP_ACCESS_PASSWORD` (at least 16 characters).
-3. Encrypted Worker secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`: base64 encoding of exactly 32 random bytes. Generate it once with `openssl rand -base64 32`, then set it with `npx wrangler secret put DEMO_CREDENTIALS_ENCRYPTION_KEY`.
+3. Encrypted Worker secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`: exactly 32 random bytes, encoded as base64 or 64-character hexadecimal. Generate it once with `openssl rand -base64 32` or `openssl rand -hex 32`, then set it with `npx wrangler secret put DEMO_CREDENTIALS_ENCRYPTION_KEY`.
 4. Keep the encryption key stable. Replacing it without re-encrypting the saved credentials makes previously stored API credentials undecryptable.
 5. Optional `OWNER_EMAIL` is only a workspace label, not identity verification.
 
