@@ -67,7 +67,22 @@ def test_transactional_order_fill_position_repository(tmp_path):
                               mark_price=Decimal(50000), leverage=Decimal(1))
     store.upsert_position(position)
     assert len(store.list_positions()) == 1
-    assert store.delete_position(venue="bybit", account_id="demo-1", instrument_id="BTC/USDT")
+    short_position = PositionRecord(
+        id=str(uuid4()), venue="bybit", account_id="demo-1",
+        instrument_id="BTC/USDT", market_type="swap", side="short",
+        quantity=Decimal("0.05"), entry_price=Decimal(50000),
+        mark_price=Decimal(50000), leverage=Decimal(2),
+    )
+    store.upsert_position(short_position)
+    assert {item.side for item in store.list_positions()} == {"long", "short"}
+    assert store.delete_position(
+        venue="bybit", account_id="demo-1", instrument_id="BTC/USDT", side="long"
+    )
+    remaining = store.list_positions()
+    assert len(remaining) == 1 and remaining[0].side == "short"
+    assert store.delete_position(
+        venue="bybit", account_id="demo-1", instrument_id="BTC/USDT", side="short"
+    )
     assert store.list_positions() == []
 
 

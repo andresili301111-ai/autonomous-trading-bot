@@ -4,7 +4,7 @@ This document distinguishes implemented code from venue-verified behavior. No cr
 
 ## Durable state and independent risk foundation
 
-The durable event store and relational schema in this increment provide SQLAlchemy persistence for events, orders, fills and positions. The event append operation is idempotent by event UUID. SQLite is suitable for local development; production deployments should use PostgreSQL and schema migrations before stateful operation.
+The durable event store and relational schema in this increment provide SQLAlchemy persistence for events, orders, fills and positions. Position identity includes venue, account, instrument and side so hedge-mode long and short legs do not overwrite each other. The event append operation is idempotent by event UUID. SQLite is suitable for local development; production deployments should use PostgreSQL and schema migrations before stateful operation.
 
 The portfolio risk policy is independent of strategy/ML objects and fails closed on non-Demo mode, emergency stop, disabled trading, stale market data, stale account-state snapshots, invalid account values, daily loss/drawdown thresholds, leverage, order/position/portfolio notional, open-position count and available margin. The current policy is deliberately conservative: sell proposals can only reduce an existing long position. It is not yet a complete derivatives margin model and must not be represented as one.
 
