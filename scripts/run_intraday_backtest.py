@@ -164,6 +164,9 @@ def run(args: argparse.Namespace) -> dict:
     initial_equity = Decimal(args.initial_equity)
     fee_rate = Decimal(args.fee_rate)
     slippage_rate = Decimal(args.slippage_rate)
+    order_budget = Decimal(args.order_budget)
+    if not Decimal(5) <= order_budget <= Decimal(25):
+        raise ValueError("order budget must be between 5 and 25 USDT")
     risk_policy = IntradayRiskPolicy(
         risk_fraction=Decimal("0.0025"),
         max_daily_loss_fraction=Decimal("0.01"),
@@ -180,6 +183,7 @@ def run(args: argparse.Namespace) -> dict:
         slippage_rate=slippage_rate,
         lot_step=quantity_step,
         tick_size=tick_size,
+        max_order_notional=order_budget,
         min_quantity=minimum_quantity,
         min_notional=minimum_notional,
         risk_policy=risk_policy,
@@ -232,6 +236,7 @@ def run(args: argparse.Namespace) -> dict:
         },
         "assumptions": {
             "initial_equity": decimal_text(initial_equity),
+            "maximum_order_notional": decimal_text(order_budget),
             "taker_fee_per_side": decimal_text(fee_rate),
             "slippage_per_side": decimal_text(slippage_rate),
             "volume_participation_cap": "1%",
@@ -269,6 +274,7 @@ def main() -> None:
     parser.add_argument("--symbol", default="BTCUSDT")
     parser.add_argument("--days", type=int, default=180)
     parser.add_argument("--initial-equity", default="10000")
+    parser.add_argument("--order-budget", default="25")
     parser.add_argument("--fee-rate", default="0.001")
     parser.add_argument("--slippage-rate", default="0.001")
     parser.add_argument("--output", default="reports/intraday-backtest.json")
