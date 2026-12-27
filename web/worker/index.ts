@@ -743,6 +743,9 @@ export class BotController extends DurableObject<Env> {
     }
     const equity = Number(account.totalEquity ?? 0);
     if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo equity is unavailable");
+    const stateBeforeRisk = this.runtime();
+    if (stateBeforeRisk.enabled !== 1 || stateBeforeRisk.reconciliation_hold === 1 || stateBeforeRisk.generation !== generation) return;
+    state = stateBeforeRisk;
     const today = new Date().toISOString().slice(0,10);
     let dailyStart = Number(state.daily_start_equity ?? equity);
     let peak = Math.max(Number(state.peak_equity ?? equity), equity);
