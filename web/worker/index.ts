@@ -1641,6 +1641,8 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
       const fills = Array.isArray(journal.fills) ? journal.fills : [];
       const orders = Array.isArray(account?.openOrders) ? account.openOrders : [];
       const positions = Array.isArray(account?.positions) ? account.positions.filter((p:any)=>Number(p.size ?? 0)>0) : [];
+      const positionLines = positions.slice(0,4).map((p:any)=>"• "+htmlEscape(p.symbol)+" "+htmlEscape(p.side)+" · "+htmlEscape(p.size)+" · P&amp;L "+telegramMoney(p.unrealisedPnl)+" USDT").join("\n") || "Нет открытых позиций.";
+      const orderLines = orders.slice(0,4).map((o:any)=>"• "+htmlEscape(o.symbol)+" "+htmlEscape(o.side)+" "+htmlEscape(o.orderType)+" · "+htmlEscape(o.orderStatus)).join("\n") || "Нет открытых ордеров.";
       const age = Number(state.last_tick_at ?? 0) > 0 ? Math.max(0,Math.floor((Date.now()-Number(state.last_tick_at))/1000)) + " сек. назад" : "нет данных";
       const total = Number(trading.total_pnl_quote ?? 0);
       reply = "<b>╔══ ПОЛНЫЙ ОТЧЁТ БОТА ══╗</b>\n" +
@@ -1662,8 +1664,8 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "<b>БИРЖЕВОЙ АККАУНТ</b>\n" +
         "Equity: <b>" + (account ? telegramMoney(acct.totalEquity) + " USDT" : "—") + "</b>\n" +
         "Баланс кошелька: <b>" + (account ? telegramMoney(acct.totalWalletBalance) + " USDT" : "—") + "</b>\n" +
-        "Открытых позиций: <b>" + positions.length + "</b>\n" +
-        "Открытых ордеров: <b>" + orders.length + "</b>\n\n" +
+        "Открытых позиций: <b>" + positions.length + "</b>\n" + positionLines + "\n" +
+        "Открытых ордеров: <b>" + orders.length + "</b>\n" + orderLines + "\n\n" +
         "<b>КОНТРОЛЬ</b>\n" +
         "Reconciliation: <b>" + (state.reconciliation_hold ? "⛔ HOLD" : "🟢 CLEAR") + "</b>\n" +
         "Записей исполнений в журнале: <b>" + fills.length + "</b>\n" +
