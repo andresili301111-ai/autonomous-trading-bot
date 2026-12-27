@@ -13,11 +13,17 @@ from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.risk_policy import AccountRiskSnapshot, PortfolioRiskLimits, PortfolioRiskPolicy
 
 
-def proposal(side=Side.BUY, qty="0.001", stop_loss_price=Decimal(49000)):
+def proposal(
+    side=Side.BUY,
+    qty="0.001",
+    stop_loss_price=Decimal(49000),
+    **order_parameters,
+):
     return SignalProposal(
         "BTC/USDT", side, Decimal(qty), Decimal("0.8"), "candidate-1",
         datetime.now(timezone.utc), "test proposal",
         stop_loss_price=stop_loss_price,
+        **order_parameters,
     )
 
 
