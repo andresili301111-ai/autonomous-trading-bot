@@ -419,3 +419,33 @@ def test_event_store_rejects_non_finite_json_numbers(value, tmp_path):
         store.append(event)
     assert store.read_after() == []
     store.close()
+
+def test_excess_account_leverage_does_not_block_a_reduce_only_sell():
+    policy = PortfolioRiskPolicy(PortfolioRiskLimits())
+    state = snapshot(
+        leverage=Decimal("5"),
+        current_instrument_quantity=Decimal("0.1"),
+        current_instrument_exposure=Decimal("5000"),
+        gross_exposure=Decimal("5000"),
+        open_positions=1,
+    )
+    decision = policy.evaluate(proposal(Side.SELL, "0.05"), state)
+    assert decision.allowed
+    assert decision.approved_quantity == Decimal("0.05")
+
+
+def test_excess_requested_leverage_still_blocks_a_risk_reducing_sell():
+    policy = PortfolioRiskPolicy(PortfolioRiskLimits())
+    state = snapshot(
+        leverage=Decimal("5"),
+        current_instrument_quantity=Decimal("0.1"),
+        current_instrument_exposure=Decimal("5000"),
+        gross_exposure=Decimal("5000"),
+        open_positions=1,
+    )
+    decision = policy.evaluate(
+        proposal(Side.SELL, "0.05", leverage=Decimal("3")),
+        state,
+    )
+    assert not decision.allowed
+    assert "requested order leverage" in decision.reason
