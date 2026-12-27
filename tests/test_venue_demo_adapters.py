@@ -159,7 +159,7 @@ async def test_ccxt_float_market_limits_are_normalized_before_risk_validation():
     market = (await adapter.fetch_markets())[0]
     constraints = MarketOrderConstraints.from_ccxt_market(market)
     assert constraints.min_amount == Decimal("0.00001")
-    assert constraints.min_cost == Decimal("5")
+    assert constraints.min_cost == Decimal(5)
     assert isinstance(market["limits"]["amount"]["min"], str)
 
 
@@ -178,5 +178,5 @@ def test_zero_ccxt_limit_is_not_misrepresented_as_a_valid_minimum():
     constraints = MarketOrderConstraints.from_ccxt_market(market)
     assert constraints.min_amount is None
     assert constraints.min_cost is None
-    assert constraints.max_amount == Decimal("10")
-    assert constraints.max_cost == Decimal("1000")
+    assert constraints.max_amount == Decimal(10)
+    assert constraints.max_cost == Decimal(1000)
