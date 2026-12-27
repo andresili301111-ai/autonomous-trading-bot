@@ -8,7 +8,8 @@ interface Env {
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
   PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
   BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
-    assertCredentialsCanChange(): Promise<void>;
+    saveDemoCredentials(ownerKey: string, iv: string, ciphertext: string, updatedAt: number): Promise<void>;
+    removeDemoCredentials(ownerKey: string): Promise<void>;
     start(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
     stop(): Promise<Record<string, unknown>>;
     status(): Promise<Record<string, unknown>>;
@@ -220,13 +221,11 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
   try {
     const credentials = {apiKey,apiSecret};
     const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
-    await controller.assertCredentialsCanChange();
     const permissions = await readBybitPermissions(credentials);
     const wallet = await bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"});
     const encrypted = await encryptCredentials(env,credentials);
     const key = await ownerKey(env);
-    await env.AUTH_DB.prepare("INSERT INTO demo_exchange_credentials(owner_key,iv,ciphertext,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(owner_key) DO UPDATE SET iv=excluded.iv,ciphertext=excluded.ciphertext,updated_at=excluded.updated_at")
-      .bind(key,encrypted.iv,encrypted.ciphertext,Math.floor(Date.now()/1000)).run();
+    await controller.saveDemoCredentials(key, encrypted.iv, encrypted.ciphertext, Math.floor(Date.now()/1000));
     const account = wallet.result?.list?.[0] ?? {};
     return json({connected:true,exchange:"Bybit Demo",permissions,account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),accountType:String(account.accountType ?? "UNIFIED")}},200);
   } catch (error) {
@@ -408,15 +407,27 @@ export class BotController extends DurableObject<Env> {
     return this.ctx.storage.sql.exec(query, ...args).toArray() as T[];
   }
   private runtime(): BotRuntimeRow { return this.rows<BotRuntimeRow>("SELECT * FROM bot_runtime WHERE id=1")[0]; }
-  async assertCredentialsCanChange(): Promise<void> {
+  private assertCredentialsCanChangeUnlocked(): void {
+    const state = this.runtime();
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const protectedOrders = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
+    if (state.enabled === 1 || state.reconciliation_hold === 1 || active > 0 || protectedOrders > 0 || Number(this.accounting().net_qty) > 1e-10) {
+      throw new Error("Stop and reconcile the Demo bot, close its managed position and remove active protective orders before changing credentials");
+    }
+  }
+  async saveDemoCredentials(owner: string, iv: string, ciphertext: string, updatedAt: number): Promise<void> {
     await this.ready;
     await this.withExecutionLock(async () => {
-      const state = this.runtime();
-      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-      const protectedOrders = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
-      if (state.enabled === 1 || state.reconciliation_hold === 1 || active > 0 || protectedOrders > 0 || Number(this.accounting().net_qty) > 1e-10) {
-        throw new Error("Stop and reconcile the Demo bot, close its managed position and remove active protective orders before changing credentials");
-      }
+      this.assertCredentialsCanChangeUnlocked();
+      await this.env.AUTH_DB.prepare("INSERT INTO demo_exchange_credentials(owner_key,iv,ciphertext,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(owner_key) DO UPDATE SET iv=excluded.iv,ciphertext=excluded.ciphertext,updated_at=excluded.updated_at")
+        .bind(owner,iv,ciphertext,updatedAt).run();
+    });
+  }
+  async removeDemoCredentials(owner: string): Promise<void> {
+    await this.ready;
+    await this.withExecutionLock(async () => {
+      this.assertCredentialsCanChangeUnlocked();
+      await this.env.AUTH_DB.prepare("DELETE FROM demo_exchange_credentials WHERE owner_key=?1").bind(owner).run();
     });
   }
   private accounting(): BotAccountingRow { return this.rows<BotAccountingRow>("SELECT * FROM bot_accounting WHERE id=1")[0]; }
@@ -1101,8 +1112,7 @@ export default {
         if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
         try {
           const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
-          await controller.assertCredentialsCanChange();
-          await env.AUTH_DB.prepare("DELETE FROM demo_exchange_credentials WHERE owner_key=?1").bind(await ownerKey(env)).run();
+          await controller.removeDemoCredentials(await ownerKey(env));
           return secure(json({connected:false}));
         } catch (error) {
           return secure(json({error:error instanceof Error ? error.message : "demo_disconnect_blocked"},409));
