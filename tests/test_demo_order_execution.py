@@ -653,7 +653,7 @@ async def test_reconciliation_updates_known_order_fill_totals_when_order_is_not_
 
 
 @pytest.mark.asyncio
-async def test_limit_long_stop_loss_above_current_market_reference_is_rejected(tmp_path):
+async def test_limit_long_stop_loss_above_current_market_reference_is_rejected():
     exchange = FakeExchange()
     market = BinanceSpotDemoAdapter(
         credentials=DemoCredentials("demo-key", "demo-secret"),
