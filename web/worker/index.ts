@@ -313,7 +313,7 @@ async function bybitGetAll(credentials: DemoCredentials, path: string, params: R
   throw new Error("Bybit execution history exceeded the safe pagination limit");
 }
 async function bybitFindProtectionOrder(credentials: DemoCredentials, symbol: string, orderId: string): Promise<any | null> {
-  for (const filter of ["OcoOrder", "tpslOrder"]) {
+  for (const filter of ["OcoOrder", "tpslOrder", "StopOrder", "BidirectionalTpslOrder"]) {
     const realtime = await bybitGet(credentials, "/v5/order/realtime", {
       category:"spot", symbol, orderId, orderFilter:filter
     });
