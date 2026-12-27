@@ -31,6 +31,7 @@ class ReadOnlyDemoCCXTAdapter:
 
     exchange_id = ""
     demo_switch = ""
+    requires_password = False
 
     def __init__(
         self,
@@ -41,6 +42,8 @@ class ReadOnlyDemoCCXTAdapter:
     ) -> None:
         if market_type not in {"spot", "swap", "future"}:
             raise ValueError("market_type must be spot, swap or future")
+        if credentials is not None and self.requires_password and not credentials.password:
+            raise ValueError(f"{self.exchange_id} Demo API requires an API passphrase")
         self.market_type = market_type
         self.account_mode = AccountMode.DEMO
         self._authenticated = credentials is not None
