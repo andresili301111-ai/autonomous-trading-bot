@@ -205,6 +205,7 @@ def test_spot_short_and_risk_limit_breaches_are_rejected() -> None:
         "fee_rate": Decimal("0.001"),
         "slippage_rate": Decimal("0.0005"),
         "lot_step": Decimal("0.001"),
+        "tick_size": Decimal("0.1"),
     }
     with pytest.raises(ValueError, match="cannot open short"):
         build_trade_plan(signal(PositionSide.SHORT), **common)
