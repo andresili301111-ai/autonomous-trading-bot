@@ -252,6 +252,469 @@ async function handleDemoAccount(env: Env): Promise<Response> {
   }
 }
 
+
+class BybitApiRejection extends Error {
+  code: number;
+  constructor(code: number, message: string) { super(message); this.code = code; }
+}
+async function bybitPost(credentials: DemoCredentials, path: string, body: Record<string, unknown>): Promise<BybitEnvelope> {
+  const timestamp = String(Date.now());
+  const recvWindow = "5000";
+  const payload = JSON.stringify(body);
+  const signature = hex(await mac(credentials.apiSecret, timestamp + credentials.apiKey + recvWindow + payload));
+  const response = await fetch("https://api-demo.bybit.com" + path, {
+    method: "POST",
+    headers: {
+      "X-BAPI-API-KEY": credentials.apiKey,
+      "X-BAPI-TIMESTAMP": timestamp,
+      "X-BAPI-RECV-WINDOW": recvWindow,
+      "X-BAPI-SIGN": signature,
+      "Content-Type": "application/json",
+      "Accept": "application/json"
+    },
+    body: payload,
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error("bybit_http_" + response.status);
+  const data = await response.json() as BybitEnvelope;
+  if (data.retCode !== 0) throw new BybitApiRejection(Number(data.retCode ?? -1), String(data.retMsg ?? "Bybit rejected request"));
+  return data;
+}
+async function bybitPublicGet(path: string, params: Record<string, string>): Promise<BybitEnvelope> {
+  const query = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a.localeCompare(b))).toString();
+  const response = await fetch("https://api-demo.bybit.com" + path + (query ? "?" + query : ""), {
+    method: "GET", headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error("bybit_http_" + response.status);
+  const data = await response.json() as BybitEnvelope;
+  if (data.retCode !== 0) throw new BybitApiRejection(Number(data.retCode ?? -1), String(data.retMsg ?? "Bybit rejected market-data request"));
+  return data;
+}
+
+type BotRuntimeRow = {
+  id: number; enabled: number; status: string; symbol: string; order_notional: string;
+  started_at: number | null; updated_at: number; last_tick_at: number | null;
+  last_error: string | null; reconciliation_hold: number; daily_date: string | null;
+  daily_start_equity: string | null; peak_equity: string | null; account_json: string | null;
+};
+type BotOrderRow = {
+  client_order_id: string; order_id: string | null; symbol: string; side: string;
+  quantity: string; status: string; created_at: number; updated_at: number;
+  stop_loss: string | null; filled_quantity: string; average_price: string | null; error: string | null;
+};
+type BotAccountingRow = {
+  net_qty: string; cost_basis: string; realized_pnl: string; fees_json: string; pnl_complete: number;
+};
+
+export class BotController {
+  private ctx: any;
+  private env: Env;
+  private ready: Promise<void>;
+  constructor(ctx: any, env: Env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      const sql = ctx.storage.sql;
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_runtime (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'stopped', symbol TEXT NOT NULL DEFAULT 'BTCUSDT', order_notional TEXT NOT NULL DEFAULT '10', started_at INTEGER, updated_at INTEGER NOT NULL, last_tick_at INTEGER, last_error TEXT, reconciliation_hold INTEGER NOT NULL DEFAULT 0, daily_date TEXT, daily_start_equity TEXT, peak_equity TEXT, account_json TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_orders (client_order_id TEXT PRIMARY KEY, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, stop_loss TEXT, filled_quantity TEXT NOT NULL DEFAULT '0', average_price TEXT, error TEXT)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_fills (exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, order_id TEXT, symbol TEXT NOT NULL, side TEXT NOT NULL, quantity TEXT NOT NULL, price TEXT NOT NULL, value TEXT NOT NULL, fee TEXT NOT NULL, fee_currency TEXT NOT NULL, exec_time INTEGER NOT NULL)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, message TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL)");
+      sql.exec("CREATE TABLE IF NOT EXISTS bot_accounting (id INTEGER PRIMARY KEY CHECK(id=1), net_qty TEXT NOT NULL DEFAULT '0', cost_basis TEXT NOT NULL DEFAULT '0', realized_pnl TEXT NOT NULL DEFAULT '0', fees_json TEXT NOT NULL DEFAULT '{}', pnl_complete INTEGER NOT NULL DEFAULT 1)");
+      sql.exec("INSERT OR IGNORE INTO bot_runtime (id, updated_at) VALUES (1, ?)", Date.now());
+      sql.exec("INSERT OR IGNORE INTO bot_accounting (id) VALUES (1)");
+    });
+  }
+  private rows<T>(query: string, ...args: unknown[]): T[] {
+    return this.ctx.storage.sql.exec(query, ...args).toArray() as T[];
+  }
+  private runtime(): BotRuntimeRow { return this.rows<BotRuntimeRow>("SELECT * FROM bot_runtime WHERE id=1")[0]; }
+  private accounting(): BotAccountingRow { return this.rows<BotAccountingRow>("SELECT * FROM bot_accounting WHERE id=1")[0]; }
+  private log(type: string, message: string, payload: unknown = {}): void {
+    this.ctx.storage.sql.exec("INSERT INTO bot_events (event_type,message,payload,created_at) VALUES (?,?,?,?)",
+      type, message.slice(0, 500), JSON.stringify(payload).slice(0, 8000), Date.now());
+  }
+  private hold(message: string): void {
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='reconciliation_hold',reconciliation_hold=1,last_error=?,updated_at=? WHERE id=1",
+      message.slice(0, 500), Date.now());
+    this.log("safety_hold", message);
+  }
+  async status(): Promise<Record<string, unknown>> {
+    await this.ready;
+    const state = this.runtime();
+    const accounting = this.accounting();
+    let account: Record<string, unknown> = {};
+    try { account = state.account_json ? JSON.parse(state.account_json) as Record<string, unknown> : {}; } catch {}
+    const mark = Number(account.mark_price ?? 0);
+    const netQty = Number(accounting.net_qty);
+    const costBasis = Number(accounting.cost_basis);
+    const unrealized = mark > 0 ? mark * netQty - costBasis : 0;
+    return {
+      running: state.enabled === 1,
+      status: state.status,
+      symbol: state.symbol,
+      order_notional_usdt: state.order_notional,
+      reconciliation_hold: state.reconciliation_hold === 1,
+      last_error: state.last_error,
+      last_tick_at: state.last_tick_at,
+      account,
+      trading: {
+        position_qty: accounting.net_qty,
+        realized_pnl_quote: accounting.realized_pnl,
+        unrealized_pnl_quote: Number.isFinite(unrealized) ? unrealized.toFixed(8) : "0",
+        total_pnl_quote: (Number(accounting.realized_pnl) + unrealized).toFixed(8),
+        fees_by_currency: JSON.parse(accounting.fees_json || "{}"),
+        pnl_complete: accounting.pnl_complete === 1
+      }
+    };
+  }
+  async journal(limit = 50): Promise<Record<string, unknown>> {
+    await this.ready;
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
+    return {
+      orders: this.rows<BotOrderRow>("SELECT * FROM bot_orders ORDER BY created_at DESC LIMIT ?", safeLimit),
+      fills: this.rows("SELECT * FROM bot_fills ORDER BY exec_time DESC LIMIT ?", safeLimit),
+      events: this.rows("SELECT * FROM bot_events ORDER BY id DESC LIMIT ?", safeLimit)
+    };
+  }
+  async start(config: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    await this.ready;
+    const state = this.runtime();
+    if (state.reconciliation_hold === 1) throw new Error("Trading is held until the unresolved Demo order is reconciled");
+    const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
+    if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
+    const rawNotional = String(config.order_notional_usdt ?? "10");
+    if (!/^\d{1,3}(\.\d{1,2})?$/.test(rawNotional)) throw new Error("Demo order budget must be a decimal amount");
+    const notional = Number(rawNotional);
+    if (!Number.isFinite(notional) || notional < 5 || notional > 25) throw new Error("Per-order budget must be between 5 and 25 USDT");
+    const credentials = await loadStoredDemo(this.env);
+    if (!credentials) throw new Error("Connect a Bybit Demo account first");
+    const permissions = await readBybitPermissions(credentials);
+    if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
+    const market = await bybitPublicGet("/v5/market/instruments-info", { category: "spot", symbol });
+    const instrument = market.result?.list?.[0];
+    if (!instrument || instrument.status !== "Trading") throw new Error("The requested Spot market is not active on Bybit Demo");
+    const wallet = await bybitGet(credentials, "/v5/account/wallet-balance", { accountType: "UNIFIED" });
+    const account = wallet.result?.list?.[0] ?? {};
+    const equity = Number(account.totalEquity ?? 0);
+    if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
+    const today = new Date().toISOString().slice(0, 10);
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=1,status='running',symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1",
+      symbol, rawNotional, Date.now(), Date.now(), today, String(equity), String(equity));
+    this.log("bot_started", "Demo Spot strategy started", {symbol, order_notional_usdt:rawNotional, strategy:"SMA(5/20)"});
+    await this.ctx.storage.setAlarm(Date.now() + 1000);
+    return this.status();
+  }
+  async stop(): Promise<Record<string, unknown>> {
+    await this.ready;
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',updated_at=? WHERE id=1", Date.now());
+    await this.ctx.storage.deleteAlarm();
+    const credentials = await loadStoredDemo(this.env);
+    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')");
+    let failures = 0;
+    if (credentials) {
+      for (const order of active) {
+        try {
+          await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:order.client_order_id});
+          this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), order.client_order_id);
+        } catch (error) {
+          failures++;
+          this.ctx.storage.sql.exec("UPDATE bot_orders SET error=?,updated_at=? WHERE client_order_id=?",
+            error instanceof Error ? error.message.slice(0,300) : "cancel_failed", Date.now(), order.client_order_id);
+        }
+      }
+    } else if (active.length) failures++;
+    if (failures) this.hold("One or more bot orders could not be confirmed cancelled; reconcile before restarting");
+    else {
+      this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
+      this.log("bot_stopped", "New entries disabled; managed open orders cancellation requested");
+    }
+    return this.status();
+  }
+  async cancelOrder(clientOrderId: string): Promise<Record<string, unknown>> {
+    await this.ready;
+    if (!/^[A-Za-z0-9_-]{1,36}$/.test(clientOrderId)) throw new Error("Invalid client order identifier");
+    const order = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
+    if (!order) throw new Error("Managed Demo order not found");
+    if (!["accepted","open","partially_filled","cancel_requested"].includes(order.status)) throw new Error("Order is not cancellable");
+    const credentials = await loadStoredDemo(this.env);
+    if (!credentials) throw new Error("Bybit Demo account is not connected");
+    await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:clientOrderId});
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), clientOrderId);
+    this.log("order_cancel_requested", "Cancel requested for managed Demo order", {client_order_id:clientOrderId});
+    return this.status();
+  }
+  async alarm(): Promise<void> {
+    await this.ready;
+    if (this.runtime().enabled !== 1) return;
+    try {
+      await this.tick();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "unknown_tick_error";
+      this.ctx.storage.sql.exec("UPDATE bot_runtime SET status=CASE WHEN reconciliation_hold=1 THEN 'reconciliation_hold' ELSE 'degraded' END,last_error=?,updated_at=? WHERE id=1",
+        message.slice(0,500), Date.now());
+      this.log("tick_error", message);
+    }
+    if (this.runtime().enabled === 1) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+  }
+  private async tick(): Promise<void> {
+    let state = this.runtime();
+    if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
+    const credentials = await loadStoredDemo(this.env);
+    if (!credentials) { this.hold("Demo credentials are missing"); return; }
+    await this.reconcileOrders(credentials);
+    state = this.runtime();
+    if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    if (active > 0) return;
+
+    const symbol = state.symbol;
+    const [tickerResponse, klineResponse, marketResponse, walletResponse] = await Promise.all([
+      bybitPublicGet("/v5/market/tickers", {category:"spot",symbol}),
+      bybitPublicGet("/v5/market/kline", {category:"spot",symbol,interval:"1",limit:"100"}),
+      bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol}),
+      bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"})
+    ]);
+    const ticker = tickerResponse.result?.list?.[0];
+    const instrument = marketResponse.result?.list?.[0];
+    const account = walletResponse.result?.list?.[0] ?? {};
+    if (!ticker || !instrument || instrument.status !== "Trading") throw new Error("Bybit market data or active market metadata is unavailable");
+    const mark = Number(ticker.lastPrice);
+    const ask = Number(ticker.ask1Price);
+    const bid = Number(ticker.bid1Price);
+    const marketTimestamp = Number(tickerResponse.time ?? 0);
+    if (!Number.isFinite(mark) || mark <= 0 || !Number.isFinite(marketTimestamp) || marketTimestamp <= 0) {
+      throw new Error("Bybit ticker did not provide a valid price and server timestamp");
+    }
+    const serverNow = Number(klineResponse.time ?? marketTimestamp);
+    const rawBars = Array.isArray(klineResponse.result?.list) ? klineResponse.result.list : [];
+    const bars = rawBars
+      .filter((row:any) => Array.isArray(row) && Number(row[0]) + 60_000 <= serverNow)
+      .sort((a:any,b:any) => Number(a[0]) - Number(b[0]))
+      .slice(-100)
+      .map((row:any) => ({timestamp_ms:Number(row[0]),open:String(row[1]),high:String(row[2]),low:String(row[3]),close:String(row[4]),volume:String(row[5])}));
+    const coins = Array.isArray(account.coin) ? account.coin : [];
+    const baseCoin = String(instrument.baseCoin ?? symbol.slice(0, -4));
+    const quoteCoin = "USDT";
+    const baseRow = coins.find((coin:any) => coin.coin === baseCoin) ?? {};
+    const quoteRow = coins.find((coin:any) => coin.coin === quoteCoin) ?? {};
+    const totalBase = Math.max(0, Number(baseRow.walletBalance ?? 0));
+    const availableBase = Math.max(0, totalBase - Number(baseRow.locked ?? 0));
+    const availableQuote = Math.max(0, Number(quoteRow.walletBalance ?? 0) - Number(quoteRow.locked ?? 0));
+    const grossExposure = coins.reduce((sum:number, coin:any) => sum + Math.max(0, Number(coin.usdValue ?? 0)), 0);
+    const accounting = this.accounting();
+    const botQty = Math.max(0, Number(accounting.net_qty));
+    const lot = instrument.lotSizeFilter ?? {};
+    const priceFilter = instrument.priceFilter ?? {};
+    const minQty = Number(lot.minOrderQty ?? 0);
+    const externalQty = Math.max(0, totalBase - botQty);
+    const openPositions = botQty > 0 || externalQty >= minQty ? 1 : 0;
+    if (botQty > availableBase + Math.max(minQty / 10, 1e-10)) {
+      this.hold("Exchange Spot inventory is below the bot's persisted position; manual reconciliation required");
+      return;
+    }
+    const equity = Number(account.totalEquity ?? 0);
+    if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo equity is unavailable");
+    const today = new Date().toISOString().slice(0,10);
+    let dailyStart = Number(state.daily_start_equity ?? equity);
+    let peak = Math.max(Number(state.peak_equity ?? equity), equity);
+    if (state.daily_date !== today) dailyStart = equity;
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET daily_date=?,daily_start_equity=?,peak_equity=?,last_tick_at=?,updated_at=? WHERE id=1",
+      today, String(dailyStart), String(peak), Date.now(), Date.now());
+    const accountSnapshot = {
+      updated_at_ms: Date.now(), mark_price: String(mark), equity: String(equity),
+      available_balance: String(availableQuote), position_qty: String(botQty),
+      daily_start_equity: String(dailyStart), peak_equity: String(peak),
+      gross_exposure: String(grossExposure), open_positions: openPositions
+    };
+    const marketSnapshot = {
+      active: instrument.status === "Trading",
+      qty_step: String(lot.basePrecision ?? lot.qtyStep ?? ""),
+      min_qty: String(lot.minOrderQty ?? ""),
+      min_notional: String(lot.minOrderAmt ?? "0"),
+      tick_size: String(priceFilter.tickSize ?? "")
+    };
+    const decision = await this.env.PYTHON_ENGINE.evaluate({
+      account_mode:"demo", market_type:"spot", symbol,
+      market_data_timestamp_ms:marketTimestamp, market:marketSnapshot,
+      bars, account:accountSnapshot, config:{order_notional_usdt:state.order_notional}
+    });
+    const accountJson = {
+      equity:String(equity), available_usdt:String(availableQuote), mark_price:String(mark),
+      base_coin:baseCoin, base_balance:String(totalBase), bot_position_qty:accounting.net_qty,
+      daily_start_equity:String(dailyStart), peak_equity:String(peak),
+      strategy_signal:decision.signal ?? null, strategy_reason:decision.reason ?? null,
+      market_timestamp_ms:marketTimestamp, updated_at_ms:Date.now()
+    };
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET account_json=?,last_tick_at=?,last_error=NULL,status='running',updated_at=? WHERE id=1",
+      JSON.stringify(accountJson), Date.now(), Date.now());
+    if (decision.allowed !== true) {
+      this.log("strategy_hold", String(decision.reason ?? "No trade proposal"), {signal:decision.signal ?? null});
+      return;
+    }
+    if (decision.symbol !== symbol || !["buy","sell"].includes(String(decision.signal))) {
+      this.hold("Python engine returned an invalid or mismatched proposal");
+      return;
+    }
+    const quantity = String(decision.quantity ?? "");
+    const qtyNumber = Number(quantity);
+    if (!Number.isFinite(qtyNumber) || qtyNumber <= 0 || qtyNumber * mark > 25.01) {
+      this.hold("Python engine proposal exceeded the hard order-size boundary");
+      return;
+    }
+    const barTimestamp = Number(bars[bars.length - 1]?.timestamp_ms ?? 0);
+    if (!Number.isFinite(barTimestamp) || barTimestamp <= 0) return;
+    const side = decision.signal === "buy" ? "Buy" : "Sell";
+    const clientOrderId = "ATB" + String(barTimestamp) + (side === "Buy" ? "B" : "S");
+    if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
+    let orderBody: Record<string, unknown>;
+    if (side === "Buy") {
+      if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
+      const stopLoss = String(decision.stop_loss_price ?? "");
+      if (!Number.isFinite(Number(stopLoss)) || Number(stopLoss) <= 0 || Number(stopLoss) >= mark || Number(stopLoss) >= ask) {
+        this.hold("Protective Stop Loss failed pre-trade validation");
+        return;
+      }
+      orderBody = {
+        category:"spot", symbol, side, orderType:"Limit", qty:quantity,
+        price:String(ask), timeInForce:"IOC", orderLinkId:clientOrderId,
+        stopLoss, slOrderType:"Market", slTriggerBy:"LastPrice"
+      };
+    } else {
+      if (!Number.isFinite(bid) || bid <= 0 || botQty + 1e-10 < qtyNumber) {
+        this.hold("Sell proposal exceeds the bot-owned Spot inventory");
+        return;
+      }
+      orderBody = {
+        category:"spot", symbol, side, orderType:"Market", qty:quantity,
+        marketUnit:"baseCoin", orderLinkId:clientOrderId
+      };
+    }
+    this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?, '0')",
+      clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null);
+    this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity,symbol});
+    try {
+      const result = await bybitPost(credentials, "/v5/order/create", orderBody);
+      const orderId = String(result.result?.orderId ?? "");
+      if (!orderId) throw new Error("Bybit acknowledged order without returning orderId");
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status='accepted',updated_at=? WHERE client_order_id=?",
+        orderId, Date.now(), clientOrderId);
+      this.log("order_accepted", "Bybit Demo accepted the order; awaiting exchange confirmation", {client_order_id:clientOrderId,order_id:orderId});
+      await this.reconcileOrder(credentials, clientOrderId);
+    } catch (error) {
+      if (error instanceof BybitApiRejection) {
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET status='rejected',error=?,updated_at=? WHERE client_order_id=?",
+          error.message.slice(0,300), Date.now(), clientOrderId);
+        this.log("order_rejected", error.message, {client_order_id:clientOrderId,code:error.code});
+      } else {
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET status='unknown',error=?,updated_at=? WHERE client_order_id=?",
+          error instanceof Error ? error.message.slice(0,300) : "unknown_submit_outcome", Date.now(), clientOrderId);
+        this.hold("Order submission outcome is ambiguous; reconcile by orderLinkId before any retry");
+      }
+    }
+  }
+  private async reconcileOrders(credentials: DemoCredentials): Promise<void> {
+    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') ORDER BY created_at ASC");
+    for (const order of active) await this.reconcileOrder(credentials, order.client_order_id);
+  }
+  private async reconcileOrder(credentials: DemoCredentials, clientOrderId: string): Promise<void> {
+    const local = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
+    if (!local) return;
+    let order: any = null;
+    const realtime = await bybitGet(credentials, "/v5/order/realtime", {
+      category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, openOnly:"0", limit:"50"
+    });
+    order = realtime.result?.list?.[0] ?? null;
+    if (!order) {
+      const history = await bybitGet(credentials, "/v5/order/history", {
+        category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"50"
+      });
+      order = history.result?.list?.[0] ?? null;
+    }
+    if (!order) {
+      if (Date.now() - local.created_at > 20_000 && ["submitting","unknown","accepted"].includes(local.status)) {
+        this.hold("Bybit did not return the submitted order in realtime or history; no duplicate retry is allowed");
+      }
+      return;
+    }
+    const statusMap: Record<string,string> = {
+      New:"open", PartiallyFilled:"partially_filled", Filled:"filled",
+      Cancelled:"cancelled", PartiallyFilledCanceled:"cancelled", Rejected:"rejected"
+    };
+    const venueStatus = String(order.orderStatus ?? "unknown");
+    const localStatus = statusMap[venueStatus] ?? "unknown";
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,stop_loss=? WHERE client_order_id=?",
+      String(order.orderId ?? local.order_id ?? ""), localStatus, String(order.cumExecQty ?? "0"),
+      String(order.avgPrice ?? ""), Date.now(), String(order.stopLoss ?? local.stop_loss ?? ""), clientOrderId);
+    const executions = await bybitGet(credentials, "/v5/execution/list", {
+      category:"spot", orderLinkId:clientOrderId, limit:"100"
+    });
+    const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
+    for (const fill of fills) this.persistFill(local, fill);
+    const filled = Number(order.cumExecQty ?? 0);
+    if (local.side === "Buy" && filled > 0 && Number(order.stopLoss ?? 0) <= 0) {
+      this.hold("A filled Spot entry has no exchange-confirmed attached Stop Loss");
+      return;
+    }
+    this.log("order_reconciled", "Order state refreshed from Bybit Demo", {
+      client_order_id:clientOrderId, venue_status:venueStatus, filled:String(order.cumExecQty ?? "0")
+    });
+  }
+  private persistFill(local: BotOrderRow, fill: any): void {
+    const execId = String(fill.execId ?? "");
+    if (!execId || this.rows("SELECT exec_id FROM bot_fills WHERE exec_id=?", execId).length) return;
+    const quantity = Number(fill.execQty ?? 0);
+    const price = Number(fill.execPrice ?? 0);
+    const value = Number(fill.execValue ?? quantity * price);
+    const fee = Number(fill.execFee ?? 0);
+    const feeCurrency = String(fill.feeCurrency ?? "");
+    const side = String(fill.side ?? local.side);
+    const execTime = Number(fill.execTime ?? Date.now());
+    if (![quantity,price,value,fee,execTime].every(Number.isFinite) || quantity <= 0 || price <= 0 || value < 0 || fee < 0) {
+      this.hold("Bybit returned an invalid execution record");
+      return;
+    }
+    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO bot_fills (exec_id,client_order_id,order_id,symbol,side,quantity,price,value,fee,fee_currency,exec_time) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      execId, local.client_order_id, String(fill.orderId ?? local.order_id ?? ""), local.symbol, side,
+      String(fill.execQty), String(fill.execPrice), String(fill.execValue ?? value), String(fill.execFee ?? "0"), feeCurrency, execTime);
+    const current = this.accounting();
+    let netQty = Number(current.net_qty);
+    let costBasis = Number(current.cost_basis);
+    let realized = Number(current.realized_pnl);
+    let complete = current.pnl_complete === 1;
+    let fees: Record<string,number> = {};
+    try { fees = JSON.parse(current.fees_json || "{}") as Record<string,number>; } catch {}
+    if (feeCurrency) fees[feeCurrency] = (fees[feeCurrency] ?? 0) + fee;
+    const base = local.symbol.endsWith("USDT") ? local.symbol.slice(0,-4) : "";
+    const quote = "USDT";
+    if (side === "Buy") {
+      netQty += quantity - (feeCurrency === base ? fee : 0);
+      costBasis += value + (feeCurrency === quote ? fee : 0);
+      if (feeCurrency && feeCurrency !== base && feeCurrency !== quote) complete = false;
+    } else {
+      const quantityOut = quantity + (feeCurrency === base ? fee : 0);
+      if (quantityOut > netQty + 1e-8) {
+        this.hold("Exchange sell fill exceeds bot-owned inventory; manual reconciliation required");
+        complete = false;
+      } else {
+        const matched = Math.min(netQty, quantityOut);
+        const averageCost = netQty > 0 ? costBasis / netQty : 0;
+        realized += value - (feeCurrency === quote ? fee : 0) - averageCost * matched;
+        netQty = Math.max(0, netQty - matched);
+        costBasis = Math.max(0, costBasis - averageCost * matched);
+      }
+      if (feeCurrency && feeCurrency !== base && feeCurrency !== quote) complete = false;
+    }
+    if (!feeCurrency && fee > 0) complete = false;
+    this.ctx.storage.sql.exec("UPDATE bot_accounting SET net_qty=?,cost_basis=?,realized_pnl=?,fees_json=?,pnl_complete=? WHERE id=1",
+      netQty.toFixed(12), costBasis.toFixed(8), realized.toFixed(8), JSON.stringify(fees), complete ? 1 : 0);
+    this.log("fill_recorded", "Actual Bybit Demo execution and fee recorded", {
+      exec_id:execId,side,quantity:String(fill.execQty),price:String(fill.execPrice),fee:String(fill.execFee ?? "0"),fee_currency:feeCurrency
+    });
+  }
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url), path = url.pathname;
