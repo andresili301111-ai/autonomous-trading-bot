@@ -44,3 +44,8 @@ The Worker calls Bybit's Demo REST endpoint `https://api-demo.bybit.com`. It doe
 - Never paste API secrets into chat, issues, logs, or commits.
 - Keep withdrawals and transfers disabled.
 - Never interpret a successful CI build or Worker deployment as proof of a successful live Demo API connection.
+
+
+### Demo Spot symbol preflight
+
+Before enabling the strategy, the Worker compares the selected market's exchange base-coin wallet balance with the bot's own persisted inventory. Any difference blocks Start with a clear message. This is intentional: Bybit Demo accounts may be initialized with BTC and ETH balances, so the default `BTCUSDT` market can be blocked until that BTC is removed from the Demo wallet or a different symbol with no pre-existing base balance is selected. The bot does not adopt or sell manually held assets.
