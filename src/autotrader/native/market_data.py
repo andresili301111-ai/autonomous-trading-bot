@@ -51,6 +51,7 @@ class NativeMarketDataBridge:
         self._native_enabled = use_native and available()
         self._processor = StreamProcessor(capacity) if self._native_enabled else None
         self._sequence = 0
+        self._recent_bars: dict[tuple[str, int], tuple[str, str, str, str, str]] = {}
 
     @property
     def native_enabled(self) -> bool:
@@ -60,11 +61,33 @@ class NativeMarketDataBridge:
         self, batches: AsyncIterator[Sequence[Bar]]
     ) -> AsyncIterator[EventEnvelope]:
         async for batch in batches:
-            bars = tuple(batch)
+            incoming = tuple(batch)
+            if not incoming:
+                continue
+            if any(not isinstance(bar, Bar) for bar in incoming):
+                raise TypeError("market-data batches must contain Bar instances")
+
+            # CCXT Pro may return its full candle cache on every update. Ignore
+            # identical repeats, but pass changed values for the active candle.
+            fresh: list[Bar] = []
+            for bar in incoming:
+                key = (bar.symbol, _timestamp_ns(bar.timestamp))
+                fingerprint = (
+                    str(bar.open),
+                    str(bar.high),
+                    str(bar.low),
+                    str(bar.close),
+                    "0" if bar.volume.is_zero() else str(bar.volume),
+                )
+                if self._recent_bars.get(key) == fingerprint:
+                    continue
+                self._recent_bars[key] = fingerprint
+                fresh.append(bar)
+                if len(self._recent_bars) > 4096:
+                    self._recent_bars.pop(next(iter(self._recent_bars)))
+            bars = tuple(fresh)
             if not bars:
                 continue
-            if any(not isinstance(bar, Bar) for bar in bars):
-                raise TypeError("market-data batches must contain Bar instances")
 
             first_sequence = self._sequence + 1
             self._sequence += len(bars)
