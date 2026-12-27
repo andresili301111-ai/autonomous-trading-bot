@@ -128,7 +128,7 @@ def test_bearish_cross_only_sells_existing_inventory():
 
 
 def test_bearish_cross_never_opens_a_short_position():
-    data = payload(closes=[110] + [100] * 20)
+    data = payload(closes=[110] * 20 + [90])
     result = evaluate(data)
     assert result["allowed"] is False
     assert "no Spot inventory" in result["reason"]
