@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -7,12 +8,16 @@ import pytest
 
 from autotrader.contracts import Bar
 from autotrader.native import available
-from autotrader.native.market_data import NativeMarketDataBridge, NativeStreamOverflow
+from autotrader.native.market_data import (
+    NativeCCXTMarketDataPort,
+    NativeMarketDataBridge,
+    NativeStreamOverflow,
+)
 
 
-def _bar(minute: int = 0) -> Bar:
+def _bar(minute: int = 0, symbol: str = "BTC/USDT") -> Bar:
     return Bar(
-        symbol="BTC/USDT",
+        symbol=symbol,
         timestamp=datetime(2026, 12, 27, 10, minute, tzinfo=timezone.utc),
         open=Decimal("1.00000000000000000001"),
         high=Decimal("1.00000000000000000003"),
@@ -40,7 +45,7 @@ async def test_python_fallback_preserves_decimal_text_and_event_metadata():
     assert event.venue == "bybit"
     assert event.instrument_id == "BTC/USDT"
     assert event.payload["close"] == "1.00000000000000000002"
-    assert event.payload["volume"] == "9E-20" or event.payload["volume"] == "9E-20"
+    assert event.payload["volume"] == "9E-20"
     assert event.payload["sequence"] == 1
 
 
@@ -63,6 +68,38 @@ async def test_native_queue_overflow_fails_closed_instead_of_silently_dropping()
     bridge = NativeMarketDataBridge("okx", capacity=1)
     with pytest.raises(NativeStreamOverflow, match="accepted 1/2"):
         _ = [event async for event in bridge.stream(_batches((_bar(), _bar(1))))]
+
+
+@pytest.mark.asyncio
+async def test_market_data_port_multiplexes_symbols_and_cancels_cleanly():
+    class FakeProvider:
+        closed = False
+
+        async def watch_ohlcv(self, symbol: str, timeframe: str):
+            assert timeframe == "1m"
+            yield (_bar(symbol=symbol),)
+            await asyncio.Event().wait()
+
+        async def close(self):
+            self.closed = True
+
+    provider = FakeProvider()
+    port = NativeCCXTMarketDataPort(
+        provider,
+        "bybit",
+        "1m",
+        max_retries=0,
+        initial_backoff=0,
+    )
+    iterator = port.stream(("BTC/USDT", "ETH/USDT"))
+    events = [
+        await asyncio.wait_for(anext(iterator), timeout=1),
+        await asyncio.wait_for(anext(iterator), timeout=1),
+    ]
+    assert {event.instrument_id for event in events} == {"BTC/USDT", "ETH/USDT"}
+    await iterator.aclose()
+    await port.close()
+    assert provider.closed is True
 
 
 def test_bridge_rejects_invalid_capacity_and_venue():
