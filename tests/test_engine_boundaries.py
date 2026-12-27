@@ -184,3 +184,44 @@ def test_partial_fills_do_not_clear_remaining_long_position() -> None:
     strategy.on_fill(Fill())
     strategy.on_fill(SimpleNamespace(symbol="BTC/USDT", side=Side.SELL, quantity=Decimal("0.04")))
     assert strategy._position_quantity == Decimal("0.06")
+
+
+
+def test_pipeline_requires_fresh_risk_snapshot_after_successful_submission() -> None:
+    from autotrader.engine.pipeline import TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal(), make_proposal()]
+
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        def __init__(self):
+            self.submissions = 0
+        async def submit(self, authorization):
+            self.submissions += 1
+            return f"demo-order-{self.submissions}"
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        adapter = DemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+        )
+        outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert adapter.submissions == 1
+        assert [outcome.approved for outcome in outcomes] == [True, False]
+        assert "fresh account risk snapshot required" in outcomes[1].reason
+        consumer = bus.consume()
+        emitted = [await anext(consumer) for _ in range(5)]
+        assert emitted[-1].event_type is EventType.RISK_REJECTED
+        await consumer.aclose()
+        bus.close()
+
+    asyncio.run(scenario())
