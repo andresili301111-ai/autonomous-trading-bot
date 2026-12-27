@@ -54,16 +54,16 @@ def test_transactional_order_fill_position_repository(tmp_path):
     assert store.list_orders()[0].status == "filled"
     fill = FillRecord(id=str(uuid4()), venue="bybit", venue_fill_id="fill-1",
                       order_id=order.id, instrument_id="BTC/USDT", quantity=Decimal("0.1"),
-                      price=Decimal("50000"), occurred_at=now)
+                      price=Decimal(50000), occurred_at=now)
     assert store.record_fill(fill)
     assert not store.record_fill(FillRecord(
         id=str(uuid4()), venue="bybit", venue_fill_id="fill-1", order_id=order.id,
-        instrument_id="BTC/USDT", quantity=Decimal("0.1"), price=Decimal("50000"),
+        instrument_id="BTC/USDT", quantity=Decimal("0.1"), price=Decimal(50000),
         occurred_at=now))
     position = PositionRecord(id=str(uuid4()), venue="bybit", account_id="demo-1",
                               instrument_id="BTC/USDT", market_type="spot", side="long",
-                              quantity=Decimal("0.1"), entry_price=Decimal("50000"),
-                              mark_price=Decimal("50000"), leverage=Decimal(1))
+                              quantity=Decimal("0.1"), entry_price=Decimal(50000),
+                              mark_price=Decimal(50000), leverage=Decimal(1))
     store.upsert_position(position)
     assert len(store.list_positions()) == 1
     assert store.delete_position(venue="bybit", account_id="demo-1", instrument_id="BTC/USDT")
