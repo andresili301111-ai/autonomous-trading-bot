@@ -511,7 +511,7 @@ export class BotController extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',run_generation=run_generation+1,updated_at=? WHERE id=1", Date.now());
     await this.ctx.storage.deleteAlarm();
     const credentials = await loadStoredDemo(this.env);
-    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)");
+    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')");
     let failures = 0;
     if (credentials) {
       for (const order of active) {
@@ -601,7 +601,7 @@ export class BotController extends DurableObject<Env> {
     const credentials = await loadStoredDemo(this.env);
     if (!credentials) { this.hold("Demo credentials are missing"); return; }
     await this.reconcileOrders(credentials);
-    if (!(await this.assertNoForeignOrders(credentials, state.symbol))) return;
+    if (!(await this.assertNoForeignOrders(credentials))) return;
     state = this.runtime();
     if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
@@ -819,28 +819,24 @@ export class BotController extends DurableObject<Env> {
       client_order_id:clientOrderId, venue_status:venueStatus, filled:String(order.cumExecQty ?? "0")
     });
   }
-  private async assertNoForeignOrders(credentials: DemoCredentials, symbol: string): Promise<boolean> {
+  private async assertNoForeignOrders(credentials: DemoCredentials): Promise<boolean> {
     const [normal, tpsl, oco] = await Promise.all([
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"})
     ]);
     const protection = [...(tpsl.result?.list ?? []), ...(oco.result?.list ?? [])];
     const managedOrderIds = new Set<string>();
-    for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE symbol=? AND status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')", symbol)) {
+    for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
       managedOrderIds.add(order.client_order_id);
       if (order.order_id) managedOrderIds.add(order.order_id);
     }
     const managedProtectionIds = new Set<string>();
-    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
+    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
       try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
-    const foreignNormal = (normal.result?.list ?? []).some((item:any) =>
-      !managedOrderIds.has(String(item.orderId ?? "")) && !managedOrderIds.has(String(item.orderLinkId ?? "")));
-    const foreignProtection = (protection.result?.list ?? []).some((item:any) =>
-      !managedProtectionIds.has(String(item.orderId ?? "")));
-    if (foreignNormal || foreignProtection) {
-      this.hold("An unrelated Spot order appeared on the managed symbol; automatic trading paused");
+    if (hasForeignOpenOrders(normal.result?.list ?? [], protection, managedOrderIds, managedProtectionIds)) {
+      this.hold("An unmanaged Spot order appeared on the Demo account, including another symbol; automatic trading paused");
       return false;
     }
     return true;
