@@ -11,7 +11,7 @@ type Health = {
   bot_last_error?: string | null;
   reconciliation_hold?: boolean;
 };
-type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean;contractTrade:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
+type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean|null;contractTrade:boolean|null;verified:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -196,7 +196,9 @@ function renderWorkspace(email: string) {
       document.querySelector<HTMLElement>("#demo-wallet")!.textContent = data.account.totalWalletBalance ?? "—";
       document.querySelector<HTMLElement>("#demo-positions")!.textContent = String((data.account.coins ?? []).filter(coin => coin.coin !== "USDT" && Number(coin.walletBalance) > 0).length);
       document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
-      document.querySelector<HTMLElement>("#demo-permissions")!.textContent = [data.permissions?.spotTrade ? "Spot" : "", data.permissions?.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "None";
+      document.querySelector<HTMLElement>("#demo-permissions")!.textContent = data.permissions?.verified
+        ? [data.permissions.spotTrade ? "Spot" : "", data.permissions.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "No trade permission"
+        : "Not exposed by Demo API";
       accountPanel.hidden = false;
     } catch { notice.textContent = "Demo account connected, but account details could not be refreshed."; }
     finally { accountLoading = false; }
@@ -290,13 +292,15 @@ function renderWorkspace(email: string) {
     const apiSecret=(document.querySelector<HTMLInputElement>("#demo-api-secret")!).value;
     try {
       const response=await fetch("/api/demo/connect",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({apiKey,apiSecret})});
-      const result=await response.json() as {error?:string;account?:{totalEquity?:string};permissions?:{spotTrade:boolean;contractTrade:boolean}};
+      const result=await response.json() as {error?:string;account?:{totalEquity?:string};permissions?:{spotTrade:boolean|null;contractTrade:boolean|null;verified:boolean}};
       if(!response.ok) throw new Error(result.error ?? "connection_failed");
       (document.querySelector<HTMLInputElement>("#demo-api-key")!).value="";
       (document.querySelector<HTMLInputElement>("#demo-api-secret")!).value="";
       demoForm.hidden=true;
       demoConnectError = "";
-      notice.textContent="Bybit Demo key verified. Read access and the reported trade permissions are confirmed. The trading engine is not connected yet; no orders have been placed.";
+      notice.textContent=result.permissions?.verified
+        ? "Bybit Demo key verified. Read access and the reported trade permissions are confirmed. The trading engine is not connected yet; no orders have been placed."
+        : "Bybit Demo account access verified. This Demo API did not expose API-key permission metadata; confirm Read and Spot Trade are enabled in Bybit Demo key settings. Bybit will enforce trade permission on any order request. No orders have been placed.";
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
