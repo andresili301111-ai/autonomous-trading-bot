@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isRunCurrent, withinNotionalCap, protectionCoversQuantity } from "./execution-guards.mjs";
+import { isRunCurrent, withinNotionalCap, protectionCoversQuantity, canBeginStart, canChangeSymbol } from "./execution-guards.mjs";
 
 test("a stopped or superseded run cannot submit an order", () => {
   assert.equal(isRunCurrent({enabled:0,status:"stopped",reconciliation_hold:0,run_generation:8},7),false);
