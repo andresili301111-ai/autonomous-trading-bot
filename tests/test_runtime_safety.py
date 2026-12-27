@@ -7,6 +7,9 @@ def test_recovery_requires_complete_current_and_historical_coverage():
     assert not recovery_is_safe({"complete": True, "history_complete": False})
     assert not recovery_is_safe({"complete": False, "history_complete": True})
     assert not recovery_is_safe({"complete": True})
+    assert not recovery_is_safe({
+        "complete": True, "history_complete": True, "unresolved_local_orders": 1
+    })
 
 
 def test_render_postgres_urls_use_psycopg_driver():

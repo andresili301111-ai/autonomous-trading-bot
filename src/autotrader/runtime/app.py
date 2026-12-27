@@ -126,7 +126,22 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         lifecycle = DemoOrderLifecycle(
             ExecutionCoordinator(execution), store, venue="bybit", account_id="bybit-demo"
         )
-        report = await lifecycle.reconcile()
+        report = dict(await lifecycle.reconcile())
+        local_orders = store.list_orders(venue="bybit", limit=1000)
+        checked_orders = 0
+        unresolved_orders = 0
+        for local_order in local_orders:
+            if not local_order.venue_order_id:
+                if local_order.status not in {"rejected", "not_submitted"}:
+                    unresolved_orders += 1
+                continue
+            try:
+                await lifecycle.refresh_order(local_order.venue_order_id, local_order.instrument_id)
+                checked_orders += 1
+            except Exception:
+                unresolved_orders += 1
+        report["local_orders_checked"] = checked_orders
+        report["unresolved_local_orders"] = unresolved_orders
         summary = summarize_recovery_report(report)
         safe = recovery_is_safe(report)
         state = "READY" if safe else "SAFETY_HOLD"

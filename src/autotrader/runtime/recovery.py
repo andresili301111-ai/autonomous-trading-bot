@@ -47,7 +47,11 @@ class BybitDemoReadAdapter:
 
 def recovery_is_safe(report: Mapping[str, Any]) -> bool:
     """Only a venue report proving complete current and historical coverage may release a hold."""
-    return report.get("complete") is True and report.get("history_complete") is True
+    return (
+        report.get("complete") is True
+        and report.get("history_complete") is True
+        and report.get("unresolved_local_orders", 0) == 0
+    )
 
 
 def summarize_recovery_report(report: Mapping[str, Any]) -> dict[str, Any]:
@@ -60,5 +64,7 @@ def summarize_recovery_report(report: Mapping[str, Any]) -> dict[str, Any]:
         "open_orders": len(report.get("open_orders", ())),
         "recent_fills": len(report.get("recent_fills", ())),
         "positions": len(report.get("positions", ())),
+        "local_orders_checked": int(report.get("local_orders_checked", 0)),
+        "unresolved_local_orders": int(report.get("unresolved_local_orders", 0)),
         "reason": str(report.get("reason", ""))[:500],
     }
