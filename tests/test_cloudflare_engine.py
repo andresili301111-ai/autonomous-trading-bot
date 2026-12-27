@@ -150,3 +150,13 @@ def test_derivatives_are_not_enabled_in_initial_cloudflare_release():
     result = evaluate(data)
     assert result["allowed"] is False
     assert "Spot only" in result["reason"]
+
+
+
+def test_negative_open_position_count_fails_closed():
+    data = bullish_payload()
+    data["account"]["open_positions"] = -1
+    data["account"]["gross_exposure"] = "10"
+    result = run(data)
+    assert result["allowed"] is False
+    assert "negative" in result["reason"]
