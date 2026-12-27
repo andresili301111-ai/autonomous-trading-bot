@@ -39,7 +39,8 @@ class UniverseFilters:
     min_quote_volume: Decimal = Decimal("0")
     max_spread_pct: Decimal | None = None
     active_only: bool = True
-    require_orderbook: bool = False
+    # Requires ticker bid/ask fields; this does not fetch a depth order book.
+    require_bid_ask: bool = False
 
     def __post_init__(self) -> None:
         allowed = {"spot", "swap", "future"}
@@ -85,10 +86,8 @@ class MarketUniverseScanner:
     async def _fetch_tickers(self, symbols: Sequence[str]) -> Mapping[str, Any]:
         fetch_all = getattr(self.exchange, "fetch_tickers", None)
         if callable(fetch_all):
-            try:
-                return await fetch_all(list(symbols))
-            except TypeError:
-                return await fetch_all()
+            # CCXT accepts an optional symbol list. Do not mask TypeError raised inside the adapter.
+            return await fetch_all(list(symbols))
         fetch_one = getattr(self.exchange, "fetch_ticker", None)
         if not callable(fetch_one):
             return {}
@@ -134,7 +133,7 @@ class MarketUniverseScanner:
             if filters.max_spread_pct is not None:
                 if spread is None or spread > filters.max_spread_pct:
                     continue
-            if filters.require_orderbook and (bid is None or ask is None):
+            if filters.require_bid_ask and (bid is None or ask is None):
                 continue
             limits = market.get("limits") or {}
             amount_limits = limits.get("amount") or {}
