@@ -238,17 +238,19 @@ async function handleDemoAccount(env: Env): Promise<Response> {
   try {
     const credentials = await loadStoredDemo(env);
     if (!credentials) return json({connected:false},404);
-    const [wallet,positions,spotOrders,linearOrders,permissions] = await Promise.all([
+    const [wallet,positions,spotOrders,spotOcoOrders,spotTpslOrders,linearOrders,permissions] = await Promise.all([
       bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"}),
       bybitGet(credentials,"/v5/position/list",{category:"linear",settleCoin:"USDT"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"spot",openOnly:"0",limit:"50"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",limit:"50"}),
+      bybitGet(credentials,"/v5/order/realtime",{category:"spot",openOnly:"0",orderFilter:"Order",limit:"50"}),
+      bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"OcoOrder",limit:"50"}),
+      bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"tpslOrder",limit:"50"}),
+      bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",orderFilter:"Order",limit:"50"}),
       readBybitPermissions(credentials)
     ]);
     const account = wallet.result?.list?.[0] ?? {};
     const coins = Array.isArray(account.coin) ? account.coin : [];
     const positionsRows = Array.isArray(positions.result?.list) ? positions.result.list : [];
-    const orderRows = [...(spotOrders.result?.list ?? []),...(linearOrders.result?.list ?? [])];
+    const orderRows = [...(spotOrders.result?.list ?? []),...(spotOcoOrders.result?.list ?? []),...(spotTpslOrders.result?.list ?? []),...(linearOrders.result?.list ?? [])];
     return json({
       connected:true,
       permissions,
