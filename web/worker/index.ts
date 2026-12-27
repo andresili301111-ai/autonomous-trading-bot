@@ -534,6 +534,8 @@ export class BotController extends DurableObject<Env> {
     if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
     if (active > 0) return;
+    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    if (protectedPositions > 0) return;
 
     const symbol = state.symbol;
     const [tickerResponse, klineResponse, marketResponse, walletResponse] = await Promise.all([
