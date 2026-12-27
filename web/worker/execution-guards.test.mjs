@@ -21,3 +21,17 @@ test("each OCO leg must cover the full filled position within venue precision", 
   assert.equal(protectionCoversQuantity("0.09999","0.10","0.00001"),false);
   assert.equal(protectionCoversQuantity("0.10","0.10","0.00001"),true);
 });
+
+test("a concurrent Start cannot pass while another Start or Stop changed state", () => {
+  assert.equal(canBeginStart({enabled:0,status:"stopped",reconciliation_hold:0,run_generation:4},4),true);
+  assert.equal(canBeginStart({enabled:1,status:"running",reconciliation_hold:0,run_generation:4},4),false);
+  assert.equal(canBeginStart({enabled:0,status:"stopping",reconciliation_hold:0,run_generation:5},4),false);
+  assert.equal(canBeginStart({enabled:0,status:"stopped",reconciliation_hold:1,run_generation:4},4),false);
+});
+
+test("symbol changes are blocked while bot inventory or protective orders remain", () => {
+  assert.equal(canChangeSymbol("BTCUSDT","ETHUSDT",0,0),true);
+  assert.equal(canChangeSymbol("BTCUSDT","BTCUSDT",0.1,2),true);
+  assert.equal(canChangeSymbol("BTCUSDT","ETHUSDT",0.1,0),false);
+  assert.equal(canChangeSymbol("BTCUSDT","ETHUSDT",0,1),false);
+});
