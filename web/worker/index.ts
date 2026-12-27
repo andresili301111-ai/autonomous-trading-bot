@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders } from "./order_safety.ts";
 import { hasSpotTradePermission } from "./demo_capabilities.ts";
+import { hasUnmanagedBaseBalance } from "./demo_capabilities.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
 
 interface Env {
@@ -551,6 +552,13 @@ export class BotController extends DurableObject<Env> {
       const account = wallet.result?.list?.[0] ?? {};
       const equityUnits = decimalUnits(account.totalEquity ?? "0");
       if (equityUnits <= 0n) throw new Error("Demo account equity is unavailable");
+      const walletCoins = Array.isArray(account.coin) ? account.coin : [];
+      const baseCoin = String(instrument.baseCoin ?? symbol.slice(0, -4));
+      const exchangeBaseUnits = decimalUnits((walletCoins.find((coin:any) => coin.coin === baseCoin) ?? {}).walletBalance ?? "0");
+      const managedBaseUnits = decimalUnits(this.accounting().net_qty);
+      if (hasUnmanagedBaseBalance(exchangeBaseUnits, managedBaseUnits)) {
+        throw new Error("demo_external_base_balance");
+      }
       const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
       if (active > 0) throw new Error("An existing bot order or fill must be reconciled before Start");
       const today = new Date().toISOString().slice(0,10);
