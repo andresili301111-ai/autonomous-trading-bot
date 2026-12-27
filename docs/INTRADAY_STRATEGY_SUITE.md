@@ -73,16 +73,20 @@ multiplier M, fee rate f, and slippage rate s:
 - Round stop and target to the venue tick: long stop down / target up; short
   stop up / target down. This avoids submitting invalid tick prices.
 - Estimated round-trip cost per unit: C = P × M × (2f+2s).
-- Risk per unit: U = D × M + C.
-- Risk budget: B = E × r.
-- Risk-sized quantity: Qr = B/U.
-- Exposure cap: Nmax = E × min(e, leverage), where e is the configured
-  maximum margin-allocation fraction and leverage is the leverage ceiling.
+- Effective stop distance: Deff = distance from P to the tick-rounded stop.
+- Risk per unit: U = Deff × M + C.
+- Effective risk fraction: reff = min(r, remaining daily-loss headroom,
+  remaining drawdown headroom).
+- Risk budget: B = E × reff; risk-sized quantity: Qr = B/U.
+- Exposure cap: Nmax = E × m × L, where m is the maximum margin-allocation
+  fraction and L is 1x for Spot or the configured leverage ceiling for Futures.
 - Final quantity is the smaller of risk-sized and exposure-sized quantity,
-  rounded **down** to the venue lot step.
+  rounded **down** to the venue lot step. The Spot backtester additionally
+  enforces the configured per-order quote budget and venue minimums.
 
-The plan rejects entries after the daily-loss or drawdown threshold, after the
-daily trade limit, or when the maximum number of open positions is reached.
+The plan reduces risk automatically as daily-loss or drawdown headroom shrinks,
+and rejects entries once either threshold is reached, after the daily trade
+limit, or when the maximum number of open positions is reached.
 A stop can gap, be rejected, or fail to execute; realized loss can exceed the
 planned budget. Funding, liquidation, maintenance margin, borrow, spread and
 market impact are not yet modeled by this module.
@@ -131,6 +135,18 @@ mode, borrow, order-book depth, queue priority, partial fills, exchange outages
 or venue-specific OCO failure. It is a research approximation, not a replica
 of Bybit Demo execution. Historical results must be produced from real,
 chronologically aligned 15m and 1h data before any strategy is promoted.
+
+## Running a historical Spot evaluation
+
+The GitHub Actions workflow named **Intraday Historical Backtest** runs
+automatically when the strategy/backtest code changes and can also be started
+manually. It downloads public Bybit Spot 15m and 1h candles (no API key), reads
+the current tick/lot/minimum-order filters, rejects candle gaps, and runs the
+Spot simulator.
+It supports BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT over 90, 180 or 365
+days, with a per-entry quote budget of 5–25 USDT matching the Telegram Demo
+setting. The JSON report includes aggregate metrics and a separate breakdown
+for each strategy. The workflow is research-only and does not submit orders.
 
 ## Required acceptance gates before enabling execution
 

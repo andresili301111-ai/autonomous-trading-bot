@@ -1,0 +1,291 @@
+"""Download public Bybit Spot candles and run the deterministic intraday backtest.
+
+No API key is used. This is a historical research utility, not a trading client.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import time
+from datetime import datetime, timezone
+from decimal import Decimal
+from itertools import pairwise
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from autotrader.contracts import Bar
+from autotrader.intraday import IntradayRiskPolicy
+from autotrader.intraday_backtest import IntradayBacktestConfig, IntradayBacktestEngine
+
+API_BASE = "https://api.bybit.com"
+INTERVAL_MS = {"15": 15 * 60 * 1000, "60": 60 * 60 * 1000}
+
+
+def request_json(path: str, params: dict[str, str]) -> dict:
+    url = f"{API_BASE}{path}?{urlencode(params)}"
+    request = Request(url, headers={"User-Agent": "autonomous-trading-bot-research/1.0"})
+    with urlopen(request, timeout=30) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if payload.get("retCode") != 0:
+        raise RuntimeError(
+            f"Bybit API error {payload.get('retCode')}: {payload.get('retMsg', 'unknown')}"
+        )
+    return payload
+
+
+def fetch_server_time_ms() -> int:
+    payload = request_json("/v5/market/time", {})
+    result = payload.get("result", {})
+    if result.get("timeNano"):
+        return int(result["timeNano"]) // 1_000_000
+    if result.get("timeSecond"):
+        return int(result["timeSecond"]) * 1000
+    raise RuntimeError("Bybit server-time response did not contain a timestamp")
+
+
+def fetch_instrument(symbol: str) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    payload = request_json(
+        "/v5/market/instruments-info",
+        {"category": "spot", "symbol": symbol},
+    )
+    items = payload.get("result", {}).get("list", [])
+    if not items:
+        raise RuntimeError(f"Bybit has no Spot instrument metadata for {symbol}")
+    instrument = items[0]
+    if instrument.get("status") != "Trading":
+        raise RuntimeError(f"{symbol} is not in Trading status on Bybit Spot")
+    price_filter = instrument.get("priceFilter", {})
+    lot_filter = instrument.get("lotSizeFilter", {})
+    try:
+        tick_size = Decimal(str(price_filter["tickSize"]))
+        quantity_step = Decimal(str(lot_filter["qtyStep"]))
+        minimum_quantity = Decimal(str(lot_filter["minOrderQty"]))
+        minimum_notional = Decimal(str(lot_filter.get("minOrderAmt", "5")))
+    except (KeyError, ArithmeticError, ValueError) as error:
+        raise RuntimeError(f"Incomplete Spot filters for {symbol}") from error
+    return tick_size, quantity_step, minimum_quantity, minimum_notional
+
+
+def fetch_klines(
+    symbol: str,
+    interval: str,
+    start_ms: int,
+    end_ms: int,
+    *,
+    now_ms: int,
+) -> list[Bar]:
+    interval_ms = INTERVAL_MS[interval]
+    rows_by_open: dict[int, list[str]] = {}
+    cursor = start_ms
+    while cursor < end_ms:
+        page_end = min(end_ms - 1, cursor + interval_ms * 999)
+        payload = request_json(
+            "/v5/market/kline",
+            {
+                "category": "spot",
+                "symbol": symbol,
+                "interval": interval,
+                "start": str(cursor),
+                "end": str(page_end),
+                "limit": "1000",
+            },
+        )
+        rows = payload.get("result", {}).get("list", [])
+        if not rows:
+            break
+        page_open_times: list[int] = []
+        for row in rows:
+            open_ms = int(row[0])
+            close_ms = open_ms + interval_ms
+            page_open_times.append(open_ms)
+            if start_ms <= open_ms < end_ms and close_ms <= min(end_ms, now_ms):
+                rows_by_open[open_ms] = row
+        if not page_open_times:
+            break
+        next_cursor = max(page_open_times) + interval_ms
+        if next_cursor <= cursor:
+            raise RuntimeError("Bybit pagination did not advance")
+        cursor = next_cursor
+        time.sleep(0.12)
+
+    bars: list[Bar] = []
+    for open_ms, row in sorted(rows_by_open.items()):
+        close_ms = open_ms + interval_ms
+        bars.append(
+            Bar(
+                symbol=symbol,
+                timestamp=datetime.fromtimestamp(close_ms // 1000, tz=timezone.utc),
+                open=Decimal(str(row[1])),
+                high=Decimal(str(row[2])),
+                low=Decimal(str(row[3])),
+                close=Decimal(str(row[4])),
+                volume=Decimal(str(row[5])),
+            )
+        )
+    return bars
+
+
+def validate_contiguous(bars: list[Bar], interval: str) -> None:
+    expected_ms = INTERVAL_MS[interval]
+    for previous, current in pairwise(bars):
+        elapsed_ms = int((current.timestamp - previous.timestamp).total_seconds() * 1000)
+        if elapsed_ms != expected_ms:
+            raise RuntimeError(
+                f"Missing or duplicated {interval}m candle between "
+                f"{previous.timestamp.isoformat()} and {current.timestamp.isoformat()}"
+            )
+
+
+def decimal_text(value: Decimal | None) -> str | None:
+    return None if value is None else format(value, "f")
+
+
+def run(args: argparse.Namespace) -> dict:
+    symbol = args.symbol.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{5,20}", symbol) or not symbol.endswith("USDT"):
+        raise ValueError("symbol must be a valid USDT-quoted Bybit Spot pair")
+    if args.days < 30 or args.days > 730:
+        raise ValueError("days must be between 30 and 730")
+
+    now_ms = fetch_server_time_ms()
+    start_ms = now_ms - args.days * 24 * 60 * 60 * 1000
+    tick_size, quantity_step, minimum_quantity, minimum_notional = fetch_instrument(symbol)
+    bars_15m = fetch_klines(symbol, "15", start_ms, now_ms, now_ms=now_ms)
+    bars_1h = fetch_klines(symbol, "60", start_ms, now_ms, now_ms=now_ms)
+    if len(bars_15m) < 500 or len(bars_1h) < 54:
+        raise RuntimeError(
+            f"Not enough completed candles: 15m={len(bars_15m)}, 1h={len(bars_1h)}"
+        )
+    validate_contiguous(bars_15m, "15")
+    validate_contiguous(bars_1h, "60")
+
+    initial_equity = Decimal(args.initial_equity)
+    fee_rate = Decimal(args.fee_rate)
+    slippage_rate = Decimal(args.slippage_rate)
+    order_budget = Decimal(args.order_budget)
+    if not Decimal(5) <= order_budget <= Decimal(25):
+        raise ValueError("order budget must be between 5 and 25 USDT")
+    risk_policy = IntradayRiskPolicy(
+        risk_fraction=Decimal("0.0025"),
+        max_daily_loss_fraction=Decimal("0.01"),
+        max_drawdown_fraction=Decimal("0.05"),
+        max_margin_allocation_fraction=Decimal("0.25"),
+        max_leverage=Decimal(1),
+        max_trades_per_day=4,
+        max_open_positions=1,
+        max_holding_bars=12,
+    )
+    backtest_config = IntradayBacktestConfig(
+        initial_equity=initial_equity,
+        fee_rate=fee_rate,
+        slippage_rate=slippage_rate,
+        lot_step=quantity_step,
+        tick_size=tick_size,
+        max_order_notional=order_budget,
+        min_quantity=minimum_quantity,
+        min_notional=minimum_notional,
+        risk_policy=risk_policy,
+        max_participation_rate=Decimal("0.01"),
+    )
+    result = IntradayBacktestEngine(backtest_config).run(bars_15m, bars_1h)
+    metrics = result.metrics
+    grouped: dict[str, dict[str, Decimal | int]] = {}
+    for trade in result.trades:
+        bucket = grouped.setdefault(
+            trade.strategy_id.value,
+            {"trades": 0, "wins": 0, "losses": 0, "net_profit": Decimal(0),
+             "gross_wins": Decimal(0), "gross_losses": Decimal(0)},
+        )
+        bucket["trades"] = int(bucket["trades"]) + 1
+        bucket["net_profit"] = Decimal(bucket["net_profit"]) + trade.net_pnl
+        if trade.net_pnl > 0:
+            bucket["wins"] = int(bucket["wins"]) + 1
+            bucket["gross_wins"] = Decimal(bucket["gross_wins"]) + trade.net_pnl
+        elif trade.net_pnl < 0:
+            bucket["losses"] = int(bucket["losses"]) + 1
+            bucket["gross_losses"] = Decimal(bucket["gross_losses"]) + trade.net_pnl
+    strategy_breakdown = {}
+    for strategy_id, bucket in grouped.items():
+        trade_count = int(bucket["trades"])
+        gross_losses = abs(Decimal(bucket["gross_losses"]))
+        strategy_breakdown[strategy_id] = {
+            "trades": trade_count,
+            "wins": int(bucket["wins"]),
+            "losses": int(bucket["losses"]),
+            "win_rate": decimal_text(Decimal(int(bucket["wins"])) / Decimal(trade_count)),
+            "net_profit": decimal_text(Decimal(bucket["net_profit"])),
+            "profit_factor": decimal_text(
+                Decimal(bucket["gross_wins"]) / gross_losses if gross_losses > 0 else None
+            ),
+        }
+    return {
+        "symbol": symbol,
+        "market": "Bybit Spot",
+        "period_days_requested": args.days,
+        "first_15m_close_utc": bars_15m[0].timestamp.isoformat(),
+        "last_15m_close_utc": bars_15m[-1].timestamp.isoformat(),
+        "bars_15m": len(bars_15m),
+        "bars_1h": len(bars_1h),
+        "instrument_filters": {
+            "tick_size": decimal_text(tick_size),
+            "quantity_step": decimal_text(quantity_step),
+            "minimum_quantity": decimal_text(minimum_quantity),
+            "minimum_notional": decimal_text(minimum_notional),
+        },
+        "assumptions": {
+            "initial_equity": decimal_text(initial_equity),
+            "maximum_order_notional": decimal_text(order_budget),
+            "taker_fee_per_side": decimal_text(fee_rate),
+            "slippage_per_side": decimal_text(slippage_rate),
+            "volume_participation_cap": "1%",
+            "risk_per_trade": "0.25%",
+            "daily_loss_limit": "1%",
+            "max_drawdown_limit": "5%",
+            "max_holding": "12 x 15m bars",
+        },
+        "strategy_breakdown": strategy_breakdown,
+        "results": {
+            "final_equity": decimal_text(metrics.final_equity),
+            "net_profit": decimal_text(metrics.net_profit),
+            "total_return": decimal_text(metrics.total_return),
+            "max_drawdown": decimal_text(metrics.max_drawdown),
+            "closed_trades": metrics.closed_trades,
+            "winning_trades": metrics.winning_trades,
+            "losing_trades": metrics.losing_trades,
+            "win_rate": decimal_text(metrics.win_rate),
+            "profit_factor": decimal_text(metrics.profit_factor),
+            "expectancy_per_trade": decimal_text(metrics.expectancy),
+            "unfilled_entry_signals": result.unfilled_entry_signals,
+        },
+        "limitations": [
+            "Research simulation only; no orders were submitted.",
+            "Spot-only. Futures, funding, liquidation and margin are not modeled.",
+            "No order-book depth, queue priority, partial fills or market impact.",
+            "Intrabar stop/target ambiguity is resolved conservatively as stop first.",
+            "Historical performance is not a forecast or guarantee of future returns.",
+        ],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--symbol", default="BTCUSDT")
+    parser.add_argument("--days", type=int, default=180)
+    parser.add_argument("--initial-equity", default="1000")
+    parser.add_argument("--order-budget", default="25")
+    parser.add_argument("--fee-rate", default="0.001")
+    parser.add_argument("--slippage-rate", default="0.001")
+    parser.add_argument("--output", default="reports/intraday-backtest.json")
+    args = parser.parse_args()
+    report = run(args)
+    rendered = json.dumps(report, indent=2, ensure_ascii=False)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
+
+
+if __name__ == "__main__":
+    main()
