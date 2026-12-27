@@ -422,7 +422,7 @@ export class BotController extends DurableObject<Env> {
     const state = this.runtime();
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     const protectedOrders = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
-    if (state.enabled === 1 || state.reconciliation_hold === 1 || active > 0 || protectedOrders > 0 || Number(this.accounting().net_qty) > 1e-10) {
+    if (state.enabled === 1 || state.reconciliation_hold === 1 || active > 0 || protectedOrders > 0 || decimalUnits(this.accounting().net_qty) > 0n) {
       throw new Error("Stop and reconcile the Demo bot, close its managed position and finish its protective OCO orders before changing credentials");
     }
   }
@@ -498,7 +498,7 @@ export class BotController extends DurableObject<Env> {
       const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
       if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
       const outstandingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
-      if (state.symbol !== symbol && (Number(this.accounting().net_qty) > 1e-10 || outstandingProtection > 0)) {
+      if (state.symbol !== symbol && (decimalUnits(this.accounting().net_qty) > 0n || outstandingProtection > 0)) {
         throw new Error("Close the existing managed position and finish its TP/SL lifecycle before changing symbols");
       }
       const rawNotional = String(config.order_notional_usdt ?? "10");
@@ -513,7 +513,7 @@ export class BotController extends DurableObject<Env> {
       if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
       if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
       const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-      if ((Number(this.accounting().net_qty) > 1e-10 || pendingProtection > 0) && state.symbol !== symbol) {
+      if ((decimalUnits(this.accounting().net_qty) > 0n || pendingProtection > 0) && state.symbol !== symbol) {
         throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
       }
       const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
@@ -588,7 +588,7 @@ export class BotController extends DurableObject<Env> {
         this.log("bot_stopped", "New entries disabled; managed orders are terminal and OCO protection remains active");
       }
       const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]' OR (status IN ('filled','cancelled') AND fills_synced=0) OR status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-      if (pending > 0 || Number(this.accounting().net_qty) > 1e-10) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      if (pending > 0 || decimalUnits(this.accounting().net_qty) > 0n) await this.ctx.storage.setAlarm(Date.now() + 60_000);
       else await this.ctx.storage.deleteAlarm();
       return this.status();
     });
@@ -653,7 +653,7 @@ export class BotController extends DurableObject<Env> {
         }
         const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
         const protectedCount = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-        if (active > 0 || protectedCount > 0 || Number(this.accounting().net_qty) > 1e-10) {
+        if (active > 0 || protectedCount > 0 || decimalUnits(this.accounting().net_qty) > 0n) {
           await this.ctx.storage.setAlarm(Date.now() + 60_000);
         } else {
           await this.ctx.storage.deleteAlarm();
@@ -743,6 +743,9 @@ export class BotController extends DurableObject<Env> {
     }
     const equity = Number(account.totalEquity ?? 0);
     if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo equity is unavailable");
+    const stateBeforeRisk = this.runtime();
+    if (stateBeforeRisk.enabled !== 1 || stateBeforeRisk.reconciliation_hold === 1 || stateBeforeRisk.generation !== generation) return;
+    state = stateBeforeRisk;
     const today = new Date().toISOString().slice(0,10);
     let dailyStart = Number(state.daily_start_equity ?? equity);
     let peak = Math.max(Number(state.peak_equity ?? equity), equity);
@@ -1013,7 +1016,7 @@ export class BotController extends DurableObject<Env> {
     } catch { return true; }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
-    if (Number(this.accounting().net_qty) > 1e-10) {
+    if (decimalUnits(this.accounting().net_qty) > 0n) {
       const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
       if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]" ||
           Number(latestEntry.protection_qty ?? 0) + Math.max(Number(this.accounting().net_qty) * 0.001, 1e-8) < Number(this.accounting().net_qty))) {
