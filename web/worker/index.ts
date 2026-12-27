@@ -701,10 +701,16 @@ export class BotController extends DurableObject<Env> {
     if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
     const credentials = await loadStoredDemo(this.env);
     if (!credentials) { this.hold("Demo credentials are missing"); return; }
-    await this.reconcileOrders(credentials);
-    if (!(await this.assertNoForeignOrders(credentials))) return;
+    const preflight = await this.withExecutionLock(async () => {
+      if (!isCurrentRun(this.runtime(),generation)) return false;
+      const reconciled = await this.reconcileOrders(credentials);
+      if (!reconciled || !isCurrentRun(this.runtime(),generation)) return false;
+      const ordersClean = await this.assertNoForeignOrders(credentials);
+      return ordersClean && isCurrentRun(this.runtime(),generation);
+    });
+    if (!preflight) return;
     state = this.runtime();
-    if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
+    if (!isCurrentRun(state,generation)) return;
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
     if (active > 0) return;
     const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state='active' AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
