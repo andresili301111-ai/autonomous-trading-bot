@@ -171,8 +171,9 @@ class PortfolioRiskPolicy:
         if proposal.stop_loss_price is None:
             return reject("a proposal-specific stop-loss price is required for new long exposure")
         order_price = proposal.limit_price or snapshot.mark_price
-        if proposal.stop_loss_price >= order_price:
-            return reject("long stop-loss must be below the order price")
+        stop_loss_ceiling = min(order_price, snapshot.mark_price)
+        if proposal.stop_loss_price >= stop_loss_ceiling:
+            return reject("long stop-loss must be below both the limit price and current market reference")
         unit_notional = order_price * snapshot.contract_multiplier
         requested_notional = proposal.proposed_quantity * unit_notional
         if requested_notional > self.limits.max_order_notional:
