@@ -945,11 +945,19 @@ export class BotController extends DurableObject<Env> {
       category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"100"
     });
     for (const fill of fills) this.persistFill(local, fill);
-    const filled = Number(order.cumExecQty ?? 0);
-    const recordedQty = fills.reduce((sum:number, fill:any) => sum + Number(fill.execQty ?? 0), 0);
-    const fillsSynced = filled <= 1e-10 || recordedQty + 1e-8 >= filled;
+    const filled = decimalUnits(String(order.cumExecQty ?? "0"));
+    const recordedFills = this.rows<{quantity:string}>("SELECT quantity FROM bot_fills WHERE client_order_id=?",clientOrderId);
+    const recordedQty = recordedFills.reduce((sum:bigint,fill) => sum + decimalUnits(fill.quantity),0n);
+    const fillsSynced = filled <= 0n || recordedQty + decimalUnits("0.00000001") >= filled;
     this.ctx.storage.sql.exec("UPDATE bot_orders SET fills_synced=? WHERE client_order_id=?", fillsSynced ? 1 : 0, clientOrderId);
-    if (local.side === "Buy" && filled > 0) {
+    if (!fillsSynced) {
+      if (Date.now() - local.created_at > 20_000) {
+        this.hold("Bybit execution history does not yet account for all reported filled quantity");
+      }
+      return;
+    }
+    const filledNumber = Number(order.cumExecQty ?? 0);
+    if (local.side === "Buy" && filledNumber > 0) {
       if (Number(order.stopLoss ?? local.stop_loss ?? 0) <= 0 || Number(order.takeProfit ?? local.take_profit ?? 0) <= 0) {
         this.hold("A filled Spot entry has no exchange-confirmed attached TP/SL bracket");
         return;
