@@ -533,7 +533,9 @@ export class BotController extends DurableObject<Env> {
     const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
       String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing");
     const ocoRecovered = ocoError && pendingProtection === 0 && Number(this.accounting().net_qty) <= 1e-10;
-    if (state.reconciliation_hold === 1 && (recoverable || ocoRecovered) && active === 0) {
+    const botPosition = Number(this.accounting().net_qty);
+    const protectionsVerified = botPosition <= 1e-10 || pendingProtection > 0;
+    if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered) && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
       this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
     }
