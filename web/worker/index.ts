@@ -884,11 +884,12 @@ export class BotController extends DurableObject<Env> {
   }
   private async ensureProtectionOrders(credentials: DemoCredentials, parent: BotOrderRow, venueOrder: any): Promise<void> {
     const generation = this.runtime().run_generation;
-    const known = this.rows<BotOrderRow>("SELECT protection_order_ids FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
-    if (known?.protection_order_ids && known.protection_order_ids !== "[]") return;
+    const known = this.rows<{protection_order_ids:string;protection_state:string}>("SELECT protection_order_ids,protection_state FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
+    if (known?.protection_state === "active" || known?.protection_state === "closed" ||
+        (known?.protection_order_ids && known.protection_order_ids !== "[]")) return;
     const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? 0);
     const positionQty = Number(this.accounting().net_qty);
-    if (!Number.isFinite(filledQty) || filledQty <= 0 || !Number.isFinite(positionQty) || positionQty <= 0) return;
+    if (!Number.isFinite(filledQty) || filledQty <= 0 || !Number.isFinite(positionQty) || positionQty < 0) return;
     const [tpslRealtime, ocoRealtime, tpslHistory, ocoHistory, tpslTerminal, ocoTerminal, market] = await Promise.all([
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
@@ -910,13 +911,19 @@ export class BotController extends DurableObject<Env> {
       this.hold("Bybit Spot quantity precision is unavailable; TP/SL coverage cannot be validated");
       return;
     }
+    const targetQty = positionQty > 1e-10 ? positionQty : filledQty;
+    const quantityTolerance = Math.max(step / 2, 1e-12);
+    if (positionQty > filledQty + quantityTolerance) {
+      this.hold("Persisted bot inventory exceeds the filled entry quantity; TP/SL association is unsafe");
+      return;
+    }
     const candidates = Array.from(all.values()).filter((item:any) => {
       const created = Number(item.createdTime ?? 0);
       const qty = Number(item.qty ?? 0);
       return item.side === "Sell" && Number.isFinite(created) &&
         created >= parent.created_at - 10_000 &&
-        protectionCoversQuantity(qty, positionQty, step) &&
-        protectionCoversQuantity(positionQty, qty, step);
+        protectionCoversQuantity(qty, targetQty, step) &&
+        protectionCoversQuantity(targetQty, qty, step);
     });
     const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
     const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
@@ -932,10 +939,10 @@ export class BotController extends DurableObject<Env> {
     const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
     if (hasStop && hasTake && ids.length > 0 && ids.length <= 2) {
       if (this.runtime().run_generation !== generation) return;
-      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,protection_state='active',updated_at=? WHERE client_order_id=?",
         JSON.stringify(ids), Date.now(), parent.client_order_id);
       this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed for the full bot-owned inventory", {
-        client_order_id:parent.client_order_id, protection_order_ids:ids, position_quantity:String(positionQty)
+        client_order_id:parent.client_order_id, protection_order_ids:ids, protected_quantity:String(targetQty)
       });
     } else if (Date.now() - parent.created_at > 20_000) {
       this.hold("Bybit accepted the Spot entry but full-size attached TP/SL OCO protection could not be verified");
