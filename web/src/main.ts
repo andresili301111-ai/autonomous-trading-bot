@@ -55,7 +55,7 @@ function renderWorkspace(email: string) {
           </section>
           <section class="panel rail-status"><div class="panel-heading compact"><div><span class="panel-index">D / SERVICE HEALTH</span><h2>Connection status</h2></div></div><div class="details"><div><span>Exchange</span><strong id="exchange-status">Not connected</strong></div><div><span>Trading engine</span><strong id="engine-status">Unavailable</strong></div><div><span>Execution</span><strong id="execution-status">Disabled</strong></div></div></section>
         </aside>
-        <main class="main-stage" aria-label="Trading overview">
+        <section class="main-stage" aria-label="Trading overview">
           <section class="overview-heading">
             <div><div class="eyebrow"><span></span> PRIVATE INSTANCE / DEMO ENVIRONMENT</div><h2>Trading overview</h2><p>Live system state, account exposure and execution history. Values appear only when confirmed by connected services.</p></div>
             <div class="status-line"><span class="dot" id="status-dot"></span><div><small>STRATEGY STATUS</small><strong id="bot-status" aria-live="polite">Checking status</strong></div></div>
@@ -77,7 +77,7 @@ function renderWorkspace(email: string) {
           </section>
           <section class="overview-empty" aria-live="polite"><div class="empty-mark"><span></span><i></i></div><span class="panel-index">SYSTEM VIEW / AWAITING DATA</span><h3>Workspace ready for connection</h3><p>Connect the Demo account and confirm the trading engine. Account figures, strategy telemetry and order history will appear here from verified service responses — no sample data is displayed.</p><div class="empty-foot"><span>NO SYNTHETIC METRICS</span><span>PRIVATE / DEMO ONLY</span></div></section>
           <footer class="page-footer"><span>${escapeHtml(email)}</span><span>PRIVATE INSTANCE <i>·</i> <b>DEMO ONLY</b></span></footer>
-        </main>
+        </section>
       </div>
     </main>`;
 
@@ -98,6 +98,7 @@ function renderWorkspace(email: string) {
   const budgetInput = document.querySelector<HTMLInputElement>("#budget")!;
   const symbolInput = document.querySelector<HTMLInputElement>("#symbol")!;
   const tradingPanel = document.querySelector<HTMLElement>("#trading-data")!;
+  const overviewEmpty = document.querySelector<HTMLElement>(".overview-empty")!;
   let demoReady = false;
   let engineReady = false;
   let botHold = false;
@@ -147,6 +148,7 @@ function renderWorkspace(email: string) {
               ? "Bybit Demo connected. Waiting for the Python strategy engine."
               : "Demo exchange connection is not configured. No orders can be placed.");
       tradingPanel.hidden = !demoReady || !engineReady;
+      overviewEmpty.hidden = !tradingPanel.hidden;
       if (demoReady && engineReady) void loadBotData();
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
