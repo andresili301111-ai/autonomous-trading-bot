@@ -147,9 +147,10 @@ chronologically aligned 15m and 1h data before any strategy is promoted.
 
 The GitHub Actions workflow named **Intraday Historical Backtest** runs
 automatically when the strategy/backtest code changes and can also be started
-manually. It downloads public Bybit Spot 15m and 1h candles (no API key), reads
-the current tick/lot/minimum-order filters, rejects candle gaps, and runs the
-Spot simulator.
+manually. Automatic runs test BTCUSDT, ETHUSDT and SOLUSDT; manual runs can
+select one symbol. It downloads public Spot 15m and 1h candles (no API key),
+reads the selected venue's tick/lot/minimum-order filters, rejects candle gaps,
+and runs the Spot simulator.
 It supports BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT over 90, 180 or 365
 days, with a per-entry quote budget of 5–25 USDT matching the Telegram Demo
 setting. The JSON report includes aggregate metrics and a separate breakdown
@@ -157,7 +158,7 @@ for each strategy. The workflow is research-only and does not submit orders. The
 the global Bybit endpoints; it accepts an optional `BYBIT_API_BASE` override.
 If all Bybit hosts are blocked, automatic mode falls back to Binance Spot public
 market data. The report labels Binance as a research proxy, not a Bybit
-execution test. Manual runs can force `bybit` or `binance`.
+execution test. Manual runs can force `bybit`, `binance` or automatic fallback.
 Endpoint references: [Bybit V5 integration guide](https://bybit-exchange.github.io/docs/v5/guide),
 [Bybit Demo Trading service](https://bybit-exchange.github.io/docs/v5/demo), and
 [Binance Spot market-data API](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints).
