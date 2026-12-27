@@ -595,18 +595,21 @@ export class BotController extends DurableObject<Env> {
   }
   async cancelOrder(clientOrderId: string): Promise<Record<string, unknown>> {
     await this.ready;
-    if (!/^[A-Za-z0-9_-]{1,36}$/.test(clientOrderId)) throw new Error("Invalid client order identifier");
-    const order = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
-    if (!order) throw new Error("Managed Demo order not found");
-    if (!["accepted","open","partially_filled","cancel_requested"].includes(order.status)) throw new Error("Order is not cancellable");
-    const credentials = await loadStoredDemo(this.env);
-    if (!credentials) throw new Error("Bybit Demo account is not connected");
-    await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:clientOrderId});
-    this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), clientOrderId);
-    this.log("order_cancel_requested", "Cancel requested for managed Demo order", {client_order_id:clientOrderId});
-    await this.reconcileOrder(credentials, clientOrderId);
-    await this.reconcileProtectionOrders(credentials);
-    return this.status();
+    return this.withExecutionLock(async () => {
+      if (!/^[A-Za-z0-9_-]{1,36}$/.test(clientOrderId)) throw new Error("Invalid client order identifier");
+      const order = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
+      if (!order) throw new Error("Managed Demo order not found");
+      if (!["accepted","open","partially_filled","cancel_requested"].includes(order.status)) throw new Error("Order is not cancellable");
+      const credentials = await loadStoredDemo(this.env);
+      if (!credentials) throw new Error("Bybit Demo account is not connected");
+      await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:clientOrderId});
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), clientOrderId);
+      this.log("order_cancel_requested", "Cancel requested for managed Demo order", {client_order_id:clientOrderId});
+      await this.reconcileOrder(credentials, clientOrderId);
+      await this.reconcileProtectionOrders(credentials);
+      if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection after entry cancellation");
+      return this.status();
+    });
   }
   async reconcile(): Promise<Record<string, unknown>> {
     await this.ready;
