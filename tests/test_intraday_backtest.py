@@ -33,8 +33,8 @@ def make_bars(
     for index in range(count):
         opening = previous
         close = Decimal(100)
-        high = max(opening, close, Decimal("101"))
-        low = min(opening, close, Decimal("99"))
+        high = max(opening, close, Decimal(101))
+        low = min(opening, close, Decimal(99))
         if overrides and index in overrides:
             opening_raw, high_raw, low_raw, close_raw = overrides[index]
             opening = Decimal(opening_raw)
