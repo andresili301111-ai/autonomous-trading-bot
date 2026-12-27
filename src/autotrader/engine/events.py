@@ -23,7 +23,6 @@ class EventType(str, Enum):
     ORDER_CANCELLED = "execution.order_cancelled"
     ORDER_CANCEL_UNKNOWN = "execution.order_cancel_unknown"
     ORDER_UNKNOWN = "execution.order_unknown"
-    ORDER_CANCELLED = "execution.order_cancelled"
     RECONCILIATION_STARTED = "portfolio.reconciliation_started"
     RECONCILIATION_COMPLETED = "portfolio.reconciliation_completed"
     RECONCILIATION_FAILED = "portfolio.reconciliation_failed"
