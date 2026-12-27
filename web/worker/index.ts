@@ -397,12 +397,24 @@ export class BotController extends DurableObject<Env> {
   private isCurrentRun(generation: number): boolean {
     return isRunCurrent(this.runtime(), generation);
   }
-  async status(): Promise<Record<string, unknown>> {
+  async status(refreshMarket = false): Promise<Record<string, unknown>> {
     await this.ready;
     const state = this.runtime();
     const accounting = this.accounting();
     let account: Record<string, unknown> = {};
     try { account = state.account_json ? JSON.parse(state.account_json) as Record<string, unknown> : {}; } catch {}
+    if (refreshMarket && Number(accounting.net_qty) > 0) {
+      try {
+        const ticker = await bybitPublicGet("/v5/market/tickers", {category:"spot",symbol:state.symbol});
+        const price = Number(ticker.result?.list?.[0]?.lastPrice ?? 0);
+        if (Number.isFinite(price) && price > 0) {
+          account.mark_price = String(price);
+          account.updated_at_ms = Date.now();
+          this.ctx.storage.sql.exec("UPDATE bot_runtime SET account_json=?,updated_at=? WHERE id=1",
+            JSON.stringify(account), Date.now());
+        }
+      } catch { /* Keep the last known Demo ticker if the public endpoint is unavailable. */ }
+    }
     const mark = Number(account.mark_price ?? 0);
     const netQty = Number(accounting.net_qty);
     const costBasis = Number(accounting.cost_basis);
@@ -581,7 +593,7 @@ export class BotController extends DurableObject<Env> {
       String(state.last_error ?? "").includes("full-size TP/SL protection");
     const ocoRecovered = ocoError && reconciled && ((pendingProtection === 0 && netQty <= 1e-10) ||
       (netQty > 1e-10 && latestProtectionIds.length > 0));
-    if (state.reconciliation_hold === 1 && (recoverable || ocoRecovered) && active === 0) {
+    if (state.reconciliation_hold === 1 && reconciled && (recoverable || ocoRecovered) && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
       this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
     }
@@ -996,7 +1008,7 @@ export default {
       const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
       if (path === "/api/bot/status") {
         if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
-        return secure(json(await controller.status()));
+        return secure(json(await controller.status(true)));
       }
       if (path === "/api/bot/journal") {
         if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
