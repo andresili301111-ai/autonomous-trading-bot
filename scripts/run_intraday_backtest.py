@@ -255,7 +255,7 @@ def fetch_binance_klines(
             },
         )
         if not isinstance(rows, list):
-            raise RuntimeError("Binance kline endpoint returned an unexpected payload")
+            raise TypeError("Binance kline endpoint returned an unexpected payload")
         if not rows:
             break
         page_open_times: list[int] = []
