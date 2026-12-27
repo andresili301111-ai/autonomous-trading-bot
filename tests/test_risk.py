@@ -135,3 +135,48 @@ def test_position_sizing_rejects_stop_not_below_long_entry():
             estimated_round_trip_cost_per_unit=D("0"),
             lot_step=D("1"),
         )
+
+
+
+def test_risk_limits_reject_boolean_position_count():
+    with pytest.raises(ValueError, match="positive integer"):
+        RiskLimits(
+            max_order_notional=D("2000"),
+            max_position_notional=D("5000"),
+            max_daily_loss_fraction=D("0.05"),
+            max_drawdown_fraction=D("0.10"),
+            max_open_positions=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"equity": 10000.0},
+        {"current_position_quantity": 1.0},
+        {"open_positions_count": True},
+        {"mark_price": 100.0},
+    ],
+)
+def test_risk_snapshot_rejects_untyped_numeric_fields(changes):
+    with pytest.raises(ValueError):
+        snapshot(**changes)
+
+
+def test_risk_manager_fails_closed_for_invalid_runtime_inputs():
+    decision = RiskManager(limits()).evaluate(intent(), {"equity": D("10000")})
+    assert not decision.allowed
+    assert decision.state is TradingState.HALTED
+
+
+def test_position_sizing_rejects_non_decimal_values():
+    with pytest.raises(ValueError, match="entry_price"):
+        size_position_by_stop(
+            equity=D("10000"),
+            risk_fraction=D("0.01"),
+            entry_price=100.0,
+            stop_price=D("95"),
+            contract_multiplier=D("1"),
+            estimated_round_trip_cost_per_unit=D("0.5"),
+            lot_step=D("0.1"),
+        )
