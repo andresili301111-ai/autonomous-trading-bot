@@ -530,7 +530,7 @@ export class BotController extends DurableObject<Env> {
     const totalBase = Math.max(0, Number(baseRow.walletBalance ?? 0));
     const availableBase = Math.max(0, totalBase - Number(baseRow.locked ?? 0));
     const availableQuote = Math.max(0, Number(quoteRow.walletBalance ?? 0) - Number(quoteRow.locked ?? 0));
-    const grossExposure = coins.reduce((sum:number, coin:any) => { const value = Number(coin.usdValue ?? 0); return sum + (Number.isFinite(value) ? Math.max(0, value) : 0); }, 0);
+    const grossExposure = coins.filter((coin:any) => coin.coin !== "USDT").reduce((sum:number, coin:any) => { const value = Number(coin.usdValue ?? 0); return sum + (Number.isFinite(value) ? Math.max(0, value) : 0); }, 0);
     const accounting = this.accounting();
     const botQtyValue = Number(accounting.net_qty);
     if (!Number.isFinite(botQtyValue) || botQtyValue < 0) { this.hold("Persisted bot inventory is invalid"); return; }
@@ -583,8 +583,8 @@ export class BotController extends DurableObject<Env> {
       this.log("strategy_hold", String(decision.reason ?? "No trade proposal"), {signal:decision.signal ?? null});
       return;
     }
-    if (decision.symbol !== symbol || !["buy","sell"].includes(String(decision.signal))) {
-      this.hold("Python engine returned an invalid or mismatched proposal");
+    if (decision.symbol !== symbol || decision.signal !== "buy") {
+      this.log("strategy_hold", String(decision.reason ?? "No supported entry proposal"), {signal:decision.signal ?? null});
       return;
     }
     const quantity = String(decision.quantity ?? "");
