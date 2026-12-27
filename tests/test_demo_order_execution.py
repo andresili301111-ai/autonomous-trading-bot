@@ -42,6 +42,11 @@ class FakeExchange:
     def enable_demo_trading(self, enabled):
         self.switched.append(enabled)
 
+    def feature_value(self, symbol, method, feature):
+        if method == "createOrder" and feature == "stopLoss":
+            return {"triggerPriceType": {"last": True}}
+        return None
+
     def set_sandbox_mode(self, enabled):
         self.switched.append(enabled)
 
@@ -146,6 +151,7 @@ def make_proposal(**changes):
         "model_id": "unit-test",
         "feature_timestamp": datetime.now(timezone.utc),
         "rationale": "test order",
+        "stop_loss_price": Decimal("90"),
     }
     values.update(changes)
     return SignalProposal(**values)
@@ -178,6 +184,7 @@ async def test_demo_adapter_submits_market_order_with_decimal_safe_precision():
     assert amount == "0.1000"
     assert price is None
     assert params["clientOrderId"]
+    assert params["stopLoss"] == {"triggerPrice": "90.00", "type": "market"}
     assert len(params["clientOrderId"]) == 32
     await market.close()
 
@@ -572,3 +579,30 @@ def test_all_persisted_financial_decimals_round_trip_exactly_on_sqlite(tmp_path)
     assert persisted_position.mark_price == Decimal("12345.67890123456789")
     assert persisted_position.leverage == Decimal("1.0001")
     store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_new_long_exposure_requires_attached_stop_loss_support():
+    exchange = FakeExchange()
+    exchange.feature_value = lambda symbol, method, feature: None
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    with pytest.raises(OrderNotSubmitted, match="NotImplementedError"):
+        await CCXTDemoExecutionAdapter(market).submit(make_authorization())
+    assert exchange.created == []
+
+
+@pytest.mark.asyncio
+async def test_new_long_exposure_without_stop_loss_is_rejected_before_submission():
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    authorization = make_authorization(stop_loss_price=None)
+    with pytest.raises(OrderNotSubmitted, match="ValueError"):
+        await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert exchange.created == []
