@@ -86,8 +86,9 @@ def test_provider_fetches_all_pages_for_requested_range():
     assert [bar.timestamp.timestamp() for bar in bars] == [
         start.timestamp(), start.timestamp() + 60, start.timestamp() + 120
     ]
-    assert len(exchange.ohlcv_calls) == 2
-    assert exchange.ohlcv_calls[1][0] == third + 1
+    assert len(exchange.ohlcv_calls) == 3
+    assert exchange.ohlcv_calls[1][0] == second + 1
+    assert exchange.ohlcv_calls[2][0] == third + 1
 
 
 def test_provider_rejects_full_page_pagination_without_progress():
