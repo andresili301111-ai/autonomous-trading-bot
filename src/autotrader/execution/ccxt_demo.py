@@ -355,6 +355,50 @@ class CCXTDemoExecutionAdapter:
         result = await self.exchange.fetch_order(venue_order_id, instrument_id)
         return DemoOrderSnapshot.from_ccxt(result)
 
+    def _normalize_trade_rows(
+        self, rows, instrument_id: str | None
+    ) -> tuple[Mapping[str, Any], ...]:
+        normalized: list[Mapping[str, Any]] = []
+        for trade in rows:
+            if not isinstance(trade, Mapping) or not trade.get("id"):
+                raise ValueError("CCXT trade report is missing its unique trade id")
+            fee = trade.get("fee") or {}
+            if not isinstance(fee, Mapping):
+                raise ValueError("CCXT trade fee report must be a mapping")
+            normalized.append({
+                "id": str(trade["id"]),
+                "order": str(trade.get("order") or ""),
+                "symbol": str(trade.get("symbol") or instrument_id),
+                "side": str(trade.get("side") or "").lower(),
+                "amount": str(_decimal(trade.get("amount"), "trade.amount")),
+                "price": str(_decimal(trade.get("price"), "trade.price")),
+                "cost": str(_decimal(trade.get("cost"), "trade.cost", optional=True))
+                if trade.get("cost") is not None else None,
+                "fee": str(_decimal(fee.get("cost", 0), "trade.fee")),
+                "timestamp": trade.get("timestamp"),
+            })
+        return tuple(normalized)
+
+    async def fetch_order_trades(
+        self,
+        venue_order_id: str,
+        instrument_id: str,
+        *,
+        limit: int = 1000,
+    ) -> tuple[Mapping[str, Any], ...]:
+        """Fetch fills scoped to one order when the exchange exposes that endpoint."""
+        self._require_auth()
+        if not venue_order_id or not instrument_id:
+            raise ValueError("venue_order_id and instrument_id are required")
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        capabilities = getattr(self.exchange, "has", None)
+        method = getattr(self.exchange, "fetch_order_trades", None)
+        if not isinstance(capabilities, Mapping) or capabilities.get("fetchOrderTrades") is not True or not callable(method):
+            raise NotImplementedError("exchange does not expose order-scoped trade history")
+        rows = await method(venue_order_id, instrument_id, None, limit)
+        return self._normalize_trade_rows(rows, instrument_id)
+
     async def fetch_my_trades(
         self,
         instrument_id: str | None,
@@ -366,23 +410,7 @@ class CCXTDemoExecutionAdapter:
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
         rows = await self.exchange.fetch_my_trades(instrument_id, since, limit)
-        normalized: list[Mapping[str, Any]] = []
-        for trade in rows:
-            if not isinstance(trade, Mapping) or not trade.get("id"):
-                raise ValueError("CCXT trade report is missing its unique trade id")
-            normalized.append({
-                "id": str(trade["id"]),
-                "order": str(trade.get("order") or ""),
-                "symbol": str(trade.get("symbol") or instrument_id),
-                "side": str(trade.get("side") or "").lower(),
-                "amount": str(_decimal(trade.get("amount"), "trade.amount")),
-                "price": str(_decimal(trade.get("price"), "trade.price")),
-                "cost": str(_decimal(trade.get("cost"), "trade.cost", optional=True))
-                if trade.get("cost") is not None else None,
-                "fee": str(_decimal((trade.get("fee") or {}).get("cost", 0), "trade.fee")),
-                "timestamp": trade.get("timestamp"),
-            })
-        return tuple(normalized)
+        return self._normalize_trade_rows(rows, instrument_id)
 
     async def reconcile(self) -> Mapping[str, Any]:
         """Fetch current venue state; full historical coverage is intentionally not assumed."""
