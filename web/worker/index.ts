@@ -807,17 +807,21 @@ export class BotController extends DurableObject<Env> {
     if (known.length || current?.protection_state === "closed") return;
     const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? 0);
     if (!Number.isFinite(filledQty) || filledQty <= 0) return;
-    const [realtime, history, market] = await Promise.all([
+    const [realtime, history, terminalHistory, market] = await Promise.all([
       bybitGet(credentials, "/v5/order/realtime", {
         category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
       }),
       bybitGet(credentials, "/v5/order/history", {
         category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder", limit:"50"
       }),
+      bybitGet(credentials, "/v5/order/history", {
+        category:"spot", symbol:parent.symbol, orderFilter:"tpslOrder",
+        orderStatus:"Cancelled,Deactivated,Rejected", limit:"50"
+      }),
       bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol:parent.symbol})
     ]);
     const all = new Map<string,any>();
-    for (const item of [...(realtime.result?.list ?? []), ...(history.result?.list ?? [])]) {
+    for (const item of [...(realtime.result?.list ?? []), ...(history.result?.list ?? []), ...(terminalHistory.result?.list ?? [])]) {
       const id = String(item.orderId ?? "");
       if (id) all.set(id,item);
     }
