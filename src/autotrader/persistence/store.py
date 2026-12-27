@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from decimal import Decimal
 from enum import Enum
 from collections.abc import Mapping
@@ -34,7 +35,11 @@ def _json_safe(value: object) -> object:
         return value.isoformat()
     if isinstance(value, Enum):
         return value.value
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("event payload floats must be finite JSON numbers")
+        return value
+    if value is None or isinstance(value, (str, int, bool)):
         return value
     raise TypeError(f"unsupported event payload value: {type(value).__name__}")
 
