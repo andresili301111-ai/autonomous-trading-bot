@@ -628,7 +628,14 @@ def build_trade_plan(
         entry_price * contract_multiplier * (Decimal(2) * fee_rate + Decimal(2) * slippage_rate)
     )
     risk_per_unit = effective_stop_distance * contract_multiplier + estimated_cost_per_unit
-    risk_budget = equity * policy.risk_fraction
+    remaining_daily_loss = policy.max_daily_loss_fraction - current_daily_loss_fraction
+    remaining_drawdown = policy.max_drawdown_fraction - current_drawdown_fraction
+    effective_risk_fraction = min(
+        policy.risk_fraction, remaining_daily_loss, remaining_drawdown
+    )
+    if effective_risk_fraction <= ZERO:
+        raise ValueError("remaining daily-loss or drawdown budget is exhausted")
+    risk_budget = equity * effective_risk_fraction
     raw_quantity = risk_budget / risk_per_unit
     effective_leverage = ONE if market_type is MarketType.SPOT else policy.max_leverage
     allowed_notional = equity * policy.max_margin_allocation_fraction * effective_leverage
