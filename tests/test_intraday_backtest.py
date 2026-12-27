@@ -222,7 +222,7 @@ def test_strategy_receives_bounded_rolling_windows() -> None:
         def select_one(self, candles_15m, candles_1h, market_type):
             self.max_15m = max(self.max_15m, len(candles_15m))
             self.max_1h = max(self.max_1h, len(candles_1h))
-            return None
+            return
 
     suite = WindowGuard()
     IntradayBacktestEngine(config(), suite).run(bars_15m, bars_1h)
