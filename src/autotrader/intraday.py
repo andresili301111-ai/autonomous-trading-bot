@@ -412,11 +412,17 @@ class IntradayStrategySuite:
                 self.parameters.vwap_period + 1,
                 self.parameters.atr_period + 1,
                 self.parameters.range_period + 1,
+                self.parameters.adx_period * 2 + 1,
             ),
             name="15m data",
         )
         higher_symbol = _validate_bars(
-            bars_1h, minimum=self.parameters.trend_slow_period + 4, name="1h data"
+            bars_1h,
+            minimum=max(
+                self.parameters.trend_slow_period + 4,
+                self.parameters.adx_period * 2 + 1,
+            ),
+            name="1h data",
         )
         if symbol != higher_symbol:
             raise ValueError("15m and 1h data must refer to the same symbol")
