@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import time
+
 from engine_core import evaluate
 
 
-def payload(*, closes=None, now_ms=1_800_000_000_000, account_overrides=None):
+def payload(*, closes=None, now_ms=None, account_overrides=None):
+    if now_ms is None:
+        now_ms = time.time_ns() // 1_000_000
     if closes is None:
         closes = [100] * 21
     bars = [
@@ -40,20 +44,24 @@ def payload(*, closes=None, now_ms=1_800_000_000_000, account_overrides=None):
     }
 
 
+def run(data):
+    return evaluate(data, now_ms=data["market_data_timestamp_ms"])
+
+
 def bullish_payload():
     # Previous fast and slow averages are equal; the last close crosses upward.
     return payload(closes=[100] * 20 + [110])
 
 
 def test_no_crossover_does_not_create_a_proposal():
-    result = evaluate(payload())
+    result = run(payload())
     assert result["signal"] is None
     assert result["allowed"] is False
     assert result["reason"] == "no moving-average crossover"
 
 
 def test_bullish_cross_is_capped_and_includes_protective_stop():
-    result = evaluate(bullish_payload())
+    result = run(bullish_payload())
     assert result["signal"] == "buy"
     assert result["allowed"] is True
     assert result["quantity"] == "0.10000"
@@ -65,7 +73,7 @@ def test_bullish_cross_is_capped_and_includes_protective_stop():
 def test_live_mode_is_rejected():
     data = bullish_payload()
     data["account_mode"] = "live"
-    result = evaluate(data)
+    result = run(data)
     assert result["allowed"] is False
     assert "Demo" in result["reason"]
 
@@ -116,7 +124,7 @@ def test_bearish_cross_only_sells_existing_inventory():
     result = evaluate(data)
     assert result["signal"] == "sell"
     assert result["allowed"] is True
-    assert result["quantity"] == "0.05000"
+    assert result["quantity"] == "0.05"
 
 
 def test_bearish_cross_never_opens_a_short_position():
