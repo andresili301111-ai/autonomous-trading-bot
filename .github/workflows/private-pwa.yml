@@ -25,6 +25,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package.json
       - run: npm install --no-audit --no-fund
+      - name: Test Worker safety helpers
+        run: npm test
       - run: npm run build
       - run: npx wrangler deploy --dry-run
       - name: Set up Python for Python Workers
@@ -48,8 +50,12 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OWNER_EMAIL: ${{ secrets.ATB_OWNER_EMAIL }}
+          APP_ACCESS_PASSWORD: ${{ secrets.APP_ACCESS_PASSWORD }}
+          DEMO_CREDENTIALS_ENCRYPTION_KEY: ${{ secrets.DEMO_CREDENTIALS_ENCRYPTION_KEY }}
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing CLOUDFLARE_API_TOKEN repository secret" && exit 1)
           test -n "$OWNER_EMAIL" || (echo "Missing ATB_OWNER_EMAIL repository secret" && exit 1)
           printf '%s' "$OWNER_EMAIL" | npx wrangler secret put OWNER_EMAIL
+          if [ -n "$APP_ACCESS_PASSWORD" ]; then printf '%s' "$APP_ACCESS_PASSWORD" | npx wrangler secret put APP_ACCESS_PASSWORD; else echo "::warning::APP_ACCESS_PASSWORD must already be configured as a Cloudflare Worker secret or supplied as a GitHub Actions secret."; fi
+          if [ -n "$DEMO_CREDENTIALS_ENCRYPTION_KEY" ]; then printf '%s' "$DEMO_CREDENTIALS_ENCRYPTION_KEY" | npx wrangler secret put DEMO_CREDENTIALS_ENCRYPTION_KEY; else echo "::warning::DEMO_CREDENTIALS_ENCRYPTION_KEY must already be configured as a Cloudflare Worker secret or supplied as a GitHub Actions secret."; fi
           npx wrangler deploy

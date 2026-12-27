@@ -1,31 +1,44 @@
-# Autonomous Trading Bot — Private PWA
+# Autonomous Trading Bot — Private PWA and Bybit Demo
 
-The PWA is a protected presentation shell. It is not connected to the Python trading engine and cannot submit exchange orders.
+The private PWA is connected to a Cloudflare Worker, D1 credential store, Durable Object execution controller, and the separately deployed Python strategy engine. The current website connection form supports **Bybit Demo only**. The selector is intentionally disabled for other exchanges; Binance and OKX are not connected to this website flow.
 
 ## Local development
 
-Run `npm install`, then `npm run dev`.
+Run `npm install`, `npm run dev`, and `npm test`. The Worker safety-helper tests run on Node 22.
 
-## Production authentication
+## Required Cloudflare configuration
 
-The Worker implements password-based authentication. Configure these Cloudflare resources before exposing the hostname:
+Configure these resources before using the connection form:
 
-1. Create the D1 database binding named `AUTH_DB` and apply the SQL schema declared in the Worker configuration.
-2. Set the encrypted Worker secret `APP_ACCESS_PASSWORD` to a password of at least 16 characters.
-3. Set `OWNER_EMAIL` to the intended account label. It is displayed in the workspace; it is not an identity verification mechanism.
-4. Configure the hostname so this Worker is the only origin. Do not expose a second static-assets hostname.
-5. If Cloudflare Access is enabled at the edge, keep its allow policy restricted to the owner and require MFA. Edge Access is an additional layer; it is not validated by this Worker.
+1. D1 binding `AUTH_DB` and the SQL migrations in `web/migrations`.
+2. Encrypted Worker secret `APP_ACCESS_PASSWORD` (at least 16 characters).
+3. Encrypted Worker secret `DEMO_CREDENTIALS_ENCRYPTION_KEY`: base64 encoding of exactly 32 random bytes. Generate it once with `openssl rand -base64 32`, then set it with `npx wrangler secret put DEMO_CREDENTIALS_ENCRYPTION_KEY`.
+4. Keep the encryption key stable. Replacing it without re-encrypting the saved credentials makes previously stored API credentials undecryptable.
+5. Optional `OWNER_EMAIL` is only a workspace label, not identity verification.
 
-The GitHub Actions workflow deploys on pushes to `main` when the required Cloudflare secrets are present. Verify the deployed Worker with unauthenticated, invalid-password, valid-password, rate-limit, session-expiry, and logout checks.
+The GitHub Actions deployment workflow always sets `OWNER_EMAIL`. If repository Actions secrets named `APP_ACCESS_PASSWORD` and `DEMO_CREDENTIALS_ENCRYPTION_KEY` are present, it syncs them to the Worker; otherwise, the corresponding secrets must already exist in Cloudflare. The workflow emits warnings when either is not supplied. Keep both secrets stable: changing `APP_ACCESS_PASSWORD` changes the derived credential-owner key, and changing the encryption key prevents decryption of stored credentials. Rotate either only with a deliberate credential migration. Do not generate a new encryption key on every deployment.
 
-## Security model and current limitations
+## Bybit Demo API key setup
 
-- Login accepts same-origin JSON POST requests only and limits request size.
-- Sessions use signed HMAC cookies with HttpOnly, Secure and SameSite=Strict attributes.
-- The Worker checks the session on every API request and rate-limits failed login attempts in D1.
-- The UI displays unavailable states rather than fabricated market, account, risk, or execution values.
-- No exchange credentials or order-execution controls are present in browser code.
-- The health endpoint currently reports the gateway only. It must not be interpreted as proof that a Python engine, Demo exchange, or execution service is online.
-- Trading controls are disabled until a separately authenticated engine API is implemented and integrated.
+1. Sign in to Bybit on the main website and switch the account interface to **Demo Trading**.
+2. While still in Demo Trading mode, open the user menu and create an API key there. Do not use a Live key or a Testnet key.
+3. Use a system-generated HMAC key pair. The current Worker signs requests with HMAC-SHA256; RSA-generated keys are not supported by this connection form.
+4. Grant account read access and the required Spot trading permission to the Demo key. Do not grant withdrawals or transfers.
+5. Enter that Demo API key and its matching secret in the website. The Worker verifies the key information and Unified Trading Account wallet balance before storing the credentials encrypted with AES-GCM.
 
-Never commit passwords, API keys, session secrets, or private credentials.
+The Worker calls Bybit's Demo REST endpoint `https://api-demo.bybit.com`. It does not call Live trading endpoints, transfer endpoints, or withdrawal endpoints.
+
+## Current website trading scope
+
+- Bybit Demo Spot only; current strategy is SMA(5/20).
+- Order notional is limited by the controller to 5–25 USDT per entry.
+- Entry orders include attached Stop Loss and Take Profit; the controller verifies protective orders and pauses in a reconciliation hold if protection cannot be confirmed.
+- The Python strategy service must also report healthy before Start is enabled.
+- A successful key check confirms API authentication and account read access. It does not by itself prove that an order can be created, filled, and protected. Validate the full lifecycle on Demo before relying on the bot.
+
+## Security
+
+- API credentials are encrypted server-side and are never rendered back into the browser.
+- Never paste API secrets into chat, issues, logs, or commits.
+- Keep withdrawals and transfers disabled.
+- Never interpret a successful CI build or Worker deployment as proof of a successful live Demo API connection.

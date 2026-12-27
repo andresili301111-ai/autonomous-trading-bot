@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { hasForeignProtectionOrders } from "./order_safety.ts";
+import { hasSpotTradePermission } from "./demo_capabilities.ts";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -195,9 +197,9 @@ async function readBybitPermissions(credentials: DemoCredentials): Promise<Bybit
   const info = response.result ?? {};
   if (Number(info.readOnly) !== 0) throw new Error("bybit_api_key_read_only");
   const permissions = info.permissions ?? {};
-  const spotTrade = Array.isArray(permissions.Spot) && permissions.Spot.includes("SpotTrade");
+  const spotTrade = hasSpotTradePermission(permissions);
   const contractTrade = Array.isArray(permissions.ContractTrade) && permissions.ContractTrade.includes("Order");
-  if (!spotTrade && !contractTrade) throw new Error("bybit_api_trade_permission_missing");
+  if (!spotTrade) throw new Error("bybit_api_spot_trade_permission_missing");
   return { spotTrade, contractTrade };
 }
 
@@ -237,7 +239,7 @@ async function handleDemoConnect(req: Request, url: URL, env: Env): Promise<Resp
   } catch (error) {
     const message = error instanceof Error ? error.message : "demo_connection_failed";
     if (message === "demo_credentials_encryption_not_configured" || message === "demo_credentials_encryption_key_invalid") return json({error:message},503);
-    const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
+    const permissionErrors = new Set(["bybit_api_key_read_only", "bybit_api_trade_permission_missing", "bybit_api_spot_trade_permission_missing", "bybit_api_key_has_asset_transfer_permissions"]);
     if (permissionErrors.has(message)) return json({error:message},403);
     if (message.includes("before changing credentials")) return json({error:message},409);
     if (/^bybit_http_(403|429|451|5\d\d)$/.test(message) ||
@@ -998,8 +1000,7 @@ export class BotController extends DurableObject<Env> {
     }
     const foreignNormal = normal.some((item:any) =>
       !managedOrderIds.has(String(item.orderId ?? "")) && !managedOrderIds.has(String(item.orderLinkId ?? "")));
-    const foreignProtection = (protection.result?.list ?? []).some((item:any) =>
-      !managedProtectionIds.has(String(item.orderId ?? "")));
+    const foreignProtection = hasForeignProtectionOrders(protection, managedProtectionIds);
     if (foreignNormal || foreignProtection) {
       this.hold("An unrelated Spot order appeared on the managed symbol; automatic trading paused");
       return false;

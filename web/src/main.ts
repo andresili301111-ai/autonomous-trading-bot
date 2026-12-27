@@ -57,7 +57,7 @@ function renderWorkspace(email: string) {
             <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
             <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
             <input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
-            <p class="form-note">Use only a Bybit Demo key. This app calls Demo account and trading endpoints only; it never calls transfer or withdrawal endpoints. The key is encrypted before storage and never shown again.</p>
+            <p class="form-note">Create the key while switched to Bybit Demo Trading (not Live or Testnet). Use a system-generated HMAC key; RSA keys are not supported. Enable account read access and Spot Trade. Do not enable transfers or withdrawals. This app calls Demo endpoints only; the key is encrypted before storage and never shown again.</p>
             <button class="primary" id="demo-submit" type="submit">Verify and connect</button>
           </form>
           <section class="account-data" id="account-data" hidden aria-live="polite">
@@ -302,6 +302,7 @@ function renderWorkspace(email: string) {
       demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
         : reason === "demo_credentials_encryption_not_configured" ? "Demo credential encryption is not configured on the server."
         : reason === "bybit_api_key_read_only" ? "This key is read-only. Create a Bybit Demo key with read and trade permissions."
+        : reason === "bybit_api_spot_trade_permission_missing" ? "This website currently trades Bybit Demo Spot only. Enable Spot Trade on the Demo API key; Derivatives-only permission is not sufficient."
         : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
         : reason === "bybit_rejected_credentials_or_permissions" ? "Bybit rejected the Demo key or it lacks account-read permissions. Confirm this is a Bybit Demo key, not a Live key."
         : reason === "bybit_http_403" ? "Bybit Demo refused the request from the Cloudflare server (HTTP 403). This is a network or regional access block, not proof that your API key is wrong."
@@ -311,7 +312,7 @@ function renderWorkspace(email: string) {
         : reason === "bybit_network_timeout" ? "The request to Bybit Demo timed out. The server could not reach the Demo API in time."
         : reason === "bybit_network_unreachable" ? "The Cloudflare server could not reach the Bybit Demo API."
         : reason === "bybit_api_10003" ? "Bybit says the API key is invalid for this environment. Make sure both credentials were created inside Bybit Demo, not Live Trading."
-        : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key."
+        : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key and that it is an HMAC key (RSA keys are not supported)."
         : reason === "bybit_api_10005" ? "Bybit denied the API permissions. Enable account read access and the required Demo Spot trade permission."
         : reason === "bybit_api_10010" ? "Bybit rejected the request because the server IP is not allowed by the API key's IP restrictions."
         : reason.startsWith("bybit_api_") ? "Bybit rejected the request (code " + reason.slice("bybit_api_".length) + "). Check the Demo key, permissions, and API restrictions."
