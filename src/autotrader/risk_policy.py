@@ -8,8 +8,8 @@ from decimal import Decimal
 from autotrader.contracts import Side
 from autotrader.engine.signals import SignalProposal
 
-ZERO = Decimal("0")
-ONE = Decimal("1")
+ZERO = Decimal(0)
+ONE = Decimal(1)
 
 
 def _positive(name: str, value: Decimal) -> None:
