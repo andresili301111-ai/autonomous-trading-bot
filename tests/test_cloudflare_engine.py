@@ -68,6 +68,7 @@ def test_bullish_cross_is_capped_and_includes_protective_stop():
     assert Decimal(result["quantity"]) == Decimal("0.1")
     assert Decimal(result["quote_notional"]) == Decimal(10)
     assert result["stop_loss_price"] == "98.0"
+    assert result["take_profit_price"] == "104.0"
     assert result["risk_policy"] == "spot-demo-v1"
 
 
