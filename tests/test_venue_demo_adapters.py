@@ -96,3 +96,11 @@ def test_order_matrix_is_metadata_not_execution_authority():
     assert matrix["features"]["createOrder"]["market"] is True
     assert matrix["order_types"] == ("limit", "market")
     assert matrix["verified_on_demo"] is False
+
+
+def test_okx_demo_credentials_require_passphrase():
+    with pytest.raises(ValueError, match="passphrase"):
+        OKXSpotDemoAdapter(
+            credentials=DemoCredentials("demo-key", "demo-secret"),
+            exchange=FakeExchange(),
+        )
