@@ -8,6 +8,7 @@ Implemented in this increment:
 
 - Market and order values are rounded through CCXT amount_to_precision and price_to_precision, then checked again against active status and amount/price/cost limits before submission.
 - Market and limit order submission use short-lived risk-issued authorizations and deterministic client order IDs derived from the proposal UUID.
+- New long exposure requires a risk-issued stop-loss price and positive CCXT `createOrder.stopLoss` feature metadata for that market. The adapter rounds the trigger price, validates it remains below the entry reference, and submits it as an attached market stop-loss in the same order request. If the exchange does not explicitly confirm support, entry submission is rejected before any order is sent.
 - Derivative submission requires explicit leverage, margin mode and position mode. It calls CCXT set_position_mode, set_margin_mode and set_leverage before creating the order.
 - Derivative sells must be reduce-only; inverse/unclassified contracts are rejected by this adapter until inverse settlement accounting is implemented.
 - Cancel and fetch-order operations preserve partial-fill quantities and remaining quantity.
