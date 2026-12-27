@@ -144,7 +144,7 @@ async def _smoke_one(venue: str, adapter_class, credentials, *, derivative: bool
         venue_order_id = await execution.submit(authorization)
         try:
             final_order = await execution.cancel_order(venue_order_id, symbol)
-        except Exception:
+        except Exception:  # noqa: BLE001 - cancellation may have succeeded despite an error.
             # The post-only order may have filled before cancellation; query its final state.
             final_order = await execution.fetch_order(venue_order_id, symbol)
         if final_order.status not in {"canceled", "cancelled", "closed", "expired", "rejected"}:
