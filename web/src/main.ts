@@ -302,6 +302,7 @@ function renderWorkspace(email: string) {
       demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
         : reason === "demo_credentials_encryption_not_configured" ? "Demo credential encryption is not configured on the server."
         : reason === "bybit_api_key_read_only" ? "This key is read-only. Create a Bybit Demo key with read and trade permissions."
+        : reason === "bybit_api_spot_trade_permission_missing" ? "This website currently trades Bybit Demo Spot only. Enable Spot Trade on the Demo API key; Derivatives-only permission is not sufficient."
         : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
         : reason === "bybit_rejected_credentials_or_permissions" ? "Bybit rejected the Demo key or it lacks account-read permissions. Confirm this is a Bybit Demo key, not a Live key."
         : reason === "bybit_http_403" ? "Bybit Demo refused the request from the Cloudflare server (HTTP 403). This is a network or regional access block, not proof that your API key is wrong."
