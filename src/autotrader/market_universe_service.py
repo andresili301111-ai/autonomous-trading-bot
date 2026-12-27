@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from math import isfinite
@@ -9,6 +10,9 @@ from types import MappingProxyType
 from collections.abc import Mapping
 
 from autotrader.market_universe import MarketCandidate, UniverseFilters
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,9 +125,9 @@ class MarketUniverseService:
         while not self._stop_event.is_set():
             try:
                 await self.refresh()
-            except Exception:
-                # Keep the last known good snapshot and retry on the next cycle.
-                pass
+            except Exception as error:  # noqa: BLE001 - venue adapters expose heterogeneous errors
+                # refresh() records the error; log it and retain the last good snapshot.
+                logger.warning("market-universe refresh failed; retaining last snapshot: %s", error)
             try:
                 await asyncio.wait_for(
                     self._stop_event.wait(),
