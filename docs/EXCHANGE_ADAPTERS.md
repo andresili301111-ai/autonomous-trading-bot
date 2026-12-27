@@ -87,3 +87,12 @@ embedded in configuration or tests.
 5. Verify order types, trigger orders, precision, min/max amount and min/max
    notional per market category and per symbol.
 6. Mark a capability verified only after the relevant Demo endpoint succeeds.
+
+
+## Official venue documentation
+
+- Binance Spot Demo mode: https://developers.binance.info/en/docs/products/spot/demo-mode/general-info
+- Binance Spot market streams: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md
+- Bybit Demo service and supported private endpoints: https://bybit-exchange.github.io/docs/v5/demo
+- Bybit public/private WebSocket endpoints: https://bybit-exchange.github.io/docs/v5/ws/connect
+- OKX API v5 Demo services and simulated-trading requirements: https://my.okx.com/docs-v5/en/
