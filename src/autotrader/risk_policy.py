@@ -106,9 +106,13 @@ class PortfolioRiskPolicy:
             return reject("emergency stop is active")
         if not snapshot.trading_enabled:
             return reject("trading is disabled")
-        age = (datetime.now(timezone.utc) - snapshot.market_data_at).total_seconds()
-        if age < -1 or age > self.limits.max_market_data_age_seconds:
+        now = datetime.now(timezone.utc)
+        market_age = (now - snapshot.market_data_at).total_seconds()
+        signal_age = (now - proposal.feature_timestamp).total_seconds()
+        if market_age < -1 or market_age > self.limits.max_market_data_age_seconds:
             return reject("market data is stale or timestamp is in the future")
+        if signal_age < -1 or signal_age > self.limits.max_market_data_age_seconds:
+            return reject("signal features are stale or timestamp is in the future")
         daily_loss = max(ZERO, (snapshot.daily_start_equity - snapshot.equity) / snapshot.daily_start_equity)
         drawdown = max(ZERO, (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity)
         if daily_loss >= self.limits.max_daily_loss_fraction or drawdown >= self.limits.max_drawdown_fraction:
