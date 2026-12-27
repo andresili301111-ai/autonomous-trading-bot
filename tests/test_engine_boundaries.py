@@ -824,3 +824,63 @@ def test_lifecycle_shutdown_finishes_all_hooks_when_cancelled():
     assert calls == [
         "start-a", "start-b", "stop-b-start", "stop-b-finished", "stop-a"
     ]
+
+
+def test_pipeline_halts_when_acknowledgement_publish_is_cancelled():
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class AcceptedDemoAdapter:
+        account_mode = AccountMode.DEMO
+
+        def __init__(self):
+            self.submissions = 0
+
+        async def submit(self, authorization):
+            self.submissions += 1
+            return "accepted-before-ack"
+
+        async def reconcile(self):
+            return {"complete": False, "history_complete": False, "reason": "history incomplete"}
+
+    class BlockingAcknowledgementBus:
+        def __init__(self):
+            self.entered = asyncio.Event()
+            self.events = []
+
+        async def publish(self, event):
+            if event.event_type is EventType.ORDER_ACKNOWLEDGED:
+                self.entered.set()
+                await asyncio.Event().wait()
+            self.events.append(event)
+
+    async def scenario() -> None:
+        bus = BlockingAcknowledgementBus()
+        adapter = AcceptedDemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+            require_startup_reconciliation=False,
+        )
+        task = asyncio.create_task(pipeline.process_snapshot({"last": 100}, {"equity": "1000"}))
+        await bus.entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert pipeline._reconciliation_required
+        assert pipeline._reconciliation_venue_order_id == "accepted-before-ack"
+        assert bus.events[-1].event_type is EventType.ORDER_UNKNOWN
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert adapter.submissions == 1
+
+    asyncio.run(scenario())
