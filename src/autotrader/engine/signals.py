@@ -57,6 +57,10 @@ class ExecutionAuthorization:
             raise ValueError("only Demo authorizations are supported")
         if not self.approved_quantity.is_finite() or self.approved_quantity <= 0:
             raise ValueError("approved_quantity must be finite and positive")
+        if self.issued_at.tzinfo is None or self.issued_at.utcoffset() is None:
+            raise ValueError("issued_at must be timezone-aware")
+        if self.expires_at.tzinfo is None or self.expires_at.utcoffset() is None:
+            raise ValueError("expires_at must be timezone-aware")
         if self.expires_at <= self.issued_at:
             raise ValueError("authorization must expire after issuance")
         if not self.risk_policy_version.strip():
@@ -64,7 +68,7 @@ class ExecutionAuthorization:
 
     @classmethod
     def issue(cls, proposal: SignalProposal, quantity: Decimal, policy_version: str,
-              ttl_seconds: int = 5) -> "ExecutionAuthorization":
+              ttl_seconds: int = 5) -> ExecutionAuthorization:
         now = datetime.now(timezone.utc)
         if ttl_seconds < 1:
             raise ValueError("ttl_seconds must be positive")
