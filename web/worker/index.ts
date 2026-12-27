@@ -503,6 +503,7 @@ export class BotController extends DurableObject<Env> {
     const permissions = await readBybitPermissions(credentials);
     if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
     await this.reconcileProtectionOrders(credentials);
+    if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
     if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
     const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
     if ((Number(this.accounting().net_qty) > 1e-10 || pendingProtection > 0) && state.symbol !== symbol) {
@@ -806,6 +807,7 @@ export class BotController extends DurableObject<Env> {
     const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) ORDER BY created_at ASC LIMIT 50");
     for (const order of active) await this.reconcileOrder(credentials, order.client_order_id);
     await this.reconcileProtectionOrders(credentials);
+    if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
   }
   private async reconcileOrder(credentials: DemoCredentials, clientOrderId: string): Promise<void> {
     const local = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
