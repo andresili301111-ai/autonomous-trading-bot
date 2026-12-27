@@ -149,7 +149,7 @@ function renderWorkspace(email: string) {
       notice.textContent = botHold
         ? "SAFETY HOLD: an order or account state needs reconciliation. Restart is disabled."
         : running
-          ? "Bybit Demo strategy is running. Spot only; max 25 USDT per order; 2% attached stop-loss on entries."
+          ? "Bybit Demo strategy is running. Spot only; max 25 USDT/order; exchange OCO exits at 2% stop / 4% take-profit."
           : demoReady && engineReady
             ? "Bybit Demo and Python SMA engine are ready. Start runs a real Demo Spot strategy; no live endpoints are used."
             : demoReady
@@ -256,7 +256,7 @@ function renderWorkspace(email: string) {
       const response=await fetch("/api/bot/stop",{method:"POST",credentials:"same-origin",cache:"no-store"});
       const result=await response.json() as {error?:string;reconciliation_hold?:boolean};
       if(!response.ok) throw new Error(result.error ?? "bot_stop_failed");
-      notice.textContent=result.reconciliation_hold?"Stopped with a safety hold; reconcile managed orders before restarting.":"Demo strategy stopped. Managed open-order cancellations were requested.";
+      notice.textContent=result.reconciliation_hold?"Stopped with a safety hold; reconcile managed orders before restarting.":"Demo strategy stopped. Pending entry orders were cancelled; protective OCO exits remain active for existing positions.";
       await checkStatus(); await loadBotData();
     } catch(error) {
       notice.textContent=error instanceof Error?error.message:"Could not stop Demo strategy.";
