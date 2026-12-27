@@ -58,7 +58,6 @@ class AccountRiskSnapshot:
     contract_multiplier: Decimal
     market_data_at: datetime
     account_state_at: datetime
-    stop_loss_price: Decimal | None = None
     account_mode: str = "demo"
     trading_enabled: bool = True
     emergency_stop: bool = False
@@ -70,10 +69,6 @@ class AccountRiskSnapshot:
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite() or value < ZERO:
                 raise ValueError(f"{name} must be a finite non-negative Decimal")
-        if self.stop_loss_price is not None and (
-            not isinstance(self.stop_loss_price, Decimal) or not self.stop_loss_price.is_finite() or self.stop_loss_price <= ZERO
-        ):
-            raise ValueError("stop_loss_price must be a finite positive Decimal")
         if self.open_positions < 0:
             raise ValueError("open_positions cannot be negative")
         for name in ("market_data_at", "account_state_at"):
@@ -135,9 +130,9 @@ class PortfolioRiskPolicy:
             return PolicyDecision(True, proposal.proposed_quantity, "position reduction approved", self.version)
         if snapshot.open_positions >= self.limits.max_open_positions and snapshot.current_instrument_quantity == ZERO:
             return reject("maximum open positions reached")
-        if snapshot.stop_loss_price is None:
-            return reject("a validated stop-loss price is required for new long exposure")
-        if snapshot.stop_loss_price >= snapshot.mark_price:
+        if proposal.stop_loss_price is None:
+            return reject("a proposal-specific stop-loss price is required for new long exposure")
+        if proposal.stop_loss_price >= snapshot.mark_price:
             return reject("long stop-loss must be below current mark price")
         unit_notional = snapshot.mark_price * snapshot.contract_multiplier
         requested_notional = proposal.proposed_quantity * unit_notional
@@ -150,7 +145,7 @@ class PortfolioRiskPolicy:
             return reject("maximum position notional exceeded")
         if snapshot.gross_exposure + requested_notional > self.limits.max_total_exposure:
             return reject("maximum portfolio exposure exceeded")
-        stop_risk = proposal.proposed_quantity * (snapshot.mark_price - snapshot.stop_loss_price) * snapshot.contract_multiplier
+        stop_risk = proposal.proposed_quantity * (snapshot.mark_price - proposal.stop_loss_price) * snapshot.contract_multiplier
         if stop_risk > snapshot.equity * self.limits.max_position_risk_fraction:
             return reject("position stop-loss risk exceeds equity risk cap")
         required_margin = requested_notional / snapshot.leverage
