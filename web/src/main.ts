@@ -7,6 +7,9 @@ type Health = {
   execution?: string;
   demo_exchange?: string;
   demo_trading?: boolean;
+  bot_status?: string;
+  bot_last_error?: string | null;
+  reconciliation_hold?: boolean;
 };
 type DemoAccount = { connected?: boolean; permissions?: {spotTrade:boolean;contractTrade:boolean}; account?: { totalEquity?: string; totalWalletBalance?: string; coins?: {coin:string;walletBalance:string}[] }; positions?: {symbol:string;side:string;size:string;unrealisedPnl:string}[]; openOrders?: {symbol:string;side:string;orderType:string;qty:string;price:string;orderStatus:string}[]; error?: string };
 
@@ -39,8 +42,12 @@ function renderWorkspace(email: string) {
           </select>
         </div>
         <div class="field">
+          <label for="symbol">SPOT SYMBOL</label>
+          <input id="symbol" type="text" value="BTCUSDT" minlength="5" maxlength="20" pattern="[A-Z0-9]{5,20}" autocapitalize="characters" spellcheck="false" disabled>
+        </div>
+        <div class="field">
           <label for="budget">BUDGET (USDT)</label>
-          <input id="budget" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Enter demo budget" disabled>
+          <input id="budget" type="number" min="5" max="25" step="0.01" inputmode="decimal" value="10" placeholder="5–25 USDT" disabled>
         </div>
         <p class="notice" id="notice">Demo exchange connection is not configured. No orders can be placed.</p>
         <div class="controls">
@@ -56,15 +63,29 @@ function renderWorkspace(email: string) {
           <section class="account-data" id="account-data" hidden aria-live="polite">
             <div><span>Demo equity</span><strong id="demo-equity">—</strong></div>
             <div><span>Wallet balance</span><strong id="demo-wallet">—</strong></div>
-            <div><span>Open positions</span><strong id="demo-positions">—</strong></div>
+            <div><span>Spot assets</span><strong id="demo-positions">—</strong></div>
             <div><span>Open orders</span><strong id="demo-orders">—</strong></div>
             <div><span>Trade permissions</span><strong id="demo-permissions">—</strong></div>
             <button class="quiet disconnect" id="demo-disconnect" type="button">Disconnect demo account</button>
           </section>
           <div class="secondary-controls">
-            <button id="start" type="button" disabled>Start</button>
+            <button id="start" type="button" disabled>Start Demo</button>
             <button id="stop" type="button" disabled>Stop</button>
           </div>
+          <button id="reconcile" class="quiet" type="button" disabled>Reconcile exchange state</button>
+          <section class="trading-data" id="trading-data" hidden aria-live="polite">
+            <div class="trading-heading">STRATEGY / SMA 5–20 / SPOT</div>
+            <div class="trading-metrics">
+              <div><span>Realized PnL</span><strong id="realized-pnl">—</strong></div>
+              <div><span>Unrealized PnL</span><strong id="unrealized-pnl">—</strong></div>
+              <div><span>Net PnL</span><strong id="total-pnl">—</strong></div>
+              <div><span>Bot position</span><strong id="bot-position">—</strong></div>
+              <div><span>Trading fees</span><strong id="trading-fees">—</strong></div>
+              <div><span>Accounting</span><strong id="pnl-quality">—</strong></div>
+            </div>
+            <div class="journal-heading">RECENT ORDERS / FILLS</div>
+            <div id="trade-journal" class="trade-journal">No Demo trades yet.</div>
+          </section>
         </div>
         <div class="details">
           <div><span>Exchange</span><strong id="exchange-status">Not connected</strong></div>
@@ -86,9 +107,17 @@ function renderWorkspace(email: string) {
   const demoForm = document.querySelector<HTMLFormElement>("#demo-form")!;
   const accountPanel = document.querySelector<HTMLElement>("#account-data")!;
   const demoSubmit = document.querySelector<HTMLButtonElement>("#demo-submit")!;
+  const startButton = document.querySelector<HTMLButtonElement>("#start")!;
+  const stopButton = document.querySelector<HTMLButtonElement>("#stop")!;
+  const reconcileButton = document.querySelector<HTMLButtonElement>("#reconcile")!;
+  const budgetInput = document.querySelector<HTMLInputElement>("#budget")!;
+  const symbolInput = document.querySelector<HTMLInputElement>("#symbol")!;
+  const tradingPanel = document.querySelector<HTMLElement>("#trading-data")!;
+  let demoReady = false;
+  let engineReady = false;
+  let botHold = false;
   let polling = false;
   let disposed = false;
-  let accountLoaded = false;
   let accountLoading = false;
 
   async function checkStatus() {
@@ -101,29 +130,48 @@ function renderWorkspace(email: string) {
       });
       if (!response.ok) throw new Error("Health check failed");
       const health = await response.json() as Health;
-      const engineReady = health.trading_engine === "connected";
-      const demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
+      engineReady = health.trading_engine === "connected";
+      demoReady = health.demo_exchange === "connected" && health.demo_trading === true;
       const running = health.execution === "running";
+      botHold = health.reconciliation_hold === true;
+      budgetInput.disabled = !demoReady || !engineReady || running;
+      symbolInput.disabled = !demoReady || !engineReady || running;
+      startButton.disabled = !demoReady || !engineReady || running || botHold;
+      stopButton.disabled = !running;
+      reconcileButton.disabled = !botHold;
       connectButton.textContent = demoReady ? "Demo account connected" : "Connect demo account";
       accountPanel.hidden = !demoReady;
-      botStatus.textContent = running ? "Running" : "Stopped";
+      botStatus.textContent = botHold ? "Safety hold" : health.bot_status === "degraded" ? "Degraded" : running ? "Running" : "Stopped";
       dot.classList.toggle("online", running);
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
-      notice.textContent = demoReady
-        ? "Bybit Demo connected. Account data is read-only; trading engine is unavailable and no orders can be placed."
-        : "Demo exchange connection is not configured. No orders can be placed.";
+      notice.textContent = botHold
+        ? "SAFETY HOLD: an order or account state needs reconciliation. Restart is disabled."
+        : health.bot_status === "degraded" && health.bot_last_error
+          ? "Last cycle failed; the scheduled engine will retry safely: " + health.bot_last_error
+        : running
+          ? "Bybit Demo strategy is running. Spot only; max 25 USDT/order; exchange OCO exits at 2% stop / 4% take-profit."
+          : demoReady && engineReady
+            ? "Bybit Demo and Python SMA engine are ready. Start runs a real Demo Spot strategy; no live endpoints are used."
+            : demoReady
+              ? "Bybit Demo connected. Waiting for the Python strategy engine."
+              : "Demo exchange connection is not configured. No orders can be placed."; 
+      tradingPanel.hidden = !demoReady || !engineReady;
+      if (demoReady && engineReady) void loadBotData();
       updated.textContent = new Intl.DateTimeFormat(undefined, {
         hour: "2-digit", minute: "2-digit", second: "2-digit"
       }).format(new Date());
-      if (demoReady && !accountLoaded) void loadDemoAccount();
+      if (demoReady) void loadDemoAccount();
     } catch {
       botStatus.textContent = "Status unavailable";
       dot.classList.remove("online");
       exchangeStatus.textContent = "Unknown";
       engineStatus.textContent = "Unknown";
       executionStatus.textContent = "Stopped";
+      startButton.disabled = true;
+      stopButton.disabled = true;
+      reconcileButton.disabled = true;
       connectButton.disabled = false;
       accountPanel.hidden = true;
       notice.textContent = "Cannot reach the service. Trading controls remain locked.";
@@ -134,7 +182,7 @@ function renderWorkspace(email: string) {
   }
 
   async function loadDemoAccount() {
-    if (accountLoaded || accountLoading) return;
+    if (accountLoading) return;
     accountLoading = true;
     try {
       const response = await fetch("/api/demo/account",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
@@ -143,14 +191,93 @@ function renderWorkspace(email: string) {
       if (!data.connected || !data.account) return;
       document.querySelector<HTMLElement>("#demo-equity")!.textContent = data.account.totalEquity ?? "—";
       document.querySelector<HTMLElement>("#demo-wallet")!.textContent = data.account.totalWalletBalance ?? "—";
-      document.querySelector<HTMLElement>("#demo-positions")!.textContent = String(data.positions?.length ?? 0);
+      document.querySelector<HTMLElement>("#demo-positions")!.textContent = String((data.account.coins ?? []).filter(coin => coin.coin !== "USDT" && Number(coin.walletBalance) > 0).length);
       document.querySelector<HTMLElement>("#demo-orders")!.textContent = String(data.openOrders?.length ?? 0);
       document.querySelector<HTMLElement>("#demo-permissions")!.textContent = [data.permissions?.spotTrade ? "Spot" : "", data.permissions?.contractTrade ? "Derivatives" : ""].filter(Boolean).join(" + ") || "None";
       accountPanel.hidden = false;
-      accountLoaded = true;
-    } catch { accountLoaded = false; notice.textContent = "Demo account connected, but account details could not be refreshed."; }
+    } catch { notice.textContent = "Demo account connected, but account details could not be refreshed."; }
     finally { accountLoading = false; }
   }
+
+  async function loadBotData() {
+    try {
+      const responses = await Promise.all([
+        fetch("/api/bot/status",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}}),
+        fetch("/api/bot/journal?limit=12",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}})
+      ]);
+      if (!responses[0].ok || !responses[1].ok) return;
+      const state = await responses[0].json() as any;
+      const journal = await responses[1].json() as any;
+      const trading = state.trading ?? {};
+      document.querySelector<HTMLElement>("#realized-pnl")!.textContent = String(trading.realized_pnl_quote ?? "0") + " USDT";
+      document.querySelector<HTMLElement>("#unrealized-pnl")!.textContent = String(trading.unrealized_pnl_quote ?? "0") + " USDT";
+      document.querySelector<HTMLElement>("#total-pnl")!.textContent = String(trading.total_pnl_quote ?? "0") + " USDT";
+      document.querySelector<HTMLElement>("#bot-position")!.textContent = String(trading.position_qty ?? "0");
+      document.querySelector<HTMLElement>("#trading-fees")!.textContent = Object.entries(trading.fees_by_currency ?? {}).map(([currency,amount]) => String(amount) + " " + currency).join(" / ") || "0";
+      document.querySelector<HTMLElement>("#pnl-quality")!.textContent = trading.pnl_complete === true ? "Complete" : "Partial";
+      const orders = Array.isArray(journal.orders) ? journal.orders : [];
+      const fills = Array.isArray(journal.fills) ? journal.fills : [];
+      const journalRoot = document.querySelector<HTMLElement>("#trade-journal")!;
+      const orderRows = orders.map((order:any) => {
+        const cancellable = ["accepted","open","partially_filled","cancel_requested"].includes(String(order.status));
+        const cancel = cancellable ? '<button class="journal-cancel" data-cancel="' + escapeHtml(String(order.client_order_id)) + '" type="button">Cancel</button>' : "";
+        return '<div class="journal-row"><span>' + escapeHtml(String(order.side)) + ' ' + escapeHtml(String(order.symbol)) + ' · ' + escapeHtml(String(order.quantity)) + '</span><strong>' + escapeHtml(String(order.status)) + '</strong>' + cancel + '</div>';
+      });
+      const fillRows = fills.slice(0,8).map((fill:any) => '<div class="journal-fill"><span>' + escapeHtml(String(fill.side)) + ' ' + escapeHtml(String(fill.quantity)) + ' @ ' + escapeHtml(String(fill.price)) + '</span><span>fee ' + escapeHtml(String(fill.fee)) + ' ' + escapeHtml(String(fill.fee_currency)) + '</span></div>');
+      journalRoot.innerHTML = orderRows.concat(fillRows).join("") || "No Demo trades yet.";
+      journalRoot.querySelectorAll<HTMLButtonElement>("[data-cancel]").forEach(button => button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const response = await fetch("/api/bot/orders/" + encodeURIComponent(button.dataset.cancel ?? "") + "/cancel",{method:"POST",credentials:"same-origin"});
+          const result = await response.json() as {error?:string};
+          if (!response.ok) notice.textContent = result.error ?? "Could not cancel order.";
+          await loadBotData();
+        } catch { notice.textContent = "Could not reach the Demo execution service."; }
+      }));
+    } catch { /* Journal refresh is best-effort; status remains authoritative. */ }
+  }
+  startButton.addEventListener("click",async()=>{
+    startButton.disabled=true;
+    notice.textContent="Starting the Bybit Demo strategy…";
+    try {
+      const response=await fetch("/api/bot/start",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({symbol:symbolInput.value,order_notional_usdt:budgetInput.value})});
+      const result=await response.json() as {error?:string};
+      if(!response.ok) throw new Error(result.error ?? "bot_start_failed");
+      notice.textContent="Demo strategy started. The engine waits for a closed-candle SMA signal; no simulated fills are used.";
+      await checkStatus(); await loadBotData();
+    } catch(error) {
+      notice.textContent=error instanceof Error?error.message:"Could not start Demo strategy.";
+      startButton.disabled=false;
+    }
+  });
+  stopButton.addEventListener("click",async()=>{
+    stopButton.disabled=true;
+    notice.textContent="Stopping the Demo strategy and cancelling its managed open orders…";
+    try {
+      const response=await fetch("/api/bot/stop",{method:"POST",credentials:"same-origin",cache:"no-store"});
+      const result=await response.json() as {error?:string;reconciliation_hold?:boolean};
+      if(!response.ok) throw new Error(result.error ?? "bot_stop_failed");
+      notice.textContent=result.reconciliation_hold?"Stopped with a safety hold; reconcile managed orders before restarting.":"Demo strategy stopped. Pending entry orders were cancelled; protective OCO exits remain active for existing positions.";
+      await checkStatus(); await loadBotData();
+    } catch(error) {
+      notice.textContent=error instanceof Error?error.message:"Could not stop Demo strategy.";
+      stopButton.disabled=false;
+    }
+  });
+  reconcileButton.addEventListener("click",async()=>{
+    reconcileButton.disabled=true;
+    notice.textContent="Checking Bybit order history, executions and managed inventory…";
+    try {
+      const response=await fetch("/api/bot/reconcile",{method:"POST",credentials:"same-origin",cache:"no-store"});
+      const result=await response.json() as {error?:string;reconciliation_hold?:boolean};
+      if(!response.ok) throw new Error(result.error ?? "reconciliation_failed");
+      notice.textContent=result.reconciliation_hold?"Safety hold remains. The exchange state still needs manual review.":"Exchange reconciliation completed. The bot remains stopped; press Start Demo when ready.";
+      await checkStatus(); await loadBotData();
+    } catch(error) {
+      notice.textContent=error instanceof Error?error.message:"Could not reconcile Demo orders.";
+      reconcileButton.disabled=false;
+    }
+  });
   connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
   demoForm.addEventListener("submit",async event=>{
     event.preventDefault();
@@ -168,15 +295,21 @@ function renderWorkspace(email: string) {
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
-      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+      notice.textContent=reason.startsWith("Stop and reconcile the Demo bot")?"Credential changes are blocked while a position, order or OCO bracket is active. "+reason:reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
     } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
   });
   document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{
-    try { await fetch("/api/demo/disconnect",{method:"POST",credentials:"same-origin"}); accountPanel.hidden=true; notice.textContent="Bybit Demo credentials removed."; await checkStatus(); }
-    catch { notice.textContent="Could not disconnect the Demo account."; }
+    try {
+      const response = await fetch("/api/demo/disconnect",{method:"POST",credentials:"same-origin"});
+      const result = await response.json() as {error?:string};
+      if (!response.ok) throw new Error(result.error ?? "disconnect_failed");
+      accountPanel.hidden=true; notice.textContent="Bybit Demo credentials removed."; await checkStatus();
+    } catch(error) {
+      notice.textContent = error instanceof Error ? error.message : "Could not disconnect the Demo account.";
+    }
   });
   if (document.querySelector<HTMLElement>("#exchange-status")!.textContent==="Connected · Demo") void loadDemoAccount();
-  const timer = window.setInterval(() => void checkStatus(), 15000);
+  const timer = window.setInterval(() => { void checkStatus(); void loadBotData(); }, 10000);
   const onVisibility = () => { if (document.visibilityState === "visible") void checkStatus(); };
   document.addEventListener("visibilitychange", onVisibility);
 

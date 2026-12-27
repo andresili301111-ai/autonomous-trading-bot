@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - "web/**"
+      - "cloudflare-engine/**"
       - ".github/workflows/private-pwa.yml"
   push:
     branches: [main]
@@ -26,6 +27,22 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run build
       - run: npx wrangler deploy --dry-run
+      - name: Set up Python for Python Workers
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install uv for Python Workers
+        run: python -m pip install uv
+      - name: Validate private Python Engine Worker bundle
+        if: github.event_name == 'pull_request'
+        working-directory: cloudflare-engine
+        run: uv run --group dev pywrangler deploy --dry-run
+      - name: Deploy private Python Engine Worker
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        working-directory: cloudflare-engine
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: uv run --group dev pywrangler deploy
       - name: Deploy production Worker
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         env:
