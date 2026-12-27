@@ -157,6 +157,12 @@ def _floor_step(value: Decimal, step: Decimal) -> Decimal:
     return (value / step).to_integral_value(rounding=ROUND_FLOOR) * step
 
 
+def _ceil_step(value: Decimal, step: Decimal) -> Decimal:
+    from decimal import ROUND_CEILING
+
+    return (value / step).to_integral_value(rounding=ROUND_CEILING) * step
+
+
 class IntradayBacktestEngine:
     """Single-symbol Spot simulator with next-bar-open entries and bracket exits.
 
@@ -225,7 +231,9 @@ class IntradayBacktestEngine:
             reason: str,
         ) -> None:
             nonlocal cash, position
-            exit_price = base_exit_price * (ONE - self.config.slippage_rate)
+            exit_price = _floor_step(
+                base_exit_price * (ONE - self.config.slippage_rate), self.config.tick_size
+            )
             exit_fee = exit_price * open_position.quantity * self.config.fee_rate
             gross_pnl = (exit_price - open_position.entry_price) * open_position.quantity
             total_fees = open_position.entry_fee + exit_fee
@@ -288,7 +296,9 @@ class IntradayBacktestEngine:
             # Fill the prior candle's signal at this candle's open. Risk is
             # recalculated from the actual simulated fill reference.
             if pending_entry is not None and position is None:
-                entry_price = bar.open * (ONE + self.config.slippage_rate)
+                entry_price = _ceil_step(
+                    bar.open * (ONE + self.config.slippage_rate), self.config.tick_size
+                )
                 equity_before_entry = cash
                 daily_loss = (
                     max(ZERO, (day_start_equity - equity_before_entry) / day_start_equity)
