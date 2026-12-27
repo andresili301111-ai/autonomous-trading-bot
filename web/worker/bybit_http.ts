@@ -46,3 +46,22 @@ export function formatBybitHttpFailure(input: BybitHttpDiagnostics): string {
 export function isBybitGeoBlockedError(message: string): boolean {
   return message.startsWith("bybit_geo_blocked:");
 }
+
+export function formatBybitApiFailure(code: unknown, retMsg: unknown, retExtInfo?: unknown): string {
+  const numericCode = typeof code === "number" || (typeof code === "string" && /^-?\\d+$/.test(code))
+    ? String(code)
+    : "unknown";
+  const message = typeof retMsg === "string" ? clean(retMsg, 220) : "";
+  let extended = "";
+  if (retExtInfo !== undefined && retExtInfo !== null) {
+    try {
+      const serialized = typeof retExtInfo === "string" ? retExtInfo : JSON.stringify(retExtInfo);
+      extended = clean(serialized ?? "", 180);
+    } catch {
+      extended = "";
+    }
+  }
+  return "bybit_api_" + numericCode +
+    (message ? ": " + message : "") +
+    (extended && extended !== "{}" ? " (retExtInfo=" + extended + ")" : "");
+}
