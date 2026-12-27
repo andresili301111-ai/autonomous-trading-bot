@@ -513,7 +513,8 @@ export class BotController extends DurableObject<Env> {
       if (!credentials) throw new Error("Connect a Bybit Demo account first");
       const permissions = await readBybitPermissions(credentials);
       if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
-      await this.reconcileOrders(credentials);
+      const reconciled = await this.reconcileOrders(credentials);
+      if (!reconciled) throw new Error("Existing Demo orders or TP/SL protection are still being reconciled");
       if (this.hasUnprotectedInventory()) this.hold("Bot-owned Spot inventory has no verified full-size TP/SL protection");
       if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
       const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
@@ -584,9 +585,12 @@ export class BotController extends DurableObject<Env> {
         }
       } else if (active.length || decimalUnits(this.accounting().net_qty) > 0n) failures++;
       if (credentials) {
-        try { await this.reconcileOrders(credentials); } catch { failures++; }
+        try {
+          const reconciled = await this.reconcileOrders(credentials);
+          if (!reconciled) failures++;
+        } catch { failures++; }
       }
-      const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+      const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
       const unprotected = this.hasUnprotectedInventory();
       if (failures || remaining > 0 || unprotected) {
         this.hold(unprotected
@@ -625,24 +629,29 @@ export class BotController extends DurableObject<Env> {
     return this.withExecutionLock(async () => {
       const credentials = await loadStoredDemo(this.env);
       if (!credentials) throw new Error("Bybit Demo account is not connected");
-      await this.reconcileOrders(credentials);
+      const reconciled = await this.reconcileOrders(credentials);
       const state = this.runtime();
-      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
       const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
         String(state.last_error ?? "").includes("did not return the submitted order") ||
         String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
-      const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+      const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
       const lastError = String(state.last_error ?? "");
       const ocoError = lastError.includes("Spot TP/SL OCO orders are terminal") ||
         lastError.includes("managed Spot TP/SL child order is missing");
       const netQty = decimalUnits(this.accounting().net_qty);
-      const ocoRecovered = ocoError && pendingProtection === 0 && netQty === 0n;
+      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+      let latestProtectionIds: string[] = [];
+      try { latestProtectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
+      const ocoRecovered = ocoError && reconciled &&
+        ((pendingProtection === 0 && netQty === 0n) ||
+         (netQty > 0n && latestEntry?.protection_state === "active" && latestProtectionIds.length > 0 && !this.hasUnprotectedInventory()));
       const coverageRecovered = lastError.includes("no verified full-size TP/SL protection") &&
-        netQty > 0n && !this.hasUnprotectedInventory();
+        reconciled && netQty > 0n && !this.hasUnprotectedInventory();
       const coverageClosed = lastError.includes("no verified full-size TP/SL protection") &&
-        netQty === 0n && pendingProtection === 0;
+        reconciled && netQty === 0n && pendingProtection === 0;
       const protectionsVerified = netQty === 0n || (pendingProtection > 0 && !this.hasUnprotectedInventory());
-      if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered || coverageClosed) && active === 0) {
+      if (state.reconciliation_hold === 1 && reconciled && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered || coverageClosed) && active === 0) {
         this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
         this.log("reconciliation_cleared", "Exchange orders, fills and protection reconciled; bot remains stopped");
       }
