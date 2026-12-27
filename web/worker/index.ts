@@ -290,6 +290,22 @@ async function bybitPost(credentials: DemoCredentials, path: string, body: Recor
   if (data.retCode !== 0) throw new BybitApiRejection(Number(data.retCode ?? -1), String(data.retMsg ?? "Bybit rejected request"));
   return data;
 }
+async function bybitGetAll(credentials: DemoCredentials, path: string, params: Record<string,string>): Promise<any[]> {
+  const all: any[] = [];
+  let cursor = "";
+  for (let page = 0; page < 10; page++) {
+    const query = {...params};
+    if (cursor) query.cursor = cursor;
+    const response = await bybitGet(credentials, path, query);
+    const list = Array.isArray(response.result?.list) ? response.result.list : [];
+    all.push(...list);
+    const next = String(response.result?.nextPageCursor ?? "");
+    if (!next) return all;
+    if (next === cursor) throw new Error("Bybit execution pagination cursor did not advance");
+    cursor = next;
+  }
+  throw new Error("Bybit execution history exceeded the safe pagination limit");
+}
 async function bybitPublicGet(path: string, params: Record<string, string>): Promise<BybitEnvelope> {
   const query = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a.localeCompare(b))).toString();
   const response = await fetch("https://api-demo.bybit.com" + path + (query ? "?" + query : ""), {
@@ -700,10 +716,9 @@ export class BotController extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,stop_loss=?,take_profit=? WHERE client_order_id=?",
       String(order.orderId ?? local.order_id ?? ""), localStatus, String(order.cumExecQty ?? "0"),
       String(order.avgPrice ?? ""), Date.now(), String(order.stopLoss ?? local.stop_loss ?? ""), String(order.takeProfit ?? local.take_profit ?? ""), clientOrderId);
-    const executions = await bybitGet(credentials, "/v5/execution/list", {
-      category:"spot", orderLinkId:clientOrderId, limit:"100"
+    const fills = await bybitGetAll(credentials, "/v5/execution/list", {
+      category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"100"
     });
-    const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
     for (const fill of fills) this.persistFill(local, fill);
     const filled = Number(order.cumExecQty ?? 0);
     const recordedQty = fills.reduce((sum:number, fill:any) => sum + Number(fill.execQty ?? 0), 0);
@@ -826,10 +841,9 @@ export class BotController extends DurableObject<Env> {
           this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
           return;
         }
-        const executions = await bybitGet(credentials, "/v5/execution/list", {
+        const fills = await bybitGetAll(credentials, "/v5/execution/list", {
           category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
         });
-        const fills = Array.isArray(executions.result?.list) ? executions.result.list : [];
         for (const fill of fills) this.persistFill(parent, fill);
         const status = String(child.orderStatus ?? "unknown");
         if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
