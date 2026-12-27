@@ -24,6 +24,7 @@ MAX_DRAWDOWN = Decimal("0.10")
 MAX_ORDER_EQUITY_FRACTION = Decimal("0.20")
 STOP_LOSS_FRACTION = Decimal("0.02")
 TAKE_PROFIT_FRACTION = Decimal("0.04")
+MAX_ENTRY_PRICE_DEVIATION = Decimal("0.0025")
 MAX_MARKET_AGE_MS = 10_000
 MAX_ACCOUNT_AGE_MS = 5_000
 
@@ -156,22 +157,26 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
         order_notional = min(order_cap, remaining_position_cap, remaining_total_cap)
         if order_notional <= ZERO:
             return _result(None, "position or portfolio exposure limit reached")
+        execution_price = _decimal(market.get("ask_price", mark), "market.ask_price", positive=True)
+        if abs(execution_price - mark) / mark > MAX_ENTRY_PRICE_DEVIATION:
+            return _result(None, "best ask deviates more than 0.25% from the latest traded price")
         step = _decimal(market.get("qty_step"), "market.qty_step", positive=True)
-        quantity = _floor_step(order_notional / mark, step)
+        quantity = _floor_step(order_notional / execution_price, step)
         min_qty = _decimal(market.get("min_qty"), "market.min_qty", positive=True)
         min_notional = _decimal(market.get("min_notional", "0"), "market.min_notional")
-        if quantity < min_qty or quantity * mark < min_notional:
+        if quantity < min_qty or quantity * execution_price < min_notional:
             return _result(None, "approved size is below the exchange minimum")
         tick_size = _decimal(market.get("tick_size"), "market.tick_size", positive=True)
-        stop_loss = _floor_step(mark * (ONE - STOP_LOSS_FRACTION), tick_size)
-        take_profit = _ceil_step(mark * (ONE + TAKE_PROFIT_FRACTION), tick_size)
-        if stop_loss <= ZERO or stop_loss >= mark or take_profit <= mark:
-            return _result(None, "protective TP/SL prices failed validation")
+        stop_loss = _floor_step(execution_price * (ONE - STOP_LOSS_FRACTION), tick_size)
+        take_profit = _ceil_step(execution_price * (ONE + TAKE_PROFIT_FRACTION), tick_size)
+        if stop_loss <= ZERO or stop_loss >= execution_price or take_profit <= execution_price:
+            return _result(None, "protective TP/SL prices failed validation against executable ask")
         return {"engine": "python-cloudflare-v1", "strategy": "sma-cross-5-20",
                 "symbol": symbol, "signal": "buy", "allowed": True,
                 "reason": "bullish SMA crossover; Spot risk limits passed",
-                "quantity": format(quantity, "f"), "quote_notional": format(quantity * mark, "f"),
-                "market_unit": "baseCoin", "stop_loss_price": format(stop_loss, "f"),
+                "quantity": format(quantity, "f"), "quote_notional": format(quantity * execution_price, "f"),
+                "market_unit": "baseCoin", "execution_price": format(execution_price, "f"),
+                "stop_loss_price": format(stop_loss, "f"),
                 "take_profit_price": format(take_profit, "f"),
                 "reference_price": format(mark, "f"), "fast_sma": str(current_fast),
                 "slow_sma": str(current_slow), "risk_policy": "spot-demo-v1"}
