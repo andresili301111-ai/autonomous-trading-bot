@@ -88,6 +88,7 @@ function renderWorkspace(email: string) {
   let polling = false;
   let disposed = false;
   let accountLoaded = false;
+  let accountLoading = false;
 
   async function checkStatus() {
     if (polling || disposed || document.visibilityState === "hidden") return;
@@ -132,6 +133,8 @@ function renderWorkspace(email: string) {
   }
 
   async function loadDemoAccount() {
+    if (accountLoaded || accountLoading) return;
+    accountLoading = true;
     try {
       const response = await fetch("/api/demo/account",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
       if (!response.ok) throw new Error("account_unavailable");
@@ -144,6 +147,7 @@ function renderWorkspace(email: string) {
       accountPanel.hidden = false;
       accountLoaded = true;
     } catch { accountLoaded = false; notice.textContent = "Demo account connected, but account details could not be refreshed."; }
+    finally { accountLoading = false; }
   }
   connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
   demoForm.addEventListener("submit",async event=>{
