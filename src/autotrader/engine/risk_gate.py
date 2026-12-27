@@ -47,6 +47,5 @@ class IndependentRiskGate:
                 proposal, quantity, self._policy_version
             )
             return GateResult(True, authorization, reason or "approved")
-        except Exception as error:
-            return GateResult(False, None, f"risk evaluation failed closed: {type(error).__name__}")
-
+        except Exception:  # noqa: BLE001 - safety boundary must fail closed on any evaluator error.
+            return GateResult(False, None, "risk evaluation failed closed")
