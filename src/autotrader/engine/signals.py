@@ -62,7 +62,7 @@ class ExecutionAuthorization:
 
     def __post_init__(self) -> None:
         if not isinstance(self.proposal_id, UUID) or not isinstance(self.authorization_id, UUID):
-            raise ValueError("authorization identifiers must be UUIDs")
+            raise TypeError("authorization identifiers must be UUIDs")
         if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
             raise ValueError("instrument_id is required")
         if not _valid_side(self.side):
