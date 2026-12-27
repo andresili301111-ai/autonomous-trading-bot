@@ -25,6 +25,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package.json
       - run: npm install --no-audit --no-fund
+      - name: Test Worker safety helpers
+        run: npm test
       - run: npm run build
       - run: npx wrangler deploy --dry-run
       - name: Set up Python for Python Workers
