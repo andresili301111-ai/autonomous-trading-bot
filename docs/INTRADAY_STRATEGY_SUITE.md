@@ -146,7 +146,10 @@ Spot simulator.
 It supports BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT over 90, 180 or 365
 days, with a per-entry quote budget of 5–25 USDT matching the Telegram Demo
 setting. The JSON report includes aggregate metrics and a separate breakdown
-for each strategy. The workflow is research-only and does not submit orders.
+for each strategy. The workflow is research-only and does not submit orders. The downloader tries the EEA Bybit endpoints first, then
+the global Bybit endpoints, and accepts an optional `BYBIT_API_BASE` override.
+The endpoint list follows the [Bybit V5 integration guide](https://bybit-exchange.github.io/docs/v5/guide)
+and [Bybit EU API documentation](https://bybit-exchange.github.io/eu-docs/v3/intro).
 
 ## Required acceptance gates before enabling execution
 
