@@ -1,0 +1,73 @@
+import asyncio
+
+import pytest
+
+from autotrader.market_stream import ReconnectingStream, StreamRetriesExhausted
+
+
+@pytest.mark.asyncio
+async def test_reconnects_after_transient_connection_error_and_yields_data():
+    calls = 0
+
+    def source_factory():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            async def failed_source():
+                raise ConnectionError("temporary disconnect")
+                yield None
+            return failed_source()
+
+        async def working_source():
+            yield "BTC/USDT"
+
+        return working_source()
+
+    stream = ReconnectingStream(source_factory, initial_backoff=0, max_retries=1)
+    iterator = stream.__aiter__()
+    assert await anext(iterator) == "BTC/USDT"
+    with pytest.raises(StreamRetriesExhausted) as error:
+        await anext(iterator)
+    assert error.value.attempts == 2
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_zero_retries_fails_on_first_disconnect():
+    async def failed_source():
+        raise OSError("offline")
+        yield None
+
+    stream = ReconnectingStream(lambda: failed_source(), initial_backoff=0, max_retries=0)
+    with pytest.raises(StreamRetriesExhausted) as error:
+        await anext(stream.__aiter__())
+    assert error.value.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_cancellation_is_not_retried():
+    started = asyncio.Event()
+
+    async def source():
+        started.set()
+        await asyncio.Event().wait()
+        yield "never"
+
+    iterator = ReconnectingStream(lambda: source(), initial_backoff=0).__aiter__()
+    task = asyncio.create_task(anext(iterator))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def test_rejects_invalid_retry_and_backoff_configuration():
+    async def source():
+        yield 1
+
+    with pytest.raises(ValueError):
+        ReconnectingStream(lambda: source(), max_retries=-1)
+    with pytest.raises(ValueError):
+        ReconnectingStream(lambda: source(), initial_backoff=2, max_backoff=1)
+    with pytest.raises(ValueError):
+        ReconnectingStream(lambda: source(), max_retries=True)
