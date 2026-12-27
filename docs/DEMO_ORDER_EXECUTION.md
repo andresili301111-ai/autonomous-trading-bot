@@ -33,4 +33,10 @@ Do not put credentials in the repository or logs. Use GitHub Actions secrets or 
 - Hummingbot's connector lifecycle is a reference for tracking accepted orders through fills and terminal states: https://hummingbot.org/connectors/connectors/architecture/order_lifecycle/.
 - NautilusTrader's execution reconciliation is a reference for treating incomplete reports as unresolved and blocking strategy startup: https://nautilustrader.io/docs/latest/concepts/execution/reconciliation/.
 
+## Stop-loss verification requirement
+
+The adapter attaches a market stop-loss only when CCXT reports `createOrder.stopLoss` support for the exact market. CI verifies the parameter construction and fail-closed behavior with exchange fakes; it does not prove that a live exchange account accepted or activated the conditional order. Before enabling any autonomous Demo cycle, perform a small, manually authorized Demo-only validation and confirm the attached stop-loss is visible in the exchange's order/position details. Until complete historical reconciliation and this venue-specific protection check are implemented, the pipeline remains held and must not be described as ready for unattended trading.
+
+## Upstream design references
+
 These are architectural references; no upstream implementation is copied wholesale.
