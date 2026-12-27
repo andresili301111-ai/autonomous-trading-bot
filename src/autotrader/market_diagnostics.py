@@ -24,6 +24,8 @@ class MarketDataDiagnostics:
 def diagnose_bars(bars: tuple[Bar, ...] | list[Bar],
                   interval: str) -> MarketDataDiagnostics:
     """Check ordering, duplicate timestamps, gaps, and zero-volume bars."""
+    if not bars:
+        raise ValueError("at least one bar is required for market-data diagnostics")
     units = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
     try:
         amount = int(interval[:-1])
