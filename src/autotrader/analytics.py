@@ -41,10 +41,22 @@ def calculate_return_risk_metrics(
     VaR/CVaR are reported as non-negative loss magnitudes from the empirical
     lower return tail. Quantile selection uses the nearest-rank convention.
     """
-    if periods_per_year < 1:
-        raise ValueError("periods_per_year must be at least 1")
+    if (
+        not isinstance(periods_per_year, int)
+        or isinstance(periods_per_year, bool)
+        or periods_per_year < 1
+    ):
+        raise ValueError("periods_per_year must be a positive integer")
+    if not isinstance(equity_values, Sequence):
+        raise TypeError("equity_values must be a sequence of Decimal values")
     if len(equity_values) < 2:
         raise ValueError("at least two equity observations are required")
+    if not isinstance(risk_free_rate_per_period, Decimal):
+        raise TypeError("risk_free_rate_per_period must be a Decimal")
+    if not isinstance(minimum_acceptable_return, Decimal):
+        raise TypeError("minimum_acceptable_return must be a Decimal")
+    if not isinstance(var_confidence, Decimal):
+        raise TypeError("var_confidence must be a Decimal")
     if not risk_free_rate_per_period.is_finite():
         raise ValueError("risk_free_rate_per_period must be finite")
     if not minimum_acceptable_return.is_finite():
@@ -52,6 +64,8 @@ def calculate_return_risk_metrics(
     if not var_confidence.is_finite() or not ZERO < var_confidence < ONE:
         raise ValueError("var_confidence must be between 0 and 1")
 
+    if any(not isinstance(value, Decimal) for value in equity_values):
+        raise TypeError("equity observations must be Decimal values")
     previous = equity_values[0]
     if not previous.is_finite() or previous <= ZERO:
         raise ValueError("equity observations must be finite and positive")

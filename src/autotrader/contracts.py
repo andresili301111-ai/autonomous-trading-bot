@@ -31,11 +31,17 @@ class Bar:
     volume: Decimal
 
     def __post_init__(self) -> None:
-        if not self.symbol.strip():
-            raise ValueError("symbol must not be empty")
-        if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
-            raise ValueError("timestamp must be timezone-aware")
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise ValueError("symbol must be a non-empty string")
+        if (
+            not isinstance(self.timestamp, datetime)
+            or self.timestamp.tzinfo is None
+            or self.timestamp.utcoffset() is None
+        ):
+            raise ValueError("timestamp must be a timezone-aware datetime")
         values = (self.open, self.high, self.low, self.close, self.volume)
+        if any(not isinstance(value, Decimal) for value in values):
+            raise TypeError("OHLCV values must be Decimal instances")
         if any(not value.is_finite() for value in values):
             raise ValueError("OHLCV values must be finite")
         if min(self.open, self.high, self.low, self.close, self.volume) < 0:
@@ -56,14 +62,16 @@ class OrderIntent:
     reason: str
 
     def __post_init__(self) -> None:
-        if not self.symbol.strip():
-            raise ValueError("symbol must not be empty")
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise ValueError("symbol must be a non-empty string")
         if not isinstance(self.side, Side):
             raise TypeError("side must be a Side enum value")
+        if not isinstance(self.quantity, Decimal):
+            raise TypeError("quantity must be a Decimal instance")
         if not self.quantity.is_finite() or self.quantity <= 0:
             raise ValueError("quantity must be finite and positive")
-        if not self.reason.strip():
-            raise ValueError("reason must not be empty")
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise ValueError("reason must be a non-empty string")
 
 
 class Strategy(Protocol):
