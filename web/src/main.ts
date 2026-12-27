@@ -119,6 +119,7 @@ function renderWorkspace(email: string) {
   let polling = false;
   let disposed = false;
   let accountLoading = false;
+  let demoConnectError = "";
 
   async function checkStatus() {
     if (polling || disposed || document.visibilityState === "hidden") return;
@@ -148,7 +149,7 @@ function renderWorkspace(email: string) {
       exchangeStatus.textContent = demoReady ? "Connected · Demo" : "Not connected";
       engineStatus.textContent = engineReady ? "Ready" : "Unavailable";
       executionStatus.textContent = running ? "Running" : "Stopped";
-      notice.textContent = botHold
+      notice.textContent = demoConnectError || (botHold
         ? "SAFETY HOLD: an order or account state needs reconciliation. Restart is disabled."
         : health.bot_status === "degraded" && health.bot_last_error
           ? "Last cycle failed; the scheduled engine will retry safely: " + health.bot_last_error
@@ -158,7 +159,7 @@ function renderWorkspace(email: string) {
             ? "Bybit Demo and Python SMA engine are ready. Start runs a real Demo Spot strategy; no live endpoints are used."
             : demoReady
               ? "Bybit Demo connected. Waiting for the Python strategy engine."
-              : "Demo exchange connection is not configured. No orders can be placed."; 
+              : "Demo exchange connection is not configured. No orders can be placed.");
       tradingPanel.hidden = !demoReady || !engineReady;
       if (demoReady && engineReady) void loadBotData();
       updated.textContent = new Intl.DateTimeFormat(undefined, {
@@ -293,11 +294,30 @@ function renderWorkspace(email: string) {
       (document.querySelector<HTMLInputElement>("#demo-api-key")!).value="";
       (document.querySelector<HTMLInputElement>("#demo-api-secret")!).value="";
       demoForm.hidden=true;
+      demoConnectError = "";
       notice.textContent="Bybit Demo key verified. Read access and the reported trade permissions are confirmed. The trading engine is not connected yet; no orders have been placed.";
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
-      notice.textContent=reason.startsWith("Stop and reconcile the Demo bot")?"Credential changes are blocked while a position, order or OCO bracket is active. "+reason:reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+      demoConnectError = reason.startsWith("Stop and reconcile the Demo bot") ? "Credential changes are blocked while a position, order or OCO bracket is active. " + reason
+        : reason === "demo_credentials_encryption_not_configured" ? "Demo credential encryption is not configured on the server."
+        : reason === "bybit_api_key_read_only" ? "This key is read-only. Create a Bybit Demo key with read and trade permissions."
+        : reason === "bybit_api_trade_permission_missing" ? "This key has no Spot or Derivatives order permission. Enable only the required Demo trading permission."
+        : reason === "bybit_rejected_credentials_or_permissions" ? "Bybit rejected the Demo key or it lacks account-read permissions. Confirm this is a Bybit Demo key, not a Live key."
+        : reason === "bybit_http_403" ? "Bybit Demo refused the request from the Cloudflare server (HTTP 403). This is a network or regional access block, not proof that your API key is wrong."
+        : reason === "bybit_http_451" ? "Bybit Demo is unavailable to this server location (HTTP 451). The app cannot complete the connection from the current region."
+        : reason === "bybit_http_429" ? "Bybit Demo rate-limited the connection attempt. Wait briefly and try again."
+        : reason.startsWith("bybit_http_5") ? "Bybit Demo is temporarily returning a server error. Try again later."
+        : reason === "bybit_network_timeout" ? "The request to Bybit Demo timed out. The server could not reach the Demo API in time."
+        : reason === "bybit_network_unreachable" ? "The Cloudflare server could not reach the Bybit Demo API."
+        : reason === "bybit_api_10003" ? "Bybit says the API key is invalid for this environment. Make sure both credentials were created inside Bybit Demo, not Live Trading."
+        : reason === "bybit_api_10004" ? "Bybit rejected the API signature. Check that the API Secret belongs to this exact Demo API Key."
+        : reason === "bybit_api_10005" ? "Bybit denied the API permissions. Enable account read access and the required Demo Spot trade permission."
+        : reason === "bybit_api_10010" ? "Bybit rejected the request because the server IP is not allowed by the API key's IP restrictions."
+        : reason.startsWith("bybit_api_") ? "Bybit rejected the request (code " + reason.slice("bybit_api_".length) + "). Check the Demo key, permissions, and API restrictions."
+        : reason === "demo_connection_failed" ? "The server could not complete the Bybit Demo connection; no more specific diagnostic was returned."
+        : "Bybit Demo connection failed: " + reason;
+      notice.textContent = demoConnectError;
     } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
   });
   document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{
