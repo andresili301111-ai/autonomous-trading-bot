@@ -88,7 +88,7 @@ class NativeMarketDataBridge:
                     high=str(bar.high),
                     low=str(bar.low),
                     close=str(bar.close),
-                    volume=str(bar.volume),
+                    volume="0" if bar.volume.is_zero() else str(bar.volume),
                 )
                 for offset, bar in enumerate(bars)
             ]
@@ -133,7 +133,7 @@ class NativeMarketDataBridge:
             "high": str(bar.high),
             "low": str(bar.low),
             "close": str(bar.close),
-            "volume": str(bar.volume),
+            "volume": "0" if bar.volume.is_zero() else str(bar.volume),
         }
         return EventEnvelope(
             event_type=EventType.MARKET_DATA,
@@ -174,8 +174,12 @@ class NativeCCXTMarketDataPort:
     ) -> None:
         import asyncio
 
+        if not isinstance(venue, str) or not venue.strip():
+            raise ValueError("venue must be a non-empty string")
         if not isinstance(timeframe, str) or not timeframe.strip():
             raise ValueError("timeframe must be a non-empty string")
+        if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
+            raise ValueError("capacity must be a positive integer")
         if isinstance(queue_capacity, bool) or not isinstance(queue_capacity, int) or queue_capacity < 1:
             raise ValueError("queue_capacity must be a positive integer")
         if not callable(getattr(provider, "watch_ohlcv", None)):
@@ -193,6 +197,8 @@ class NativeCCXTMarketDataPort:
     async def stream(self, instruments: Sequence[str]) -> AsyncIterator[EventEnvelope]:
         from autotrader.market_stream import ReconnectingStream
 
+        if isinstance(instruments, str):
+            raise TypeError("instruments must be a sequence of symbols, not a string")
         symbols = tuple(dict.fromkeys(instruments))
         if not symbols:
             return
