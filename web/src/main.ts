@@ -295,12 +295,18 @@ function renderWorkspace(email: string) {
       await checkStatus(); await loadDemoAccount();
     } catch(error) {
       const reason=error instanceof Error?error.message:"connection_failed";
-      notice.textContent=reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
+      notice.textContent=reason.startsWith("Stop and reconcile the Demo bot")?"Credential changes are blocked while a position, order or OCO bracket is active. "+reason:reason==="demo_credentials_encryption_not_configured"?"Demo credential encryption is not configured on the server.":reason==="bybit_api_key_read_only"?"This key is read-only. Create a Demo key with read and trade permissions.":reason==="bybit_api_trade_permission_missing"?"No Spot or Derivatives order permission was found on this key.":reason==="bybit_rejected_credentials_or_permissions"?"Bybit rejected the Demo key or it lacks account-read permissions.":"Could not connect to Bybit Demo. Check the key, permissions and exchange availability.";
     } finally { demoSubmit.disabled=false; demoSubmit.textContent="Verify and connect"; }
   });
   document.querySelector<HTMLButtonElement>("#demo-disconnect")!.addEventListener("click",async()=>{
-    try { await fetch("/api/demo/disconnect",{method:"POST",credentials:"same-origin"}); accountPanel.hidden=true; notice.textContent="Bybit Demo credentials removed."; await checkStatus(); }
-    catch { notice.textContent="Could not disconnect the Demo account."; }
+    try {
+      const response = await fetch("/api/demo/disconnect",{method:"POST",credentials:"same-origin"});
+      const result = await response.json() as {error?:string};
+      if (!response.ok) throw new Error(result.error ?? "disconnect_failed");
+      accountPanel.hidden=true; notice.textContent="Bybit Demo credentials removed."; await checkStatus();
+    } catch(error) {
+      notice.textContent = error instanceof Error ? error.message : "Could not disconnect the Demo account.";
+    }
   });
   if (document.querySelector<HTMLElement>("#exchange-status")!.textContent==="Connected · Demo") void loadDemoAccount();
   const timer = window.setInterval(() => { void checkStatus(); void loadBotData(); }, 10000);
