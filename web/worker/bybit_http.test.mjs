@@ -40,6 +40,7 @@ test("preserves sanitized Bybit API retMsg and retExtInfo for read diagnostics",
   const message = formatBybitApiFailure(10001, "参数错误", { param: "settleCoin" });
   assert.match(message, /^bybit_api_10001:/);
   assert.match(message, /settleCoin/);
+  assert.match(formatBybitApiFailure("10001", "Invalid parameter"), /^bybit_api_10001:/);
 });
 
 test("bounds and sanitizes Bybit API diagnostic text", () => {
