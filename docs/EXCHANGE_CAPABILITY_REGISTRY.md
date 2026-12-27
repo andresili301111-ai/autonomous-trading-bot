@@ -5,6 +5,7 @@ It does not invent a universal order-type list and does not send orders.
 
 ## Environment boundary
 
+- The default environment is `DEMO`; callers must explicitly request `TESTNET`.
 - `TESTNET` calls CCXT `set_sandbox_mode(True)`.
 - `DEMO` calls the separate `enable_demo_trading(True)` method where the installed
   exchange class exposes it.
