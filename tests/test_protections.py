@@ -81,3 +81,8 @@ def test_protection_rejects_invalid_trade_and_boolean_limits():
         ClosedTradeRecord("BTC/USDT", NOW, D("NaN"), "stop_loss")
     with pytest.raises(ValueError, match="positive integer"):
         ProtectionConfig(stoploss_trade_limit=True)
+
+
+def test_protection_manager_rejects_untyped_config():
+    with pytest.raises(TypeError, match="ProtectionConfig"):
+        ProtectionManager({})
