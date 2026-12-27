@@ -1,0 +1,132 @@
+"""Independent, fail-closed portfolio risk policy for Demo order proposals."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from autotrader.contracts import Side
+from autotrader.engine.signals import SignalProposal
+
+ZERO = Decimal("0")
+ONE = Decimal("1")
+
+
+def _positive(name: str, value: Decimal) -> None:
+    if not value.is_finite() or value <= ZERO:
+        raise ValueError(f"{name} must be finite and positive")
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioRiskLimits:
+    max_leverage: Decimal = Decimal("2")
+    max_order_notional: Decimal = Decimal("100")
+    max_position_notional: Decimal = Decimal("200")
+    max_total_exposure: Decimal = Decimal("500")
+    max_daily_loss_fraction: Decimal = Decimal("0.03")
+    max_drawdown_fraction: Decimal = Decimal("0.10")
+    max_position_risk_fraction: Decimal = Decimal("0.01")
+    max_open_positions: int = 3
+    max_order_equity_fraction: Decimal = Decimal("0.20")
+    max_market_data_age_seconds: int = 10
+
+    def __post_init__(self) -> None:
+        for name in ("max_leverage", "max_order_notional", "max_position_notional", "max_total_exposure"):
+            _positive(name, getattr(self, name))
+        for name in ("max_daily_loss_fraction", "max_drawdown_fraction", "max_position_risk_fraction", "max_order_equity_fraction"):
+            value = getattr(self, name)
+            if not value.is_finite() or not ZERO < value < ONE:
+                raise ValueError(f"{name} must be between zero and one")
+        if self.max_open_positions < 1 or self.max_market_data_age_seconds < 1:
+            raise ValueError("position and market-data limits must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class AccountRiskSnapshot:
+    equity: Decimal
+    available_margin: Decimal
+    gross_exposure: Decimal
+    current_instrument_exposure: Decimal
+    current_instrument_quantity: Decimal
+    open_positions: int
+    leverage: Decimal
+    daily_start_equity: Decimal
+    peak_equity: Decimal
+    mark_price: Decimal
+    contract_multiplier: Decimal
+    market_data_at: datetime
+    account_mode: str = "demo"
+    trading_enabled: bool = True
+    emergency_stop: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("equity", "available_margin", "mark_price", "contract_multiplier", "daily_start_equity", "peak_equity", "leverage"):
+            _positive(name, getattr(self, name))
+        for name in ("gross_exposure", "current_instrument_exposure", "current_instrument_quantity"):
+            value = getattr(self, name)
+            if not value.is_finite() or value < ZERO:
+                raise ValueError(f"{name} must be finite and non-negative")
+        if self.open_positions < 0:
+            raise ValueError("open_positions cannot be negative")
+        if self.market_data_at.tzinfo is None or self.market_data_at.utcoffset() is None:
+            raise ValueError("market_data_at must be timezone-aware")
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyDecision:
+    allowed: bool
+    approved_quantity: Decimal
+    reason: str
+    policy_version: str
+
+
+class PortfolioRiskPolicy:
+    """No ML-controlled input can relax these operator-owned limits."""
+    def __init__(self, limits: PortfolioRiskLimits, *, version: str = "risk-v1") -> None:
+        if not version.strip():
+            raise ValueError("policy version is required")
+        self.limits = limits
+        self.version = version
+
+    def evaluate(self, proposal: SignalProposal, snapshot: AccountRiskSnapshot) -> PolicyDecision:
+        reject = lambda reason: PolicyDecision(False, ZERO, reason, self.version)
+        if snapshot.account_mode != "demo":
+            return reject("non-Demo account mode rejected")
+        if snapshot.emergency_stop:
+            return reject("emergency stop is active")
+        if not snapshot.trading_enabled:
+            return reject("trading is disabled")
+        age = (datetime.now(timezone.utc) - snapshot.market_data_at).total_seconds()
+        if age < -1 or age > self.limits.max_market_data_age_seconds:
+            return reject("market data is stale or timestamp is in the future")
+        if snapshot.equity <= ZERO:
+            return reject("account equity is not positive")
+        daily_loss = max(ZERO, (snapshot.daily_start_equity - snapshot.equity) / snapshot.daily_start_equity)
+        drawdown = max(ZERO, (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity)
+        if daily_loss >= self.limits.max_daily_loss_fraction or drawdown >= self.limits.max_drawdown_fraction:
+            if proposal.side is Side.SELL and proposal.proposed_quantity <= snapshot.current_instrument_quantity:
+                return PolicyDecision(True, proposal.proposed_quantity, "loss threshold: reduce-only", self.version)
+            return reject("daily loss or drawdown limit reached; reduce-only mode")
+        if snapshot.leverage > self.limits.max_leverage:
+            return reject("account leverage exceeds configured maximum")
+        if proposal.side is Side.SELL:
+            if proposal.proposed_quantity > snapshot.current_instrument_quantity:
+                return reject("sell would increase or reverse exposure; shorting not authorized by this policy")
+            return PolicyDecision(True, proposal.proposed_quantity, "position reduction approved", self.version)
+        if snapshot.open_positions >= self.limits.max_open_positions and snapshot.current_instrument_quantity == ZERO:
+            return reject("maximum open positions reached")
+        unit_notional = snapshot.mark_price * snapshot.contract_multiplier
+        requested_notional = proposal.proposed_quantity * unit_notional
+        if requested_notional > self.limits.max_order_notional:
+            return reject("maximum order notional exceeded")
+        if requested_notional > snapshot.equity * self.limits.max_order_equity_fraction:
+            return reject("order exceeds equity fraction cap")
+        resulting_position = snapshot.current_instrument_exposure + requested_notional
+        if resulting_position > self.limits.max_position_notional:
+            return reject("maximum position notional exceeded")
+        if snapshot.gross_exposure + requested_notional > self.limits.max_total_exposure:
+            return reject("maximum portfolio exposure exceeded")
+        required_margin = requested_notional / self.limits.max_leverage
+        if required_margin > snapshot.available_margin:
+            return reject("insufficient available margin under leverage cap")
+        return PolicyDecision(True, proposal.proposed_quantity, "all independent risk checks passed", self.version)
