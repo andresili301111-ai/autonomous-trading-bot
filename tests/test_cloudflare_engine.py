@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import time
+
+import pytest
 from decimal import Decimal
 
 from engine_core import evaluate
@@ -150,3 +152,21 @@ def test_derivatives_are_not_enabled_in_initial_cloudflare_release():
     result = evaluate(data)
     assert result["allowed"] is False
     assert "Spot only" in result["reason"]
+
+
+
+def test_negative_open_position_count_fails_closed():
+    data = bullish_payload()
+    data["account"]["open_positions"] = -1
+    data["account"]["gross_exposure"] = "10"
+    result = run(data)
+    assert result["allowed"] is False
+    assert "negative" in result["reason"]
+
+
+@pytest.mark.parametrize("field", ["position_qty", "gross_exposure", "open_positions"])
+def test_missing_position_risk_fields_fail_closed(field):
+    data = bullish_payload()
+    del data["account"][field]
+    with pytest.raises((ValueError, TypeError)):
+        run(data)
