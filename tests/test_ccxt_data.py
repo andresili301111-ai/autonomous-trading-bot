@@ -131,3 +131,22 @@ def test_sandbox_initialization_closes_exchange_when_switch_fails():
     with pytest.raises(RuntimeError, match="sandbox switch failed"):
         CCXTMarketDataProvider("fake", sandbox=True, exchange=exchange)
     assert exchange.closed
+
+
+
+def test_provider_continues_when_exchange_caps_page_below_requested_limit():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    first = int(start.timestamp() * 1000)
+    second = first + 60_000
+    third = second + 60_000
+    exchange = PaginatedExchange([
+        [[first, 100, 101, 99, 100, 10], [second, 101, 102, 100, 101, 11]],
+        [[third, 102, 103, 101, 102, 12]],
+        [],
+    ])
+    provider = CCXTMarketDataProvider("fake", exchange=exchange)
+    bars = provider.get_bars(
+        "BTC/USDT", start, start + timedelta(minutes=5), "1m", limit=5
+    )
+    assert len(bars) == 3
+    assert len(exchange.ohlcv_calls) == 3
