@@ -222,8 +222,12 @@ class IntradayBacktestEngine:
             vwap_period + 1,
             range_period + 1,
             atr_period + 1,
+            getattr(parameters, "adx_period", 14) * 2 + 1,
         )
-        minimum_1h = slow_period + 4
+        minimum_1h = max(
+            slow_period + 4,
+            getattr(parameters, "adx_period", 14) * 2 + 1,
+        )
         # EMA(50) initialization bias decays substantially over ~5 periods.
         # Keep a bounded rolling window rather than rescanning the entire
         # history on every candle (which would make a 180-day test quadratic).

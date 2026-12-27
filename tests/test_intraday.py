@@ -7,12 +7,14 @@ import pytest
 
 from autotrader.contracts import Bar
 from autotrader.intraday import (
+    IntradayParameters,
     IntradayRiskPolicy,
     IntradayStrategySuite,
     MarketType,
     PositionSide,
     SignalProposal,
     StrategyId,
+    _adx,
     build_trade_plan,
 )
 
@@ -289,7 +291,9 @@ def test_vwap_reclaim_uses_volume_weighted_cross_and_rsi_confirmation() -> None:
         Decimal("-0.2"), Decimal("0.3"),
     ]:
         closes.append(closes[-1] + delta)
-    bars_15m = make_bars("BTCUSDT", closes, minutes=15)
+    volumes = [Decimal(1000)] * len(closes)
+    volumes[-1] = Decimal(1500)
+    bars_15m = make_bars("BTCUSDT", closes, minutes=15, volumes=volumes)
     bars_1h = make_bars(
         "BTCUSDT",
         [Decimal(100) + Decimal(index) / Decimal(10) for index in range(60)],
@@ -387,3 +391,23 @@ def test_risk_budget_shrinks_to_remaining_drawdown_headroom() -> None:
 
     assert plan.risk_budget == Decimal(10)
     assert plan.estimated_risk <= plan.risk_budget
+
+
+
+def test_wilder_adx_distinguishes_directional_and_flat_regimes() -> None:
+    uptrend = make_bars(
+        "BTCUSDT",
+        [Decimal(100) + Decimal(index) / Decimal(10) for index in range(60)],
+        minutes=60,
+    )
+    flat = make_bars("BTCUSDT", [Decimal(100)] * 60, minutes=60)
+
+    trend_values = _adx(uptrend, IntradayParameters().adx_period)
+    flat_values = _adx(flat, IntradayParameters().adx_period)
+
+    assert trend_values is not None
+    assert trend_values[0] >= Decimal(20)
+    assert trend_values[1] > trend_values[2]
+    assert flat_values is not None
+    assert flat_values[0] == Decimal(0)
+    assert _adx(uptrend[:20], IntradayParameters().adx_period) is None

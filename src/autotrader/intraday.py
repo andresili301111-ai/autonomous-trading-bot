@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from enum import Enum
@@ -48,17 +49,24 @@ class IntradayParameters:
     """Research parameters for 15m entries and 1h regime confirmation."""
 
     atr_period: int = 14
+    adx_period: int = 14
     trend_fast_period: int = 20
     trend_slow_period: int = 50
     range_period: int = 20
     breakout_period: int = 20
     vwap_period: int = 32
-    minimum_volume_ratio: Decimal = Decimal("1.20")
+    minimum_volume_ratio: Decimal = Decimal("1.50")
+    minimum_vwap_volume_ratio: Decimal = Decimal("1.20")
+    minimum_trend_adx: Decimal = Decimal(20)
+    minimum_breakout_adx: Decimal = Decimal(24)
+    minimum_vwap_adx: Decimal = Decimal(18)
+    maximum_range_adx: Decimal = Decimal(18)
     max_holding_bars: int = 12
 
     def __post_init__(self) -> None:
         for name in (
             "atr_period",
+            "adx_period",
             "trend_fast_period",
             "trend_slow_period",
             "range_period",
@@ -73,12 +81,21 @@ class IntradayParameters:
             raise ValueError("max_holding_bars cannot exceed 12")
         if self.trend_fast_period >= self.trend_slow_period:
             raise ValueError("trend_fast_period must be smaller than trend_slow_period")
-        if (
-            not isinstance(self.minimum_volume_ratio, Decimal)
-            or not self.minimum_volume_ratio.is_finite()
-            or self.minimum_volume_ratio <= ZERO
+        for name in (
+            "minimum_volume_ratio",
+            "minimum_vwap_volume_ratio",
+            "minimum_trend_adx",
+            "minimum_breakout_adx",
+            "minimum_vwap_adx",
+            "maximum_range_adx",
         ):
-            raise ValueError("minimum_volume_ratio must be a finite positive Decimal")
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite() or value <= ZERO:
+                raise ValueError(f"{name} must be a finite positive Decimal")
+        if self.maximum_range_adx >= self.minimum_trend_adx:
+            raise ValueError("maximum_range_adx must be below minimum_trend_adx")
+        if self.minimum_breakout_adx < self.minimum_trend_adx:
+            raise ValueError("minimum_breakout_adx cannot be below minimum_trend_adx")
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +296,61 @@ def _volume_ratio(bars: Sequence[Bar], period: int = 20) -> Decimal:
     return bars[-1].volume / baseline
 
 
+def _adx(
+    bars: Sequence[Bar], period: int
+) -> tuple[Decimal, Decimal, Decimal] | None:
+    """Return Wilder ADX, +DI and -DI for the latest completed bar."""
+    if len(bars) < period * 2 + 1:
+        return None
+    true_ranges: list[Decimal] = []
+    positive_dm: list[Decimal] = []
+    negative_dm: list[Decimal] = []
+    for previous, current in pairwise(bars):
+        up_move = current.high - previous.high
+        down_move = previous.low - current.low
+        positive_dm.append(up_move if up_move > down_move and up_move > ZERO else ZERO)
+        negative_dm.append(down_move if down_move > up_move and down_move > ZERO else ZERO)
+        true_ranges.append(
+            max(
+                current.high - current.low,
+                abs(current.high - previous.close),
+                abs(current.low - previous.close),
+            )
+        )
+
+    smoothed_tr = sum(true_ranges[:period], ZERO)
+    smoothed_plus = sum(positive_dm[:period], ZERO)
+    smoothed_minus = sum(negative_dm[:period], ZERO)
+
+    def directional_values() -> tuple[Decimal, Decimal, Decimal]:
+        if smoothed_tr <= ZERO:
+            return ZERO, ZERO, ZERO
+        plus_di = Decimal(100) * smoothed_plus / smoothed_tr
+        minus_di = Decimal(100) * smoothed_minus / smoothed_tr
+        denominator = plus_di + minus_di
+        dx = (
+            Decimal(100) * abs(plus_di - minus_di) / denominator
+            if denominator > ZERO
+            else ZERO
+        )
+        return plus_di, minus_di, dx
+
+    plus_di, minus_di, first_dx = directional_values()
+    dx_values = [first_dx]
+    for index in range(period, len(true_ranges)):
+        smoothed_tr = smoothed_tr - smoothed_tr / Decimal(period) + true_ranges[index]
+        smoothed_plus = smoothed_plus - smoothed_plus / Decimal(period) + positive_dm[index]
+        smoothed_minus = smoothed_minus - smoothed_minus / Decimal(period) + negative_dm[index]
+        plus_di, minus_di, dx = directional_values()
+        dx_values.append(dx)
+    if len(dx_values) < period:
+        return None
+    adx = _mean(dx_values[:period])
+    for dx in dx_values[period:]:
+        adx = (adx * Decimal(period - 1) + dx) / Decimal(period)
+    return adx, plus_di, minus_di
+
+
 def _higher_timeframe_bias(
     bars: Sequence[Bar], fast_period: int, slow_period: int
 ) -> PositionSide | None:
@@ -341,11 +413,17 @@ class IntradayStrategySuite:
                 self.parameters.vwap_period + 1,
                 self.parameters.atr_period + 1,
                 self.parameters.range_period + 1,
+                self.parameters.adx_period * 2 + 1,
             ),
             name="15m data",
         )
         higher_symbol = _validate_bars(
-            bars_1h, minimum=self.parameters.trend_slow_period + 4, name="1h data"
+            bars_1h,
+            minimum=max(
+                self.parameters.trend_slow_period + 4,
+                self.parameters.adx_period * 2 + 1,
+            ),
+            name="1h data",
         )
         if symbol != higher_symbol:
             raise ValueError("15m and 1h data must refer to the same symbol")
@@ -382,7 +460,18 @@ class IntradayStrategySuite:
     ) -> SignalProposal | None:
         p = self.parameters
         bias = _higher_timeframe_bias(higher, p.trend_fast_period, p.trend_slow_period)
-        if bias is None:
+        higher_strength = _adx(higher, p.adx_period)
+        if (
+            bias is None
+            or higher_strength is None
+            or higher_strength[0] < p.minimum_trend_adx
+        ):
+            return None
+        if (
+            bias is PositionSide.LONG and higher_strength[1] <= higher_strength[2]
+        ) or (
+            bias is PositionSide.SHORT and higher_strength[2] <= higher_strength[1]
+        ):
             return None
         closes = [bar.close for bar in bars]
         fast = _ema(closes, p.trend_fast_period)
@@ -412,7 +501,7 @@ class IntradayStrategySuite:
             reward_risk="1.8",
             max_holding_bars=min(12, p.max_holding_bars),
             score=82,
-            rationale="1h trend alignment + 15m EMA pullback + RSI momentum recovery",
+            rationale="1h EMA/ADX regime + directional DI + 15m EMA pullback + RSI recovery",
         )
 
     def _range_reversion(
@@ -431,8 +520,11 @@ class IntradayStrategySuite:
         htf_slow = _ema([bar.close for bar in higher], p.trend_slow_period)[-1]
         if htf_fast is None or htf_slow is None:
             return None
+        higher_strength = _adx(higher, p.adx_period)
+        if higher_strength is None or higher_strength[0] > p.maximum_range_adx:
+            return None
         spread = abs(htf_fast - htf_slow) / higher[-1].close
-        if spread > Decimal("0.006"):
+        if spread > Decimal("0.003"):
             return None
         bar = bars[-1]
         atr = _atr(bars, p.atr_period)
@@ -461,7 +553,18 @@ class IntradayStrategySuite:
     ) -> SignalProposal | None:
         p = self.parameters
         bias = _higher_timeframe_bias(higher, p.trend_fast_period, p.trend_slow_period)
-        if bias is None:
+        higher_strength = _adx(higher, p.adx_period)
+        if (
+            bias is None
+            or higher_strength is None
+            or higher_strength[0] < p.minimum_breakout_adx
+        ):
+            return None
+        if (
+            bias is PositionSide.LONG and higher_strength[1] <= higher_strength[2]
+        ) or (
+            bias is PositionSide.SHORT and higher_strength[2] <= higher_strength[1]
+        ):
             return None
         previous = bars[-p.breakout_period - 1 : -1]
         bar = bars[-1]
@@ -486,7 +589,7 @@ class IntradayStrategySuite:
             reward_risk="2.0",
             max_holding_bars=min(12, p.max_holding_bars),
             score=88,
-            rationale="1h directional regime + 15m Donchian breakout + relative volume confirmation",
+            rationale="1h ADX/DI trend regime + 15m Donchian breakout + 1.5x relative volume",
         )
 
     def _vwap_reclaim(
@@ -494,7 +597,20 @@ class IntradayStrategySuite:
     ) -> SignalProposal | None:
         p = self.parameters
         bias = _higher_timeframe_bias(higher, p.trend_fast_period, p.trend_slow_period)
-        if bias is None:
+        higher_strength = _adx(higher, p.adx_period)
+        if (
+            bias is None
+            or higher_strength is None
+            or higher_strength[0] < p.minimum_vwap_adx
+        ):
+            return None
+        if (
+            bias is PositionSide.LONG and higher_strength[1] <= higher_strength[2]
+        ) or (
+            bias is PositionSide.SHORT and higher_strength[2] <= higher_strength[1]
+        ):
+            return None
+        if _volume_ratio(bars) < p.minimum_vwap_volume_ratio:
             return None
         window = bars[-p.vwap_period :]
         total_volume = sum((bar.volume for bar in window), ZERO)
@@ -534,7 +650,7 @@ class IntradayStrategySuite:
             reward_risk="1.5",
             max_holding_bars=min(10, p.max_holding_bars),
             score=78,
-            rationale="1h trend + 15m VWAP reclaim + RSI confirmation",
+            rationale="1h ADX/DI trend regime + 15m VWAP reclaim + volume and RSI confirmation",
         )
 
 
