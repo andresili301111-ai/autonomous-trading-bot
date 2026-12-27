@@ -189,6 +189,72 @@ function renderWorkspace(email: string) {
     } catch { accountLoaded = false; notice.textContent = "Demo account connected, but account details could not be refreshed."; }
     finally { accountLoading = false; }
   }
+
+  async function loadBotData() {
+    try {
+      const responses = await Promise.all([
+        fetch("/api/bot/status",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}}),
+        fetch("/api/bot/journal?limit=12",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}})
+      ]);
+      if (!responses[0].ok || !responses[1].ok) return;
+      const state = await responses[0].json() as any;
+      const journal = await responses[1].json() as any;
+      const trading = state.trading ?? {};
+      document.querySelector<HTMLElement>("#realized-pnl")!.textContent = String(trading.realized_pnl_quote ?? "0") + " USDT";
+      document.querySelector<HTMLElement>("#unrealized-pnl")!.textContent = String(trading.unrealized_pnl_quote ?? "0") + " USDT";
+      document.querySelector<HTMLElement>("#total-pnl")!.textContent = String(trading.total_pnl_quote ?? "0") + " USDT";
+      document.querySelector<HTMLElement>("#bot-position")!.textContent = String(trading.position_qty ?? "0");
+      document.querySelector<HTMLElement>("#trading-fees")!.textContent = Object.entries(trading.fees_by_currency ?? {}).map(([currency,amount]) => String(amount) + " " + currency).join(" / ") || "0";
+      document.querySelector<HTMLElement>("#pnl-quality")!.textContent = trading.pnl_complete === true ? "Complete" : "Partial";
+      const orders = Array.isArray(journal.orders) ? journal.orders : [];
+      const fills = Array.isArray(journal.fills) ? journal.fills : [];
+      const journalRoot = document.querySelector<HTMLElement>("#trade-journal")!;
+      const orderRows = orders.map((order:any) => {
+        const cancellable = ["accepted","open","partially_filled","cancel_requested"].includes(String(order.status));
+        const cancel = cancellable ? '<button class="journal-cancel" data-cancel="' + escapeHtml(String(order.client_order_id)) + '" type="button">Cancel</button>' : "";
+        return '<div class="journal-row"><span>' + escapeHtml(String(order.side)) + ' ' + escapeHtml(String(order.symbol)) + ' · ' + escapeHtml(String(order.quantity)) + '</span><strong>' + escapeHtml(String(order.status)) + '</strong>' + cancel + '</div>';
+      });
+      const fillRows = fills.slice(0,8).map((fill:any) => '<div class="journal-fill"><span>' + escapeHtml(String(fill.side)) + ' ' + escapeHtml(String(fill.quantity)) + ' @ ' + escapeHtml(String(fill.price)) + '</span><span>fee ' + escapeHtml(String(fill.fee)) + ' ' + escapeHtml(String(fill.fee_currency)) + '</span></div>');
+      journalRoot.innerHTML = orderRows.concat(fillRows).join("") || "No Demo trades yet.";
+      journalRoot.querySelectorAll<HTMLButtonElement>("[data-cancel]").forEach(button => button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const response = await fetch("/api/bot/orders/" + encodeURIComponent(button.dataset.cancel ?? "") + "/cancel",{method:"POST",credentials:"same-origin"});
+          const result = await response.json() as {error?:string};
+          if (!response.ok) notice.textContent = result.error ?? "Could not cancel order.";
+          await loadBotData();
+        } catch { notice.textContent = "Could not reach the Demo execution service."; }
+      }));
+    } catch { /* Journal refresh is best-effort; status remains authoritative. */ }
+  }
+  startButton.addEventListener("click",async()=>{
+    startButton.disabled=true;
+    notice.textContent="Starting the Bybit Demo strategy…";
+    try {
+      const response=await fetch("/api/bot/start",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({symbol:symbolInput.value,order_notional_usdt:budgetInput.value})});
+      const result=await response.json() as {error?:string};
+      if(!response.ok) throw new Error(result.error ?? "bot_start_failed");
+      notice.textContent="Demo strategy started. The engine waits for a closed-candle SMA signal; no simulated fills are used.";
+      await checkStatus(); await loadBotData();
+    } catch(error) {
+      notice.textContent=error instanceof Error?error.message:"Could not start Demo strategy.";
+      startButton.disabled=false;
+    }
+  });
+  stopButton.addEventListener("click",async()=>{
+    stopButton.disabled=true;
+    notice.textContent="Stopping the Demo strategy and cancelling its managed open orders…";
+    try {
+      const response=await fetch("/api/bot/stop",{method:"POST",credentials:"same-origin",cache:"no-store"});
+      const result=await response.json() as {error?:string;reconciliation_hold?:boolean};
+      if(!response.ok) throw new Error(result.error ?? "bot_stop_failed");
+      notice.textContent=result.reconciliation_hold?"Stopped with a safety hold; reconcile managed orders before restarting.":"Demo strategy stopped. Managed open-order cancellations were requested.";
+      await checkStatus(); await loadBotData();
+    } catch(error) {
+      notice.textContent=error instanceof Error?error.message:"Could not stop Demo strategy.";
+      stopButton.disabled=false;
+    }
+  });
   connectButton.addEventListener("click",()=>{demoForm.hidden=!demoForm.hidden;});
   demoForm.addEventListener("submit",async event=>{
     event.preventDefault();
@@ -214,7 +280,7 @@ function renderWorkspace(email: string) {
     catch { notice.textContent="Could not disconnect the Demo account."; }
   });
   if (document.querySelector<HTMLElement>("#exchange-status")!.textContent==="Connected · Demo") void loadDemoAccount();
-  const timer = window.setInterval(() => void checkStatus(), 15000);
+  const timer = window.setInterval(() => { void checkStatus(); void loadBotData(); }, 10000);
   const onVisibility = () => { if (document.visibilityState === "visible") void checkStatus(); };
   document.addEventListener("visibilitychange", onVisibility);
 
