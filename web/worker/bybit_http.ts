@@ -48,7 +48,7 @@ export function isBybitGeoBlockedError(message: string): boolean {
 }
 
 export function formatBybitApiFailure(code: unknown, retMsg: unknown, retExtInfo?: unknown): string {
-  const numericCode = typeof code === "number" || (typeof code === "string" && /^-?\\d+$/.test(code))
+  const numericCode = typeof code === "number" || (typeof code === "string" && /^-?\d+$/.test(code))
     ? String(code)
     : "unknown";
   const message = typeof retMsg === "string" ? clean(retMsg, 220) : "";
