@@ -107,7 +107,8 @@ def test_risk_policy_enforces_exposure_and_daily_loss():
     assert not policy.evaluate(proposal(), loss).allowed
     assert policy.evaluate(proposal(Side.SELL), snapshot(
         equity=Decimal(9600), current_instrument_quantity=Decimal("0.1"),
-        gross_exposure=Decimal(5000), current_instrument_exposure=Decimal(5000))).allowed
+        open_positions=1, gross_exposure=Decimal(5000),
+        current_instrument_exposure=Decimal(5000))).allowed
 
 
 def test_policy_requires_stop_and_enforces_position_risk():
@@ -249,4 +250,8 @@ def test_risk_snapshot_rejects_position_exposure_inconsistent_with_quantity(chan
 
 def test_risk_snapshot_requires_open_position_for_nonzero_quantity():
     with pytest.raises(ValueError, match="requires an open position"):
-        snapshot(current_instrument_quantity=Decimal("0.1"))
+        snapshot(
+            current_instrument_quantity=Decimal("0.1"),
+            current_instrument_exposure=Decimal(5000),
+            gross_exposure=Decimal(5000),
+        )
