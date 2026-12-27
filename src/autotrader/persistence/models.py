@@ -97,7 +97,7 @@ class FillRecord(Base):
     instrument_id: Mapped[str] = mapped_column(String(128), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
     price: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), nullable=False)
-    fee: Mapped[Decimal] = mapped_column(Numeric(38, 18), default=Decimal(0), nullable=False)
+    fee: Mapped[Decimal] = mapped_column(ExactDecimal(38, 18), default=Decimal(0), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     __table_args__ = (UniqueConstraint("venue", "venue_fill_id", name="uq_fill_venue_id"),)
 
