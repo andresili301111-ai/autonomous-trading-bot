@@ -28,6 +28,8 @@ The GitHub Actions deployment workflow always sets `OWNER_EMAIL`. If repository 
 
 The Worker calls Bybit's Demo REST endpoint `https://api-demo.bybit.com`. It does not call Live trading endpoints, transfer endpoints, or withdrawal endpoints.
 
+**IP and regional access:** If Bybit returns error `10010`, the API key is restricted to IP addresses that do not include the Cloudflare Worker egress address. Adding your laptop/home IP will not fix this server-side connection. This Worker deployment does not configure a dedicated static egress IP; do not whitelist broad shared Cloudflare IP ranges as a workaround. A dedicated egress setup would need to be provisioned and secured separately. Error `10024` is a Bybit compliance/regional-access block, not an incorrect API secret; ask Bybit whether Demo API access is supported for your account jurisdiction.
+
 ## Current website trading scope
 
 - Bybit Demo Spot only; current strategy is SMA(5/20).
