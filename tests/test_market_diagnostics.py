@@ -32,3 +32,9 @@ def test_diagnostics_clean_series_is_healthy():
 def test_invalid_interval_is_rejected():
     with pytest.raises(ValueError):
         diagnose_bars([bar(0)], "minute")
+
+
+
+def test_empty_series_is_not_reported_as_healthy():
+    with pytest.raises(ValueError, match="at least one bar"):
+        diagnose_bars([], "1m")
