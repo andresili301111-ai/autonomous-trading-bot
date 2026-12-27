@@ -977,6 +977,8 @@ export class BotController extends DurableObject<Env> {
     await this.withExecutionLock(async () => {
       const latestBeforeSubmit = this.runtime();
       if (latestBeforeSubmit.enabled !== 1 || latestBeforeSubmit.reconciliation_hold === 1 || latestBeforeSubmit.generation !== generation) return;
+      // Do not let a natural SMA entry race ahead of a newly queued manual test.
+      if (latestBeforeSubmit.test_order_requested === 1 && !testOrderRequested) return;
       if (testOrderRequested && latestBeforeSubmit.test_order_requested !== 1) return;
       const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
       const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
