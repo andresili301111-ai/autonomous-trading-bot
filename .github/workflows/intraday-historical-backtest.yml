@@ -61,12 +61,17 @@ permissions:
 
 jobs:
   backtest:
-    name: Run historical Spot intraday backtest
+    name: Run historical Spot intraday backtest (${{ matrix.symbol }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        symbol: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.symbol) || '["BTCUSDT","ETHUSDT","SOLUSDT"]') }}
     timeout-minutes: 30
     env:
       SOURCE: ${{ inputs.source || 'binance' }}
-      SYMBOL: ${{ inputs.symbol || 'BTCUSDT' }}
+      SYMBOL: ${{ matrix.symbol }}
       DAYS: ${{ inputs.days || '180' }}
       INITIAL_EQUITY: ${{ inputs.initial_equity || '1000' }}
       ORDER_BUDGET: ${{ inputs.order_budget || '25' }}
