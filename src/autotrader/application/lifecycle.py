@@ -65,7 +65,7 @@ class EngineLifecycle:
             for hook in hooks:
                 try:
                     await hook()
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - attempt every cleanup hook.
                     if first_error is None:
                         first_error = error
             if first_error is not None:
