@@ -19,44 +19,70 @@ implementations for endpoint-specific verification and fallback only.
 
 ## Adapter inventory
 
-| Venue | Spot | Derivatives | Demo switch |
+| Venue | Spot | Derivatives | Demo configuration |
 |---|---|---|---|
-| Binance | `binance` / `enable_demo_trading(True)` | USD-M via `binance` with `defaultType=future` / Demo switch | CCXT Demo API |
-| Bybit | `bybit` / `enable_demo_trading(True)` | linear/inverse via `bybit` / Demo switch | CCXT Demo API |
-| OKX | `okx` / `set_sandbox_mode(True)` | swap/futures via `okx` / sandbox switch | simulated-trading header |
+| Binance | `binance` / `enable_demo_trading(True)` | USD-M via `binance` with `defaultType=future` / Demo switch | Separate Demo API |
+| Bybit | `bybit` / `enable_demo_trading(True)` | linear/inverse via `bybit` / Demo switch | Separate Demo account and keys |
+| OKX | `okx` / `set_sandbox_mode(True)` | swap/futures via `okx` / simulated-trading mode | Demo keys + passphrase; simulated header |
 
-Binance's USD-M perpetual and delivery instruments are selected through CCXT's `future` product selector (symbols are normalized by CCXT); COIN-M is not yet a separate adapter in this slice. These are adapter configuration paths, not a claim that every product category,
-symbol, account or endpoint is currently reachable on a venue's Demo service.
-In particular, a successful CCXT environment switch does not prove that the
-venue offers Demo Spot and Demo derivatives for the same instruments.
+Binance's USD-M perpetual and delivery instruments are selected through CCXT's
+`future` product selector. COIN-M is not yet a separate adapter in this slice.
+
+## Environment and WebSocket notes
+
+- **Binance:** Official Spot Demo documentation specifies REST at
+  `demo-api.binance.com/api`, WebSocket API at `demo-ws-api.binance.com`,
+  and public market streams at `demo-stream.binance.com`. Binance describes
+  Spot and Futures Demo products, but the exact product endpoint/market family
+  must be validated independently. Do not mix Demo credentials with legacy
+  Testnet credentials.
+- **Bybit:** Demo REST uses `api-demo.bybit.com`. Public market WebSockets
+  use the regular public stream; Demo private streams use
+  `stream-demo.bybit.com`. Bybit explicitly says WebSocket Trade is not
+  supported in Demo. Not every private endpoint is available in Demo.
+- **OKX:** Demo REST requests require the simulated-trading header. Demo
+  WebSockets use the `wspap.okx.com` hosts rather than production public/private
+  WebSocket hosts. The current adapter's CCXT sandbox switch must not be taken
+  as proof that all WebSocket routes are Demo-routed; private WS routing needs
+  a separate contract test.
+
+Public market data and Demo account state are separate concerns. A public
+WebSocket feed may be the exchange's regular market stream even when the
+account's private REST endpoints are Demo-only.
 
 ## Implemented read operations
 
 - Market catalog and normalized base/quote/type/active/linear/inverse fields.
 - Precision and amount/cost/price limits from CCXT market metadata.
+- Public REST ticker, order-book and OHLCV reads.
+- Optional CCXT WebSocket ticker and order-book subscriptions, when exposed by
+  the installed CCXT build.
 - Authenticated Demo balance reads, returned as Decimal.
 - Authenticated Demo positions for derivatives.
 - Authenticated Demo open orders.
-- Capability matrix from CCXT `has` and `features` metadata.
-- Optional order-book WebSocket subscription when exposed by the installed
-  CCXT build.
+- Capability matrix from CCXT `has` and `features` metadata, including
+  advertised order-type keys when supplied by the exchange class.
 
-No order creation, cancellation, transfer, withdrawal or live environment is
-exposed by these adapters. The matrix field `verified_on_demo` remains false
-until a venue contract test actually calls the Demo endpoint.
+The order matrix is discovery metadata. It is not proof that a particular
+symbol, account mode, order parameter or Demo endpoint accepts an order.
+`verified_on_demo` remains false until the relevant Demo endpoint has been
+exercised successfully.
 
 ## Credentials
 
 Pass a `DemoCredentials` object built from environment variables or a secrets
 manager. Never commit keys. Use Demo-only keys with read permissions for this
-phase. The adapter will not accept credentials through the public capability
-bootstrap, and no credentials are embedded in configuration or tests.
+phase. OKX additionally requires its API passphrase. The adapter will not accept
+credentials through the public capability bootstrap, and no credentials are
+embedded in configuration or tests.
 
 ## Remaining verification
 
 1. Run public REST discovery against all six configured market categories.
-2. Run public WebSocket contract tests for each venue/category.
-3. Save the exact market snapshot timestamp and venue response metadata.
+2. Run public WebSocket contract tests for each venue/category, recording
+   whether each feed is regular public market data or Demo-specific.
+3. Save exact market snapshots with UTC timestamp, exchange version and
+   response metadata; include pagination for large instrument catalogs.
 4. Obtain separate Demo keys and test private balance/position/open-order reads.
 5. Verify order types, trigger orders, precision, min/max amount and min/max
    notional per market category and per symbol.
