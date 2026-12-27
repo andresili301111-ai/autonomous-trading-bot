@@ -1483,31 +1483,29 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   try {
     let reply = "";
     if (command === "/start" || command === "/help") {
-      if (command === "/start") {
-        await telegramCall(env,"setMyCommands",{commands:[
-          {command:"start",description:"Главное меню и команды"},
-          {command:"help",description:"Полный список команд"},
-          {command:"status",description:"Состояние бота и движка"},
-          {command:"activity",description:"Последняя активность и циклы"},
-          {command:"connect",description:"Безопасное подключение Bybit Demo"},
-          {command:"disconnect",description:"Отключить биржевой аккаунт"},
-          {command:"balance",description:"Баланс и активы аккаунта"},
-          {command:"positions",description:"Открытые позиции и экспозиция"},
-          {command:"orders",description:"Активные биржевые ордера"},
-          {command:"pnl",description:"Прибыль, убыток и комиссии"},
-          {command:"report",description:"Полный финансовый отчёт"},
-          {command:"trades",description:"Последние исполнения и сделки"},
-          {command:"risk",description:"Риск-контроль и блокировки"},
-          {command:"engine",description:"Состояние Python-движка"},
-          {command:"settings",description:"Параметры стратегии"},
-          {command:"startbot",description:"Запустить Demo-стратегию"},
-          {command:"pause",description:"Пауза новых входов"},
-          {command:"stop",description:"Штатная остановка бота"},
-          {command:"kill",description:"Аварийно остановить входы"},
-          {command:"reconcile",description:"Сверить ордера и позиции"},
-          {command:"journal",description:"Подробный журнал событий"}
-        ]});
-      }
+      await telegramCall(env,"setMyCommands",{commands:[
+        {command:"start",description:"Главное меню и команды"},
+        {command:"help",description:"Полный список команд"},
+        {command:"status",description:"Состояние бота и движка"},
+        {command:"activity",description:"Последняя активность и циклы"},
+        {command:"connect",description:"Безопасное подключение Bybit Demo"},
+        {command:"disconnect",description:"Отключить биржевой аккаунт"},
+        {command:"balance",description:"Баланс и активы аккаунта"},
+        {command:"positions",description:"Открытые позиции и экспозиция"},
+        {command:"orders",description:"Активные биржевые ордера"},
+        {command:"pnl",description:"Прибыль, убыток и комиссии"},
+        {command:"report",description:"Полный финансовый отчёт"},
+        {command:"trades",description:"Последние исполнения и сделки"},
+        {command:"risk",description:"Риск-контроль и блокировки"},
+        {command:"engine",description:"Состояние Python-движка"},
+        {command:"settings",description:"Параметры стратегии"},
+        {command:"startbot",description:"Запустить Demo-стратегию"},
+        {command:"pause",description:"Пауза новых входов"},
+        {command:"stop",description:"Штатная остановка бота"},
+        {command:"kill",description:"Аварийно остановить входы"},
+        {command:"reconcile",description:"Сверить ордера и позиции"},
+        {command:"journal",description:"Подробный журнал событий"}
+      ]});
       reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
         "🟢 Доступ: только владелец\n" +
         "🧪 Режим: Bybit Demo\n\n" +
@@ -1552,7 +1550,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
         "Последний цикл: <b>" + (age === null ? "ещё не выполнялся" : age + " сек. назад") + "</b>\n" +
         "Контроль безопасности: <b>" + (state.reconciliation_hold ? "⛔ HOLD" : "🟢 OK") + "</b>" +
         (state.last_error ? "\n\n⚠️ " + htmlEscape(state.last_error) : "");
-    } else if (command === "/startbot" || command === "/resume") {
+    } else if (command === "/startbot") {
       const config: Record<string,unknown> = {};
       if (parts[0]) config.symbol = parts[0].toUpperCase();
       if (parts[1]) config.order_notional_usdt = parts[1];
