@@ -164,6 +164,32 @@ class SqlAlchemyEventStore:
                 query = query.where(StoredEvent.event_type == event_type)
             return list(session.scalars(query))
 
+    def find_order(
+        self,
+        *,
+        venue: str,
+        venue_order_id: str | None = None,
+        client_order_id: str | None = None,
+    ) -> OrderRecord | None:
+        """Find one order by its venue ID or client ID without a history-page limit."""
+        if not isinstance(venue, str) or not venue.strip():
+            raise ValueError("venue is required")
+        if (venue_order_id is None) == (client_order_id is None):
+            raise ValueError("provide exactly one of venue_order_id or client_order_id")
+        if venue_order_id is not None:
+            if not isinstance(venue_order_id, str) or not venue_order_id.strip():
+                raise ValueError("venue_order_id must be a non-empty string")
+            identity_filter = OrderRecord.venue_order_id == venue_order_id
+        else:
+            if not isinstance(client_order_id, str) or not client_order_id.strip():
+                raise ValueError("client_order_id must be a non-empty string")
+            identity_filter = OrderRecord.client_order_id == client_order_id
+        with Session(self.engine) as session:
+            return session.scalar(select(OrderRecord).where(
+                OrderRecord.venue == venue,
+                identity_filter,
+            ))
+
     def list_orders(self, *, venue: str | None = None, limit: int = 500) -> list[OrderRecord]:
         if not 1 <= limit <= 10_000:
             raise ValueError("limit must be between 1 and 10000")

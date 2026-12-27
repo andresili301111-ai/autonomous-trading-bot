@@ -44,12 +44,9 @@ class DemoOrderLifecycle:
         self._account_id = account_id
 
     def _find_order(self, venue_order_id: str) -> OrderRecord | None:
-        return next(
-            (
-                order for order in self._store.list_orders(venue=self._venue)
-                if order.venue_order_id == venue_order_id
-            ),
-            None,
+        return self._store.find_order(
+            venue=self._venue,
+            venue_order_id=venue_order_id,
         )
 
     def _persist_authorized_order(
@@ -58,12 +55,9 @@ class DemoOrderLifecycle:
         venue_order_id: str,
     ) -> OrderRecord:
         client_order_id = authorization.proposal_id.hex
-        existing = next(
-            (
-                order for order in self._store.list_orders(venue=self._venue)
-                if order.client_order_id == client_order_id
-            ),
-            None,
+        existing = self._store.find_order(
+            venue=self._venue,
+            client_order_id=client_order_id,
         )
         record = OrderRecord(
             id=existing.id if existing is not None else str(uuid4()),
