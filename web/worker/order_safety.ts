@@ -8,3 +8,7 @@ export function hasForeignProtectionOrders(
     !managedOrderIds.has(String(order.orderId ?? "")),
   );
 }
+
+export function hasProtectionShortfall(protectedQuantity: bigint, inventoryQuantity: bigint): boolean {
+  return protectedQuantity < inventoryQuantity;
+}

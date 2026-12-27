@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { hasForeignProtectionOrders } from "./order_safety.ts";
+import { hasForeignProtectionOrders, hasProtectionShortfall } from "./order_safety.ts";
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
 import { hasUnmanagedBaseBalance } from "./demo_capabilities.ts";
 import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
@@ -1130,7 +1130,7 @@ export class BotController extends DurableObject<Env> {
       const ids = JSON.parse(latest.protection_order_ids || "[]") as string[];
       if (!ids.length) return true;
       const protectedQty = decimalUnits(latest.protection_qty ?? "0");
-      return protectedQty + decimalUnits("0.00000001") < netQty;
+      return hasProtectionShortfall(protectedQty, netQty);
     } catch { return true; }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
