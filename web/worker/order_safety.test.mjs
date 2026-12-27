@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasForeignProtectionOrders } from "./order_safety.ts";
+import { hasForeignProtectionOrders, hasProtectionShortfall } from "./order_safety.ts";
 
 test("flags a protection order that is not owned by this bot", () => {
   const orders = [{ orderId: "managed-1" }, { orderId: "foreign-2" }];
