@@ -439,6 +439,7 @@ export class BotController extends DurableObject<Env> {
     await this.ready;
     const state = this.runtime();
     if (state.reconciliation_hold === 1) throw new Error("Trading is held until the unresolved Demo order is reconciled");
+    if (!canBeginStart(state, state.run_generation)) throw new Error("The Demo strategy is already running or stopping");
     const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
     if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
     const rawNotional = String(config.order_notional_usdt ?? "10");
@@ -449,25 +450,30 @@ export class BotController extends DurableObject<Env> {
     if (!credentials) throw new Error("Connect a Bybit Demo account first");
     const permissions = await readBybitPermissions(credentials);
     if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
-    await this.reconcileProtectionOrders(credentials);
-    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing protective orders require reconciliation before Start");
+    await this.reconcileOrders(credentials);
+    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing orders or protective brackets require reconciliation before Start");
     const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-    if ((Number(this.accounting().net_qty) > 1e-10 || pendingProtection > 0) && state.symbol !== symbol) {
+    const netQtyBeforeStart = Number(this.accounting().net_qty);
+    if (!canChangeSymbol(state.symbol, symbol, netQtyBeforeStart, pendingProtection)) {
       throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
     }
     const [normalOrders, tpslOrders, ocoOrders] = await Promise.all([
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"Order",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol,orderFilter:"OcoOrder",limit:"50"})
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
+      bybitGet(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"})
     ]);
-    const knownProtection = new Set<string>();
-    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders WHERE symbol=?", symbol)) {
-      try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) knownProtection.add(id); } catch {}
+    const managedOrderIds = new Set<string>();
+    for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
+      managedOrderIds.add(order.client_order_id);
+      if (order.order_id) managedOrderIds.add(order.order_id);
+    }
+    const managedProtectionIds = new Set<string>();
+    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
+      try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
     }
     const protectionOrders = [...(tpslOrders.result?.list ?? []), ...(ocoOrders.result?.list ?? [])];
-    const foreignTpsl = protectionOrders.some((item:any) => !knownProtection.has(String(item.orderId ?? "")));
-    if ((normalOrders.result?.list ?? []).length > 0 || foreignTpsl) {
-      throw new Error("Close unrelated open Spot orders on this symbol before starting the bot");
+    if (hasForeignOpenOrders(normalOrders.result?.list ?? [], protectionOrders, managedOrderIds, managedProtectionIds)) {
+      throw new Error("Close unrelated open Spot orders across the Demo account before starting the bot");
     }
     const market = await bybitPublicGet("/v5/market/instruments-info", { category: "spot", symbol });
     const instrument = market.result?.list?.[0];
@@ -476,23 +482,36 @@ export class BotController extends DurableObject<Env> {
     const account = wallet.result?.list?.[0] ?? {};
     const equity = Number(account.totalEquity ?? 0);
     if (!Number.isFinite(equity) || equity <= 0) throw new Error("Demo account equity is unavailable");
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-    if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+    if (active > 0) throw new Error("An existing bot order or incomplete fill history must be reconciled before Start");
+    const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    let latestProtectionIds: string[] = [];
+    try { latestProtectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
+    if (Number(this.accounting().net_qty) > 1e-10 && latestProtectionIds.length === 0) {
+      throw new Error("The existing Demo position has no verified full-size TP/SL protection yet");
+    }
+    const latest = this.runtime();
+    if (!canBeginStart(latest, state.run_generation)) {
+      throw new Error("Bot state changed while Start was validating; retry after the current transition finishes");
+    }
     const today = new Date().toISOString().slice(0, 10);
-    const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
-    const peak = state.peak_equity ? Math.max(Number(state.peak_equity), equity) : equity;
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=?,status=?,symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1",
-      1, "running", symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak));
+    const dailyStart = latest.daily_date === today && latest.daily_start_equity ? Number(latest.daily_start_equity) : equity;
+    const peak = latest.peak_equity ? Math.max(Number(latest.peak_equity), equity) : equity;
+    const generation = latest.run_generation + 1;
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=?,status=?,run_generation=?,symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1 AND enabled=0 AND run_generation=?",
+      1, "running", generation, symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak), latest.run_generation);
     this.log("bot_started", "Demo Spot strategy started", {symbol, order_notional_usdt:rawNotional, strategy:"SMA(5/20)"});
     await this.ctx.storage.setAlarm(Date.now() + 1000);
     return this.status();
   }
   async stop(): Promise<Record<string, unknown>> {
     await this.ready;
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',updated_at=? WHERE id=1", Date.now());
+    const current = this.runtime();
+    if (current.status === "stopping") throw new Error("Stop is already in progress");
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=0,status='stopping',run_generation=run_generation+1,updated_at=? WHERE id=1", Date.now());
     await this.ctx.storage.deleteAlarm();
     const credentials = await loadStoredDemo(this.env);
-    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')");
+    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)");
     let failures = 0;
     if (credentials) {
       for (const order of active) {
@@ -506,11 +525,16 @@ export class BotController extends DurableObject<Env> {
         }
       }
     } else if (active.length) failures++;
-    if (credentials && active.length) {
+    if (credentials) {
       try { await this.reconcileOrders(credentials); } catch { failures++; }
     }
-    const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-    if (failures || remaining > 0) this.hold("Managed orders are not all confirmed terminal after Stop; reconcile before restarting");
+    const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+    const botQty = Number(this.accounting().net_qty);
+    const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    let protectionIds: string[] = [];
+    try { protectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
+    const unresolvedProtection = botQty > 1e-10 && (!credentials || protectionIds.length === 0);
+    if (failures || remaining > 0 || unresolvedProtection) this.hold("Stop could not confirm all orders terminal and full-size TP/SL protection for bot-owned inventory; reconcile before restarting");
     else {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
       this.log("bot_stopped", "New entries disabled; managed orders are terminal");
@@ -538,14 +562,20 @@ export class BotController extends DurableObject<Env> {
     if (!credentials) throw new Error("Bybit Demo account is not connected");
     await this.reconcileOrders(credentials);
     const state = this.runtime();
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
       String(state.last_error ?? "").includes("did not return the submitted order") ||
       String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
     const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    let latestProtectionIds: string[] = [];
+    try { latestProtectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
+    const netQty = Number(this.accounting().net_qty);
     const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
-      String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing");
-    const ocoRecovered = ocoError && pendingProtection === 0 && Number(this.accounting().net_qty) <= 1e-10;
+      String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing") ||
+      String(state.last_error ?? "").includes("full-size TP/SL protection");
+    const ocoRecovered = ocoError && ((pendingProtection === 0 && netQty <= 1e-10) ||
+      (netQty > 1e-10 && latestProtectionIds.length > 0));
     if (state.reconciliation_hold === 1 && (recoverable || ocoRecovered) && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
       this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
