@@ -327,7 +327,7 @@ async function handleDemoAccount(env: Env): Promise<Response> {
       optionalRead("spot_orders",bybitGet(credentials,"/v5/order/realtime",{category:"spot",openOnly:"0",orderFilter:"Order",limit:"50"}),emptyList),
       optionalRead("spot_oco_orders",bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"OcoOrder",limit:"50"}),emptyList),
       optionalRead("spot_tpsl_orders",bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"tpslOrder",limit:"50"}),emptyList),
-      optionalRead("linear_orders",bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",orderFilter:"Order",limit:"50"}),emptyList),
+      optionalRead("linear_orders",bybitGet(credentials,"/v5/order/realtime",{category:"linear",settleCoin:"USDT",openOnly:"0",orderFilter:"Order",limit:"50"}),emptyList),
       optionalRead("permissions",readBybitPermissions(credentials),{spotTrade:null,contractTrade:null,verified:false} as BybitPermissions)
     ]);
     const account = wallet.result?.list?.[0] ?? {};
