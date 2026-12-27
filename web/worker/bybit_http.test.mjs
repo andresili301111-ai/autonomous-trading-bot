@@ -13,7 +13,7 @@ test("identifies CloudFront country restrictions and retains request diagnostics
   });
   assert.match(message, /^bybit_geo_blocked:/);
   assert.match(message, /cf-ray=a7086f9e9d5539eb-FRA/);
-  assert.match(message, /observed_egress_ip=203\\.0\\.113\\.10/);
+  assert.match(message, /observed_egress_ip=203\.0\.113\.10/);
   assert.equal(isBybitGeoBlockedError(message), true);
 });
 
