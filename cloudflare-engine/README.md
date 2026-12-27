@@ -1,24 +1,35 @@
 # Cloudflare Python Engine
 
-This Worker is the Python strategy/risk compute plane for the private Bybit Demo PWA. It is called through a Cloudflare Service Binding using cross-language Worker RPC; it is not exposed as a public HTTP API.
+This private Worker is the Python strategy/risk compute plane for Bybit Demo. The TypeScript Worker invokes it through a Cloudflare Service Binding and cross-language Worker RPC. It has no public trading API and never receives exchange credentials.
 
 ## Runtime split
 
-- Python Worker: deterministic SMA(5/20) evaluation and Decimal-only Spot risk checks. It has no exchange credentials and cannot submit or cancel orders.
-- TypeScript Worker: authenticated user control plane and Bybit Demo REST gateway.
-- Durable state: owned by the execution controller before unattended cycles are enabled; Python isolate memory is never treated as durable storage.
+- Python Worker: deterministic SMA(5/20) evaluation and Decimal-only Spot risk checks.
+- TypeScript Worker: authenticated controls, signed Bybit Demo REST calls, order lifecycle and reconciliation.
+- Durable Object: per-owner SQLite state, alarms, order/fill journal, accounting and recovery state.
+- D1: encrypted Bybit Demo keypair storage.
 
-## First increment
+## Enabled Demo scope
 
-The first runtime increment supports Bybit Demo Spot proposals only:
-- BTC/USDT-style symbols, closed 1-minute candle inputs;
-- long-only entry and inventory-reducing exit proposals;
-- hard operator caps: 25 USDT/order, 100 USDT/position, 250 USDT gross exposure, 3% daily loss, 10% drawdown, 20% equity/order and 2% protective stop;
-- stale market/account data and unknown/inactive markets fail closed;
-- strategy output is a proposal only. The exchange execution gateway must independently validate it and persist idempotency state before any order.
+- Bybit Demo Spot only; one USDT-quoted symbol per bot, closed 1-minute candles.
+- SMA(5/20) bullish cross entries; exits are exchange-managed Spot TP/SL OCO brackets, not simulated fills.
+- Entry is a limit IOC order with attached market TP/SL: 2% stop-loss and 4% take-profit.
+- Hard operator caps: 25 USDT/order, 100 USDT/position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown and 20% of equity/order. UI budget is 5–25 USDT.
+- Stale market/account data, unknown/inactive markets, external orders, missing OCO protection and unresolved exchange state fail closed.
+- Stop disables new entries and cancels managed pending entry orders. Existing exchange-side OCO protection remains active for open positions.
 
-Derivatives, multi-symbol scheduling, model training and live-account support are intentionally not enabled by this increment.
+## Recovery and accounting
 
-## Development
+- Persist the deterministic client order ID and intent before POST /v5/order/create.
+- If the submit outcome is ambiguous, pause in reconciliation hold and never retry with a new ID.
+- Reconcile parent orders, OCO child orders and executions; deduplicate fills by execId.
+- Store actual fill quantities, prices, fee amounts/currencies, weighted-average cost basis, realized and unrealized PnL.
+- A position is not treated as protected until the exchange-side OCO child order IDs are found and verified.
 
-The pure engine_core.py module is dependency-free and tested under CPython. The Cloudflare runtime is Pyodide; threading, multiprocessing, native extensions and persistent local files are not used. Package installation and deployment use workers-py / pywrangler as documented by Cloudflare.
+## Explicit limitations
+
+This is a conservative first Demo runtime, not the finished autonomous ML system. It does not enable derivatives, multiple simultaneous symbols, model training/promotion, cross-exchange routing or Live trading. The SMA strategy is a baseline rule, not a trained ML model. A Demo session must verify Bybit's attached Spot OCO behavior, fee currency and fill-history timing before unattended operation is considered validated.
+
+## Runtime compatibility
+
+The Python Worker is deliberately pure Python and stateless. Cloudflare executes it using Pyodide; threading, multiprocessing, native extensions and local persistent files are not used. Exchange networking and persistence stay in the TypeScript Worker and Durable Object. The project reuses the Cloudflare python-workers-examples / workers-py deployment model; the existing CCXT integration remains in the normal Python runtime. The Bybit pybit SDK uses requests and websocket-client, so it is not embedded in this Pyodide Worker.
