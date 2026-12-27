@@ -1,13 +1,9 @@
-"""Async exchange market discovery and liquidity/market-quality filtering.
-
-The scanner consumes CCXT-shaped public market data only. It never submits
-orders or requests private account information.
-"""
+"""Venue-neutral market universe discovery with volume, spread and depth filters."""
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -31,6 +27,8 @@ class MarketCandidate:
     price_precision: int | None
     linear: bool | None = None
     inverse: bool | None = None
+    bid_depth_quote: Decimal | None = None
+    ask_depth_quote: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,15 +40,43 @@ class UniverseFilters:
     active_only: bool = True
     # Requires ticker bid/ask fields; this does not fetch a depth order book.
     require_bid_ask: bool = False
+    # Minimum quote-currency notional on EACH side of the visible order book.
+    # A positive value enables fetch_order_book; unsupported venues fail explicitly.
+    min_orderbook_depth_quote: Decimal = Decimal(0)
+    orderbook_limit: int = 20
 
     def __post_init__(self) -> None:
         allowed = {"spot", "swap", "future"}
-        if not self.market_types or not set(self.market_types).issubset(allowed):
+        if (
+            not self.market_types
+            or not isinstance(self.market_types, tuple)
+            or not set(self.market_types).issubset(allowed)
+        ):
             raise ValueError("market_types must contain spot, swap and/or future")
-        if self.min_quote_volume < 0:
-            raise ValueError("min_quote_volume cannot be negative")
-        if self.max_spread_pct is not None and self.max_spread_pct < 0:
-            raise ValueError("max_spread_pct cannot be negative")
+        if not isinstance(self.quote_currencies, tuple) or not all(
+            isinstance(item, str) and item.strip() for item in self.quote_currencies
+        ):
+            raise ValueError("quote_currencies must be a tuple of non-empty strings")
+        for name, value in (
+            ("min_quote_volume", self.min_quote_volume),
+            ("min_orderbook_depth_quote", self.min_orderbook_depth_quote),
+        ):
+            if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+                raise ValueError(f"{name} must be a finite non-negative Decimal")
+        if self.max_spread_pct is not None and (
+            not isinstance(self.max_spread_pct, Decimal)
+            or not self.max_spread_pct.is_finite()
+            or self.max_spread_pct < 0
+        ):
+            raise ValueError("max_spread_pct must be a finite non-negative Decimal")
+        if not isinstance(self.active_only, bool) or not isinstance(self.require_bid_ask, bool):
+            raise TypeError("active_only and require_bid_ask must be booleans")
+        if (
+            isinstance(self.orderbook_limit, bool)
+            or not isinstance(self.orderbook_limit, int)
+            or not 1 <= self.orderbook_limit <= 1000
+        ):
+            raise ValueError("orderbook_limit must be an integer between 1 and 1000")
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -73,13 +99,27 @@ def _precision(value: Any) -> int | None:
     return max(0, -normalized.as_tuple().exponent)
 
 
+def _side_depth(levels: Sequence[Any]) -> Decimal | None:
+    """Sum visible price * amount for valid levels; malformed side fails closed."""
+    total = Decimal(0)
+    for level in levels:
+        if not isinstance(level, (list, tuple)) or len(level) < 2:
+            return None
+        price, amount = _decimal(level[0]), _decimal(level[1])
+        if price is None or amount is None or price <= 0 or amount <= 0:
+            return None
+        total += price * amount
+    return total
+
+
 class MarketUniverseScanner:
     """Discovers all eligible instruments exposed by one CCXT exchange."""
 
-    def __init__(self, exchange: Any, *, exchange_id: str | None = None,
-                 concurrency: int = 8) -> None:
-        if concurrency < 1:
-            raise ValueError("concurrency must be positive")
+    def __init__(
+        self, exchange: Any, *, exchange_id: str | None = None, concurrency: int = 8
+    ) -> None:
+        if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1:
+            raise ValueError("concurrency must be a positive integer")
         self.exchange = exchange
         self.exchange_id = exchange_id or getattr(exchange, "id", "unknown")
         self._semaphore = asyncio.Semaphore(concurrency)
@@ -99,7 +139,32 @@ class MarketUniverseScanner:
 
         return dict(await asyncio.gather(*(one(symbol) for symbol in symbols)))
 
-    async def scan(self, filters: UniverseFilters = UniverseFilters()) -> tuple[MarketCandidate, ...]:
+    async def _fetch_orderbook_depths(
+        self, symbols: Sequence[str], limit: int
+    ) -> dict[str, tuple[Decimal | None, Decimal | None]]:
+        fetch_book = getattr(self.exchange, "fetch_order_book", None)
+        if not callable(fetch_book):
+            raise NotImplementedError(
+                "order-book depth filtering requires exchange.fetch_order_book"
+            )
+
+        async def one(
+            symbol: str,
+        ) -> tuple[str, tuple[Decimal | None, Decimal | None]]:
+            async with self._semaphore:
+                book = await fetch_book(symbol, limit)
+            if not isinstance(book, Mapping):
+                return symbol, (None, None)
+            bids, asks = book.get("bids"), book.get("asks")
+            if not isinstance(bids, (list, tuple)) or not isinstance(asks, (list, tuple)):
+                return symbol, (None, None)
+            return symbol, (_side_depth(bids), _side_depth(asks))
+
+        return dict(await asyncio.gather(*(one(symbol) for symbol in symbols)))
+
+    async def scan(
+        self, filters: UniverseFilters = UniverseFilters()
+    ) -> tuple[MarketCandidate, ...]:
         markets = await self.exchange.load_markets()
         selected: dict[str, Mapping[str, Any]] = {}
         for symbol, market in markets.items():
@@ -131,8 +196,10 @@ class MarketUniverseScanner:
                 spread = ((ask - bid) / mid) * Decimal(100)
             if quote_volume is None or quote_volume < filters.min_quote_volume:
                 continue
-            if (filters.max_spread_pct is not None
-                    and (spread is None or spread > filters.max_spread_pct)):
+            if (
+                filters.max_spread_pct is not None
+                and (spread is None or spread > filters.max_spread_pct)
+            ):
                 continue
             if filters.require_bid_ask and (bid is None or ask is None):
                 continue
@@ -152,6 +219,25 @@ class MarketUniverseScanner:
                 price_precision=_precision(precision.get("price")),
                 linear=market.get("linear"), inverse=market.get("inverse"),
             ))
+
+        if filters.min_orderbook_depth_quote > 0 and candidates:
+            depths = await self._fetch_orderbook_depths(
+                [item.symbol for item in candidates], filters.orderbook_limit
+            )
+            filtered: list[MarketCandidate] = []
+            for item in candidates:
+                bid_depth, ask_depth = depths[item.symbol]
+                if (
+                    bid_depth is None or ask_depth is None
+                    or bid_depth < filters.min_orderbook_depth_quote
+                    or ask_depth < filters.min_orderbook_depth_quote
+                ):
+                    continue
+                filtered.append(replace(
+                    item, bid_depth_quote=bid_depth, ask_depth_quote=ask_depth
+                ))
+            candidates = filtered
+
         return tuple(sorted(candidates, key=lambda item: (
             -(item.quote_volume or Decimal(0)), item.symbol
         )))

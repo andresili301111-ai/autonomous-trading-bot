@@ -48,7 +48,6 @@ async def test_scan_rejects_missing_spread_when_spread_limit_is_set():
     assert found == ()
 
 
-
 @pytest.mark.asyncio
 async def test_fetch_tickers_type_error_is_not_retried_without_symbols():
     class BrokenTicker(FakeExchange):
@@ -73,3 +72,54 @@ async def test_require_bid_ask_checks_ticker_fields_not_orderbook_depth():
         market_types=("spot",), require_bid_ask=True
     ))
     assert [item.symbol for item in found] == ["BTC/USDT"]
+
+
+@pytest.mark.asyncio
+async def test_orderbook_depth_filter_requires_both_sides_and_records_depth():
+    class WithOrderBook(FakeExchange):
+        def __init__(self):
+            self.book_calls = []
+
+        async def fetch_order_book(self, symbol, limit=None):
+            self.book_calls.append((symbol, limit))
+            if symbol == "BTC/USDT":
+                return {
+                    "bids": [[100, 2], [99, 1]],
+                    "asks": [[101, 2], [102, 1]],
+                }
+            return {
+                "bids": [[10, 1]],
+                "asks": [[10.1, 1]],
+            }
+
+    exchange = WithOrderBook()
+    found = await MarketUniverseScanner(exchange, concurrency=1).scan(UniverseFilters(
+        market_types=("spot", "swap"),
+        min_orderbook_depth_quote=Decimal(150),
+        orderbook_limit=10,
+    ))
+    assert [item.symbol for item in found] == ["BTC/USDT"]
+    assert found[0].bid_depth_quote == Decimal(299)
+    assert found[0].ask_depth_quote == Decimal(304)
+    assert exchange.book_calls == [("BTC/USDT", 10), ("ETH/USDT:USDT", 10)]
+
+
+@pytest.mark.asyncio
+async def test_orderbook_depth_filter_fails_explicitly_when_unsupported():
+    with pytest.raises(NotImplementedError, match="fetch_order_book"):
+        await MarketUniverseScanner(FakeExchange()).scan(UniverseFilters(
+            market_types=("spot",),
+            min_orderbook_depth_quote=Decimal(1),
+        ))
+
+
+@pytest.mark.parametrize("value", [Decimal(-1), Decimal("NaN"), 1.0, True])
+def test_universe_filters_reject_invalid_depth_threshold(value):
+    with pytest.raises(ValueError, match="min_orderbook_depth_quote"):
+        UniverseFilters(min_orderbook_depth_quote=value)
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1001, 1.5])
+def test_universe_filters_reject_invalid_orderbook_limit(limit):
+    with pytest.raises(ValueError, match="orderbook_limit"):
+        UniverseFilters(orderbook_limit=limit)
