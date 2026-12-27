@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(not available(), reason="native extension is not
 
 
 def test_native_extension_version_and_existing_imbalance() -> None:
-    assert version() == "0.2.0"
+    assert version() == "0.3.0"
     assert book_imbalance([8, 2], [3, 7]) == pytest.approx(0.0)
 
 
@@ -122,3 +122,44 @@ def test_batch_validation_is_atomic_before_enqueue() -> None:
     with pytest.raises((ValueError, RuntimeError), match="bid cannot exceed ask"):
         stream.push_quotes([good, bad])
     assert stream.size() == 0
+
+
+def test_native_bar_validation_and_precision_preserving_roundtrip() -> None:
+    from autotrader.native import bar_event, validate_bar
+
+    bar = bar_event(
+        venue="bybit",
+        symbol="BTC/USDT",
+        timestamp_ns=1_800_000_000_000_000_000,
+        sequence=3,
+        open="1.00000000000000000001",
+        high="1.00000000000000000003",
+        low="1.00000000000000000000",
+        close="1.00000000000000000002",
+        volume="0.00000000000000000009",
+    )
+    validate_bar(bar)
+    stream = StreamProcessor(2)
+    assert stream.push_bar(bar) is True
+    item = stream.drain()[0]
+    assert item["type"] == "bar"
+    assert item["close"] == "1.00000000000000000002"
+    assert item["volume"] == "0.00000000000000000009"
+
+
+def test_native_bar_validation_rejects_malformed_decimal_text() -> None:
+    from autotrader.native import bar_event, validate_bar
+
+    bar = bar_event(
+        venue="bybit",
+        symbol="BTC/USDT",
+        timestamp_ns=1_800_000_000_000_000_000,
+        sequence=4,
+        open="1.0",
+        high="1.1",
+        low="0.9",
+        close="1.0",
+        volume="NaN",
+    )
+    with pytest.raises((ValueError, RuntimeError), match="decimal strings"):
+        validate_bar(bar)

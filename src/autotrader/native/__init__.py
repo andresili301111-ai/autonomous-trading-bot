@@ -36,6 +36,10 @@ def quote_event(**values):
     return _construct("QuoteEvent", values)
 
 
+def bar_event(**values):
+    return _construct("BarEvent", values)
+
+
 def signal_event(**values):
     return _construct("SignalEvent", values)
 
@@ -46,6 +50,10 @@ def order_parameters(**values):
 
 def validate_quote(quote) -> None:
     _require_extension().validate_quote(quote)
+
+
+def validate_bar(bar) -> None:
+    _require_extension().validate_bar(bar)
 
 
 def validate_signal(signal) -> None:

@@ -3,13 +3,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
+#include <mutex>
 #include <stdexcept>
 #include <string>
-#include <variant>
 #include <utility>
+#include <variant>
 #include <vector>
-#include <mutex>
 
 namespace autotrader {
 
@@ -22,6 +23,19 @@ struct QuoteEvent {
     double ask{};
     std::uint64_t bid_size{};
     std::uint64_t ask_size{};
+};
+
+struct BarEvent {
+    std::string venue;
+    std::string symbol;
+    std::int64_t timestamp_ns{};
+    std::uint64_t sequence{};
+    // Decimal strings preserve exchange precision across the Python/C++ boundary.
+    std::string open;
+    std::string high;
+    std::string low;
+    std::string close;
+    std::string volume;
 };
 
 struct SignalEvent {
@@ -46,6 +60,38 @@ struct OrderParameters {
     double take_profit{};
 };
 
+inline bool valid_decimal_text(const std::string& value, bool allow_zero) {
+    if (value.empty()) return false;
+    std::size_t i = 0;
+    if (value[i] == '+') ++i;
+    if (i == value.size() || value[i] == '-') return false;
+
+    bool has_digit = false;
+    bool has_nonzero = false;
+    while (i < value.size() && value[i] >= '0' && value[i] <= '9') {
+        has_digit = true;
+        has_nonzero = has_nonzero || value[i] != '0';
+        ++i;
+    }
+    if (i < value.size() && value[i] == '.') {
+        ++i;
+        while (i < value.size() && value[i] >= '0' && value[i] <= '9') {
+            has_digit = true;
+            has_nonzero = has_nonzero || value[i] != '0';
+            ++i;
+        }
+    }
+    if (!has_digit) return false;
+    if (i < value.size() && (value[i] == 'e' || value[i] == 'E')) {
+        ++i;
+        if (i < value.size() && (value[i] == '+' || value[i] == '-')) ++i;
+        const std::size_t exponent_start = i;
+        while (i < value.size() && value[i] >= '0' && value[i] <= '9') ++i;
+        if (i == exponent_start) return false;
+    }
+    return i == value.size() && (allow_zero || has_nonzero);
+}
+
 inline void validate_quote(const QuoteEvent& q) {
     if (q.venue.empty() || q.symbol.empty())
         throw std::invalid_argument("quote venue and symbol are required");
@@ -57,6 +103,17 @@ inline void validate_quote(const QuoteEvent& q) {
         throw std::invalid_argument("quote bid cannot exceed ask");
     if (q.bid_size == 0 && q.ask_size == 0)
         throw std::invalid_argument("quote must contain positive size on at least one side");
+}
+
+inline void validate_bar(const BarEvent& bar) {
+    if (bar.venue.empty() || bar.symbol.empty())
+        throw std::invalid_argument("bar venue and symbol are required");
+    if (bar.timestamp_ns <= 0 || bar.sequence == 0)
+        throw std::invalid_argument("bar timestamp and sequence must be positive");
+    if (!valid_decimal_text(bar.open, false) || !valid_decimal_text(bar.high, false) ||
+        !valid_decimal_text(bar.low, false) || !valid_decimal_text(bar.close, false) ||
+        !valid_decimal_text(bar.volume, true))
+        throw std::invalid_argument("OHLC prices must be positive decimal strings and volume non-negative");
 }
 
 inline void validate_signal(const SignalEvent& s) {
@@ -103,7 +160,7 @@ inline void validate_order(const OrderParameters& o) {
     }
 }
 
-using MarketEvent = std::variant<QuoteEvent, SignalEvent>;
+using MarketEvent = std::variant<QuoteEvent, BarEvent, SignalEvent>;
 
 class StreamProcessor {
 public:
@@ -116,6 +173,11 @@ public:
         return push(MarketEvent{quote});
     }
 
+    bool push_bar(const BarEvent& bar) {
+        validate_bar(bar);
+        return push(MarketEvent{bar});
+    }
+
     bool push_signal(const SignalEvent& signal) {
         validate_signal(signal);
         return push(MarketEvent{signal});
@@ -123,22 +185,17 @@ public:
 
     std::size_t push_quotes(const std::vector<QuoteEvent>& quotes) {
         for (const auto& quote : quotes) validate_quote(quote);
-        std::lock_guard<std::mutex> lock(mutex_);
-        const std::size_t available = capacity_ - queue_.size();
-        const std::size_t accepted = quotes.size() < available ? quotes.size() : available;
-        for (std::size_t i = 0; i < accepted; ++i) queue_.emplace_back(quotes[i]);
-        dropped_ += static_cast<std::uint64_t>(quotes.size() - accepted);
-        return accepted;
+        return push_batch(quotes);
+    }
+
+    std::size_t push_bars(const std::vector<BarEvent>& bars) {
+        for (const auto& bar : bars) validate_bar(bar);
+        return push_batch(bars);
     }
 
     std::size_t push_signals(const std::vector<SignalEvent>& signals) {
         for (const auto& signal : signals) validate_signal(signal);
-        std::lock_guard<std::mutex> lock(mutex_);
-        const std::size_t available = capacity_ - queue_.size();
-        const std::size_t accepted = signals.size() < available ? signals.size() : available;
-        for (std::size_t i = 0; i < accepted; ++i) queue_.emplace_back(signals[i]);
-        dropped_ += static_cast<std::uint64_t>(signals.size() - accepted);
-        return accepted;
+        return push_batch(signals);
     }
 
     std::vector<MarketEvent> drain(std::size_t max_items = 0) {
@@ -165,6 +222,16 @@ public:
     }
 
 private:
+    template <typename T>
+    std::size_t push_batch(const std::vector<T>& events) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::size_t available = capacity_ - queue_.size();
+        const std::size_t accepted = events.size() < available ? events.size() : available;
+        for (std::size_t i = 0; i < accepted; ++i) queue_.emplace_back(events[i]);
+        dropped_ += static_cast<std::uint64_t>(events.size() - accepted);
+        return accepted;
+    }
+
     bool push(MarketEvent event) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (queue_.size() >= capacity_) {
