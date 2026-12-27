@@ -626,13 +626,13 @@ export class BotController extends DurableObject<Env> {
       const lastError = String(state.last_error ?? "");
       const ocoError = lastError.includes("Spot TP/SL OCO orders are terminal") ||
         lastError.includes("managed Spot TP/SL child order is missing");
-      const netQty = Number(this.accounting().net_qty);
-      const ocoRecovered = ocoError && pendingProtection === 0 && netQty <= 1e-10;
+      const netQty = decimalUnits(this.accounting().net_qty);
+      const ocoRecovered = ocoError && pendingProtection === 0 && netQty === 0n;
       const coverageRecovered = lastError.includes("no verified full-size TP/SL protection") &&
-        netQty > 1e-10 && !this.hasUnprotectedInventory();
+        netQty > 0n && !this.hasUnprotectedInventory();
       const coverageClosed = lastError.includes("no verified full-size TP/SL protection") &&
-        netQty <= 1e-10 && pendingProtection === 0;
-      const protectionsVerified = netQty <= 1e-10 || pendingProtection > 0;
+        netQty === 0n && pendingProtection === 0;
+      const protectionsVerified = netQty === 0n || pendingProtection > 0;
       if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered || coverageClosed) && active === 0) {
         this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
         this.log("reconciliation_cleared", "Exchange orders, fills and protection reconciled; bot remains stopped");
