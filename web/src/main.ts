@@ -249,7 +249,8 @@ function renderWorkspace(email: string) {
       notice.textContent="Demo strategy started. The engine waits for a closed-candle SMA signal; no simulated fills are used.";
       await checkStatus(); await loadBotData();
     } catch(error) {
-      notice.textContent=error instanceof Error?error.message:"Could not start Demo strategy.";
+      const reason=error instanceof Error?error.message:"Could not start Demo strategy.";
+      notice.textContent=reason === "demo_external_base_balance" ? "This market already has base-coin funds outside the bot ledger. Choose a symbol with zero base-coin balance or clear that Demo balance first; the bot will not mix manual and bot-owned assets." : reason === "demo_base_inventory_shortfall" ? "The exchange base-coin balance is below the bot ledger. Trading remains blocked; reconcile the exchange state and managed position before restarting." : reason;
       startButton.disabled=false;
     }
   });
