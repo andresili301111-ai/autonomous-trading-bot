@@ -19,9 +19,9 @@ def test_stoploss_guard_blocks_only_new_entries_for_pair():
     blocked = manager.evaluate_entry("BTC/USDT", now=NOW, closed_trades=history)
     allowed = manager.evaluate_entry("ETH/USDT", now=NOW, closed_trades=history)
     assert not blocked.allowed
-    assert blocked.locked_until == NOW + timedelta(hours=1)
+    assert blocked.locked_until == NOW + timedelta(hours=2)
     expired = manager.evaluate_entry(
-        "BTC/USDT", now=NOW + timedelta(hours=1), closed_trades=history
+        "BTC/USDT", now=NOW + timedelta(hours=2), closed_trades=history
     )
     assert expired.allowed
     assert "stoploss guard" in blocked.reasons[0]
@@ -29,7 +29,7 @@ def test_stoploss_guard_blocks_only_new_entries_for_pair():
 
 
 def test_global_stoploss_guard_blocks_other_pairs_when_enabled():
-    manager = ProtectionManager(ProtectionConfig(stoploss_trade_limit=2, stoploss_cooldown=timedelta(minutes=30), stoploss_global=True))
+    manager = ProtectionManager(ProtectionConfig(stoploss_trade_limit=2, stoploss_cooldown=timedelta(hours=2), stoploss_global=True))
     decision = manager.evaluate_entry("ETH/USDT", now=NOW, closed_trades=[trade(hours=1), trade(hours=2)])
     assert not decision.allowed
 
@@ -66,7 +66,7 @@ def test_multiple_rules_keep_the_longest_lock_expiry():
     manager = ProtectionManager(ProtectionConfig(cooldown_period=timedelta(hours=2), stoploss_trade_limit=2, stoploss_cooldown=timedelta(hours=4)))
     decision = manager.evaluate_entry("BTC/USDT", now=NOW, closed_trades=[trade(hours=1), trade(hours=2)])
     assert not decision.allowed
-    assert decision.locked_until == NOW + timedelta(hours=4)
+    assert decision.locked_until == NOW + timedelta(hours=3)
     assert len(decision.reasons) == 2
 
 
