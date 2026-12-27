@@ -265,6 +265,11 @@ class IntradayBacktestEngine:
             position = None
 
         for index, bar in enumerate(bars_15m):
+            while (
+                h1_cursor < len(bars_1h)
+                and bars_1h[h1_cursor].timestamp <= bar.timestamp
+            ):
+                h1_cursor += 1
             bar_day = bar.timestamp.astimezone(timezone.utc).date()
             if current_day != bar_day:
                 current_day = bar_day
