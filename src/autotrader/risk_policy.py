@@ -83,6 +83,18 @@ class AccountRiskSnapshot:
             raise ValueError("peak_equity cannot be below current equity")
         if self.current_instrument_exposure > self.gross_exposure:
             raise ValueError("current instrument exposure cannot exceed gross portfolio exposure")
+        # This risk policy's notional model is mark * quantity * multiplier.
+        # Reject inconsistent account snapshots rather than allowing understated
+        # position exposure to bypass order and portfolio caps.
+        expected_exposure = (
+            self.current_instrument_quantity * self.mark_price * self.contract_multiplier
+        )
+        if self.current_instrument_exposure != expected_exposure:
+            raise ValueError(
+                "current instrument exposure must equal quantity * mark price * contract multiplier"
+            )
+        if self.current_instrument_quantity > ZERO and self.open_positions < 1:
+            raise ValueError("a non-zero current instrument quantity requires an open position")
         if not isinstance(self.trading_enabled, bool) or not isinstance(self.emergency_stop, bool):
             raise TypeError("trading_enabled and emergency_stop must be booleans")
         for name in ("market_data_at", "account_state_at"):
