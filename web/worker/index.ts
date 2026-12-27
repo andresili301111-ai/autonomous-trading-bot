@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders, hasProtectionShortfall } from "./order_safety.ts";
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable } from "./demo_capabilities.ts";
-import { hasUnmanagedBaseBalance } from "./demo_capabilities.ts";
 import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
 import { sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
@@ -591,9 +590,6 @@ export class BotController extends DurableObject<Env> {
       const baseCoin = String(instrument.baseCoin ?? symbol.slice(0, -4));
       const exchangeBaseUnits = decimalUnits((walletCoins.find((coin:any) => coin.coin === baseCoin) ?? {}).walletBalance ?? "0");
       const managedBaseUnits = decimalUnits(this.accounting().net_qty);
-      if (hasUnmanagedBaseBalance(exchangeBaseUnits, managedBaseUnits)) {
-        throw new Error("demo_external_base_balance");
-      }
       if (hasBaseInventoryShortfall(exchangeBaseUnits, managedBaseUnits)) {
         throw new Error("demo_base_inventory_shortfall");
       }
@@ -904,8 +900,9 @@ export class BotController extends DurableObject<Env> {
       const freshLockedUnits = decimalUnits(freshQuoteRow.locked ?? "0");
       const freshAvailableQuoteUnits = freshQuoteBalanceUnits > freshLockedUnits ? freshQuoteBalanceUnits - freshLockedUnits : 0n;
       const freshEquityUnits = decimalUnits(freshAccount.totalEquity ?? "0");
-      if (freshBaseUnits > 0n) {
-        this.hold("A Spot base-asset balance appeared outside the bot before order submission");
+      const managedBaseUnits = decimalUnits(this.accounting().net_qty);
+      if (hasBaseInventoryShortfall(freshBaseUnits, managedBaseUnits)) {
+        this.hold("Exchange Spot base balance is below bot-owned inventory; manual reconciliation required");
         return;
       }
       if (freshEquityUnits <= 0n) {
