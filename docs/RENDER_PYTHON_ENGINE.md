@@ -9,6 +9,8 @@
 - Bybit Demo credentials are read from environment variables only; they are never written to the database or logs.
 - Live mode is rejected by configuration. No order-placement endpoint is exposed by this runtime increment.
 
+This increment is the persistent host and recovery foundation, not yet a per-bot strategy supervisor. It does not instantiate TradingPipeline or launch a configured strategy loop, and it does not yet load bot configurations from the website. Those integrations must be completed before the service can operate a strategy autonomously.
+
 ## Critical safety behavior
 
 The existing CCXT reconciliation contract explicitly reports complete=false and history_complete=false: bounded recent fills and current positions do not prove complete historical execution coverage. This runtime preserves that contract. It records the venue snapshot, enters SAFETY_HOLD, and keeps trading_enabled=false. It does not resume a strategy or submit an order after a restart. This is intentional until venue-specific cursor pagination, unresolved-order matching, fill deduplication, and a complete Bybit Demo restart test prove that no execution was missed.
