@@ -805,7 +805,6 @@ export class BotController extends DurableObject<Env> {
     const minQtyRaw = String(lot.basePrecision ?? lot.qtyStep ?? "0");
     const minQtyUnits = decimalUnits(minQtyRaw);
     const minNotionalUnits = decimalUnits(lot.minOrderAmt ?? "0");
-    const markUnits = decimalUnits(markRaw);
     const materialExternalBase = hasMaterialExternalBaseInventory(
       totalBaseUnits, botQtyUnits, minQtyUnits, minNotionalUnits, markUnits
     );
