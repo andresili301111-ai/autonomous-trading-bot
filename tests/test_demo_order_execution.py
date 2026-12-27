@@ -15,6 +15,7 @@ from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter, DemoOrderSn
 from autotrader.execution.errors import DefinitiveDemoOrderRejection, OrderNotSubmitted
 from autotrader.execution.coordinator import ExecutionCoordinator
 from autotrader.execution.lifecycle import DemoOrderLifecycle
+from autotrader.persistence.models import FillRecord, PositionRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
 
 
@@ -40,6 +41,11 @@ class FakeExchange:
 
     def enable_demo_trading(self, enabled):
         self.switched.append(enabled)
+
+    def feature_value(self, symbol, method, feature):
+        if method == "createOrder" and feature == "stopLoss":
+            return {"triggerPriceType": {"last": True}}
+        return None
 
     def set_sandbox_mode(self, enabled):
         self.switched.append(enabled)
@@ -145,6 +151,7 @@ def make_proposal(**changes):
         "model_id": "unit-test",
         "feature_timestamp": datetime.now(timezone.utc),
         "rationale": "test order",
+        "stop_loss_price": Decimal(90),
     }
     values.update(changes)
     return SignalProposal(**values)
@@ -177,6 +184,7 @@ async def test_demo_adapter_submits_market_order_with_decimal_safe_precision():
     assert amount == "0.1000"
     assert price is None
     assert params["clientOrderId"]
+    assert params["stopLoss"] == {"triggerPrice": "90.00", "type": "market"}
     assert len(params["clientOrderId"]) == 32
     await market.close()
 
@@ -527,3 +535,74 @@ async def test_durable_demo_lifecycle_can_be_wired_directly_into_trading_pipelin
     assert store.list_orders(venue="binance")[0].status == "open"
     bus.close()
     store.close()
+
+
+
+def test_all_persisted_financial_decimals_round_trip_exactly_on_sqlite(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'exact-decimals.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+
+    fill = FillRecord(
+        id="fill-precision",
+        venue="bybit",
+        venue_fill_id="venue-fill-precision",
+        order_id="order-precision",
+        instrument_id="BTC/USDT",
+        quantity=Decimal("0.0000000137"),
+        price=Decimal("12345.67890123456789"),
+        fee=Decimal("0.0000000137"),
+        occurred_at=now,
+    )
+    assert store.record_fill(fill) is True
+    persisted_fill = store.list_fills()[0]
+    assert persisted_fill.quantity == Decimal("0.0000000137")
+    assert persisted_fill.price == Decimal("12345.67890123456789")
+    assert persisted_fill.fee == Decimal("0.0000000137")
+
+    position = PositionRecord(
+        id="position-precision",
+        venue="bybit",
+        account_id="demo-account",
+        instrument_id="BTC/USDT",
+        market_type="spot",
+        side="long",
+        quantity=Decimal("0.0000000137"),
+        entry_price=Decimal("12345.67890123456789"),
+        mark_price=Decimal("12345.67890123456789"),
+        leverage=Decimal("1.0001"),
+    )
+    store.upsert_position(position)
+    persisted_position = store.list_positions()[0]
+    assert persisted_position.quantity == Decimal("0.0000000137")
+    assert persisted_position.entry_price == Decimal("12345.67890123456789")
+    assert persisted_position.mark_price == Decimal("12345.67890123456789")
+    assert persisted_position.leverage == Decimal("1.0001")
+    store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_new_long_exposure_requires_attached_stop_loss_support():
+    exchange = FakeExchange()
+    exchange.feature_value = lambda symbol, method, feature: None
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    with pytest.raises(OrderNotSubmitted, match="NotImplementedError"):
+        await CCXTDemoExecutionAdapter(market).submit(make_authorization())
+    assert exchange.created == []
+
+
+@pytest.mark.asyncio
+async def test_new_long_exposure_without_stop_loss_is_rejected_before_submission():
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    authorization = make_authorization(stop_loss_price=None)
+    with pytest.raises(OrderNotSubmitted, match="ValueError"):
+        await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert exchange.created == []
