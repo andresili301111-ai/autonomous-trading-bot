@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -233,7 +233,6 @@ class MarketUniverseScanner:
                     or ask_depth < filters.min_orderbook_depth_quote
                 ):
                     continue
-                from dataclasses import replace
                 filtered.append(replace(
                     item, bid_depth_quote=bid_depth, ask_depth_quote=ask_depth
                 ))
