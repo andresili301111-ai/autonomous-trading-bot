@@ -67,6 +67,7 @@ async def _smoke_one(venue: str, adapter_class, credentials, *, derivative: bool
     market_adapter = adapter_class(credentials=credentials)
     execution = None
     venue_order_id = None
+    client_order_id = None
     symbol = None
     try:
         markets = await market_adapter.fetch_markets()
@@ -140,6 +141,7 @@ async def _smoke_one(venue: str, adapter_class, credentials, *, derivative: bool
             "demo-integration-smoke-v1",
             reference_price=reference,
         )
+        client_order_id = authorization.proposal_id.hex
         execution = CCXTDemoExecutionAdapter(market_adapter)
         venue_order_id = await execution.submit(authorization)
         try:
@@ -159,11 +161,18 @@ async def _smoke_one(venue: str, adapter_class, credentials, *, derivative: bool
             f"recent_fills={len(fills)}"
         )
     finally:
-        if execution is not None and venue_order_id is not None and symbol is not None:
+        if execution is not None and symbol is not None:
             try:
-                current = await execution.fetch_order(venue_order_id, symbol)
-                if current.status not in {"canceled", "cancelled", "closed", "expired", "rejected"}:
-                    await execution.cancel_order(venue_order_id, symbol)
+                if venue_order_id is not None:
+                    current = await execution.fetch_order(venue_order_id, symbol)
+                    if current.status not in {"canceled", "cancelled", "closed", "expired", "rejected"}:
+                        await execution.cancel_order(venue_order_id, symbol)
+                elif client_order_id is not None:
+                    # Recover an accepted order if create_order timed out before returning its venue ID.
+                    open_orders = await market_adapter.exchange.fetch_open_orders(symbol)
+                    for order in open_orders:
+                        if str(order.get("clientOrderId") or order.get("client_order_id") or "") == client_order_id:
+                            await execution.cancel_order(str(order["id"]), symbol)
             except Exception:  # noqa: BLE001 - cleanup is best effort after an ambiguous outcome.
                 print(f"{venue} {market_adapter.market_type}: WARNING best-effort cancellation could not be confirmed")
         await market_adapter.close()
