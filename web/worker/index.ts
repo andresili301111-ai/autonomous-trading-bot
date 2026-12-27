@@ -8,6 +8,7 @@ interface Env {
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
   PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
   BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
+    assertCredentialsCanChange(): Promise<void>;
     start(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
     stop(): Promise<Record<string, unknown>>;
     status(): Promise<Record<string, unknown>>;
@@ -450,6 +451,10 @@ export class BotController extends DurableObject<Env> {
     if (state.reconciliation_hold === 1) throw new Error("Trading is held until the unresolved Demo order is reconciled");
     const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
     if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
+    const outstandingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids != '[]'")[0]?.count ?? 0;
+    if (state.symbol !== symbol && (Number(this.accounting().net_qty) > 1e-10 || outstandingProtection > 0)) {
+      throw new Error("Close the existing managed position and finish its TP/SL lifecycle before changing symbols");
+    }
     const rawNotional = String(config.order_notional_usdt ?? "10");
     if (!/^\d{1,3}(\.\d{1,2})?$/.test(rawNotional)) throw new Error("Demo order budget must be a decimal amount");
     const notional = Number(rawNotional);
