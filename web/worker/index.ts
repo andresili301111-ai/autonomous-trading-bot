@@ -270,14 +270,29 @@ async function handleDemoAccount(env: Env): Promise<Response> {
   try {
     const credentials = await loadStoredDemo(env);
     if (!credentials) return json({connected:false},404);
+
+    const refreshWarnings: {endpoint:string;reason:string}[] = [];
+    const optionalRead = async <T>(endpoint:string, request:Promise<T>, fallback:T): Promise<T> => {
+      try { return await request; }
+      catch (error) {
+        refreshWarnings.push({
+          endpoint,
+          reason:error instanceof Error ? error.message : "bybit_request_failed"
+        });
+        return fallback;
+      }
+    };
+    const emptyList: BybitEnvelope = {result:{list:[]}};
+    // The wallet is essential. Positions, order categories and permission metadata
+    // are supplementary and must not hide a successfully refreshed balance.
     const [wallet,positions,spotOrders,spotOcoOrders,spotTpslOrders,linearOrders,permissions] = await Promise.all([
       bybitGet(credentials,"/v5/account/wallet-balance",{accountType:"UNIFIED"}),
-      bybitGet(credentials,"/v5/position/list",{category:"linear",settleCoin:"USDT"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"spot",openOnly:"0",orderFilter:"Order",limit:"50"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"OcoOrder",limit:"50"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"tpslOrder",limit:"50"}),
-      bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",orderFilter:"Order",limit:"50"}),
-      readBybitPermissions(credentials)
+      optionalRead("linear_positions",bybitGet(credentials,"/v5/position/list",{category:"linear",settleCoin:"USDT"}),emptyList),
+      optionalRead("spot_orders",bybitGet(credentials,"/v5/order/realtime",{category:"spot",openOnly:"0",orderFilter:"Order",limit:"50"}),emptyList),
+      optionalRead("spot_oco_orders",bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"OcoOrder",limit:"50"}),emptyList),
+      optionalRead("spot_tpsl_orders",bybitGet(credentials,"/v5/order/realtime",{category:"spot",orderFilter:"tpslOrder",limit:"50"}),emptyList),
+      optionalRead("linear_orders",bybitGet(credentials,"/v5/order/realtime",{category:"linear",openOnly:"0",orderFilter:"Order",limit:"50"}),emptyList),
+      optionalRead("permissions",readBybitPermissions(credentials),{spotTrade:null,contractTrade:null,verified:false} as BybitPermissions)
     ]);
     const account = wallet.result?.list?.[0] ?? {};
     const coins = Array.isArray(account.coin) ? account.coin : [];
@@ -286,13 +301,15 @@ async function handleDemoAccount(env: Env): Promise<Response> {
     return json({
       connected:true,
       permissions,
+      refreshWarnings,
       account:{totalEquity:String(account.totalEquity ?? "0"),totalWalletBalance:String(account.totalWalletBalance ?? "0"),
         coins:coins.slice(0,30).map((coin:any)=>({coin:String(coin.coin ?? ""),walletBalance:String(coin.walletBalance ?? "0")}))},
       positions:positionsRows.slice(0,50).map((p:any)=>({symbol:String(p.symbol ?? ""),side:String(p.side ?? ""),size:String(p.size ?? "0"),unrealisedPnl:String(p.unrealisedPnl ?? "0")})),
       openOrders:orderRows.slice(0,50).map((o:any)=>({symbol:String(o.symbol ?? ""),side:String(o.side ?? ""),orderType:String(o.orderType ?? ""),qty:String(o.qty ?? "0"),price:String(o.price ?? "0"),orderStatus:String(o.orderStatus ?? "")}))
     });
-  } catch {
-    return json({error:"demo_account_read_failed"},502);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "demo_account_read_failed";
+    return json({error:"demo_account_read_failed",reason},502);
   }
 }
 
