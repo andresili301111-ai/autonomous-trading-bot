@@ -132,6 +132,15 @@ or venue-specific OCO failure. It is a research approximation, not a replica
 of Bybit Demo execution. Historical results must be produced from real,
 chronologically aligned 15m and 1h data before any strategy is promoted.
 
+## Running a historical Spot evaluation
+
+The manual GitHub Actions workflow named **Intraday Historical Backtest**
+downloads public Bybit Spot 15m and 1h candles (no API key), reads the current
+tick/lot/minimum-order filters, rejects candle gaps, and runs the Spot simulator.
+It supports BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT and DOGEUSDT over 90, 180 or 365
+days. The JSON report includes aggregate metrics and a separate breakdown for
+each strategy. The workflow is research-only and does not submit orders.
+
 ## Required acceptance gates before enabling execution
 
 1. Add a futures-capable, venue-specific contract model including linear and
