@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { isRunCurrent, withinNotionalCap, protectionCoversQuantity } from "./execution-guards.mjs";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -373,9 +374,7 @@ export class BotController extends DurableObject<Env> {
     this.log("safety_hold", message);
   }
   private isCurrentRun(generation: number): boolean {
-    const state = this.runtime();
-    return state.enabled === 1 && state.reconciliation_hold === 0 &&
-      state.run_generation === generation && state.status !== "stopping";
+    return isRunCurrent(this.runtime(), generation);
   }
   async status(): Promise<Record<string, unknown>> {
     await this.ready;
@@ -678,8 +677,7 @@ export class BotController extends DurableObject<Env> {
     if (!Number.isFinite(ask) || ask <= 0) throw new Error("Best ask is unavailable");
     const executableNotional = qtyNumber * ask;
     const configuredBudget = Number(state.order_notional);
-    if (!Number.isFinite(executableNotional) || !Number.isFinite(configuredBudget) ||
-        executableNotional > Math.min(25, configuredBudget) + 1e-8) {
+    if (!Number.isFinite(executableNotional) || !withinNotionalCap(qtyNumber, ask, configuredBudget, 25)) {
       this.log("strategy_hold", "Entry skipped because the live ask would exceed the approved USDT budget", {
         quantity, ask:String(ask), executable_notional_usdt:String(executableNotional), budget_usdt:String(configuredBudget)
       });
@@ -852,12 +850,11 @@ export class BotController extends DurableObject<Env> {
     }
     const instrument = market.result?.list?.[0];
     const step = Number(instrument?.lotSizeFilter?.basePrecision ?? 0);
-    const tolerance = Number.isFinite(step) && step > 0 ? step / 2 : Math.max(filledQty * 1e-8, 1e-12);
     const candidates = Array.from(all.values()).filter((item:any) => {
       const created = Number(item.createdTime ?? 0);
       const qty = Number(item.qty ?? 0);
-      return item.side === "Sell" && qty > 0 && Number.isFinite(created) &&
-        created >= parent.created_at - 10_000 && qty + tolerance >= filledQty;
+      return item.side === "Sell" && Number.isFinite(created) &&
+        created >= parent.created_at - 10_000 && protectionCoversQuantity(qty, filledQty, step);
     });
     const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
     const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
