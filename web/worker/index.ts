@@ -179,10 +179,6 @@ async function readBybitPermissions(credentials: DemoCredentials): Promise<Bybit
   const spotTrade = Array.isArray(permissions.Spot) && permissions.Spot.includes("SpotTrade");
   const contractTrade = Array.isArray(permissions.ContractTrade) && permissions.ContractTrade.includes("Order");
   if (!spotTrade && !contractTrade) throw new Error("bybit_api_trade_permission_missing");
-  const wallet = Array.isArray(permissions.Wallet) ? permissions.Wallet : [];
-  if (wallet.some((permission: unknown) => ["Withdraw", "AccountTransfer", "SubMemberTransfer"].includes(String(permission)))) {
-    throw new Error("bybit_api_key_has_asset_transfer_permissions");
-  }
   return { spotTrade, contractTrade };
 }
 
