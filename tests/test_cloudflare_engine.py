@@ -70,8 +70,8 @@ def test_explicit_demo_test_order_bypasses_only_the_sma_entry_condition():
     assert result["signal"] == "buy"
     assert result["allowed"] is True
     assert result["reason"] == "explicitly confirmed Demo test order; Spot risk limits passed"
-    assert Decimal(result["quote_notional"]) <= Decimal("10")
-    assert Decimal(result["stop_loss_price"]) < Decimal("100")
+    assert Decimal(result["quote_notional"]) <= Decimal(10)
+    assert Decimal(result["stop_loss_price"]) < Decimal(100)
     assert Decimal(result["take_profit_price"]) > Decimal("100")
 
 
