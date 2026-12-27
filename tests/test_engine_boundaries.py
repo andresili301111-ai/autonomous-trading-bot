@@ -676,3 +676,116 @@ def test_lifecycle_startup_cancellation_rolls_back_completed_hooks():
 
     asyncio.run(scenario())
     assert calls == ["start-a", "start-b", "stop-a"]
+
+
+def test_pipeline_halts_when_submission_task_is_cancelled_mid_request():
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class BlockingDemoAdapter:
+        account_mode = AccountMode.DEMO
+
+        def __init__(self):
+            self.entered = asyncio.Event()
+            self.submissions = 0
+
+        async def submit(self, authorization):
+            self.submissions += 1
+            self.entered.set()
+            await asyncio.Event().wait()
+            return "possibly-accepted-order"
+
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        adapter = BlockingDemoAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+        )
+        await pipeline.reconcile()
+        task = asyncio.create_task(pipeline.process_snapshot({"last": 100}, {"equity": "1000"}))
+        await adapter.entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert pipeline._reconciliation_required
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert adapter.submissions == 1
+
+        consumer = bus.consume()
+        emitted = [await anext(consumer) for _ in range(5)]
+        assert emitted[-1].event_type is EventType.ORDER_UNKNOWN
+        await consumer.aclose()
+        bus.close()
+
+    asyncio.run(scenario())
+
+
+def test_pipeline_halts_when_cancel_task_is_cancelled_mid_request():
+    from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class BlockingCancelAdapter:
+        account_mode = AccountMode.DEMO
+
+        def __init__(self):
+            self.entered = asyncio.Event()
+
+        async def submit(self, authorization):
+            return "demo-order"
+
+        async def cancel_order(self, venue_order_id, instrument_id):
+            self.entered.set()
+            await asyncio.Event().wait()
+
+        async def reconcile(self):
+            return {"complete": True, "history_complete": True,
+                    "open_orders": (), "positions": (), "recent_fills": ()}
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        adapter = BlockingCancelAdapter()
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(adapter),
+            events=bus,
+        )
+        await pipeline.reconcile()
+        task = asyncio.create_task(pipeline.cancel_order("demo-order", "BTC/USDT"))
+        await adapter.entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert pipeline._reconciliation_required
+        with pytest.raises(ReconciliationRequiredError, match="halted"):
+            await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+
+        consumer = bus.consume()
+        emitted = [await anext(consumer) for _ in range(3)]
+        assert emitted[-1].event_type is EventType.ORDER_CANCEL_UNKNOWN
+        await consumer.aclose()
+        bus.close()
+
+    asyncio.run(scenario())
