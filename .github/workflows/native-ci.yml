@@ -25,6 +25,8 @@ jobs:
       - name: Verify Python loads compiled C++ extension
         run: python -c "from autotrader.native import available, version; assert available(), 'C++ extension did not load'; print('Native core:', version())"
       - name: Run Python and native tests
+        env:
+          PYTHONPATH: cloudflare-engine/src
         run: python -m pytest -q
       - name: Benchmark native stream processor
         run: python benchmarks/native_stream_benchmark.py --events 10000
