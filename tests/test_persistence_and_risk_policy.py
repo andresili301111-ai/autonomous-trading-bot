@@ -408,3 +408,14 @@ def test_limit_buy_stop_loss_must_be_below_current_market_reference():
     decision = policy.evaluate(signal, snapshot(mark_price=Decimal(100)))
     assert not decision.allowed
     assert "current market reference" in decision.reason
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_event_store_rejects_non_finite_json_numbers(value, tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'invalid-json-number.db'}")
+    store.initialize()
+    event = EventEnvelope(EventType.SIGNAL_PROPOSED, "test", {"value": value})
+    with pytest.raises(ValueError, match="finite JSON numbers"):
+        store.append(event)
+    assert store.read_after() == []
+    store.close()
