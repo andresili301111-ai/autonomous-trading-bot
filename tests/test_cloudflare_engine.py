@@ -38,6 +38,7 @@ def payload(*, closes=None, now_ms=None, account_overrides=None):
             "min_qty": "0.00001",
             "min_notional": "5",
             "tick_size": "0.1",
+            "ask_price": "100",
         },
         "bars": bars,
         "account": account,
@@ -70,6 +71,25 @@ def test_bullish_cross_is_capped_and_includes_protective_stop():
     assert result["stop_loss_price"] == "98.0"
     assert result["take_profit_price"] == "104.0"
     assert result["risk_policy"] == "spot-demo-v1"
+
+
+def test_entry_sizing_uses_executable_ask_and_entry_relative_bracket():
+    data = bullish_payload()
+    data["market"]["ask_price"] = "100.1"
+    result = run(data)
+    assert result["allowed"] is True
+    assert Decimal(result["quote_notional"]) <= Decimal("10")
+    assert Decimal(result["execution_price"]) == Decimal("100.1")
+    assert Decimal(result["stop_loss_price"]) < Decimal("100.1")
+    assert Decimal(result["take_profit_price"]) > Decimal("100.1")
+
+
+def test_entry_is_rejected_when_ask_deviates_more_than_quarter_percent():
+    data = bullish_payload()
+    data["market"]["ask_price"] = "103.9"
+    result = run(data)
+    assert result["allowed"] is False
+    assert "0.25%" in result["reason"]
 
 
 def test_live_mode_is_rejected():
