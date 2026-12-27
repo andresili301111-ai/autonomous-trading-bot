@@ -141,6 +141,9 @@ def test_derivative_capability_snapshot_keeps_linear_and_inverse_separate():
 
 def test_failed_demo_setup_preserves_original_error_if_close_fails():
     class BrokenDemo:
+        def __init__(self, config):
+            self.config = config
+
         def enable_demo_trading(self, enabled):
             raise RuntimeError("demo setup failed")
 
