@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -27,6 +28,15 @@ def test_event_envelope_is_immutable_and_requires_aware_time() -> None:
         event.payload["price"] = 11
     with pytest.raises(ValueError, match="timezone"):
         EventEnvelope(EventType.MARKET_DATA, "unit-test", {}, occurred_at=datetime.now())
+
+
+def test_event_payload_is_deeply_immutable() -> None:
+    source = {"nested": {"items": [1, 2]}}
+    event = EventEnvelope(EventType.MARKET_DATA, "test", source)
+    source["nested"]["items"].append(3)
+    with pytest.raises(TypeError):
+        event.payload["nested"]["items"][0] = 9
+    assert event.payload["nested"]["items"] == (1, 2)
 
 
 def test_risk_gate_fails_closed_and_can_reduce_quantity() -> None:
@@ -127,8 +137,16 @@ def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
         async def submit(self, authorization):
             return "venue-demo-123"
 
+    class EventStore:
+        def __init__(self):
+            self.events = []
+        def append(self, event):
+            self.events.append(event)
+            return True
+
     async def scenario() -> None:
         bus = EventBus(maxsize=10)
+        store = EventStore()
         pipeline = TradingPipeline(
             strategy=Strategy(),
             risk_gate=IndependentRiskGate(
@@ -137,10 +155,12 @@ def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
             ),
             execution=ExecutionCoordinator(DemoAdapter()),
             events=bus,
+            event_store=store,
         )
         outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
         assert len(outcomes) == 1 and outcomes[0].approved
         assert outcomes[0].venue_order_id == "venue-demo-123"
+        assert len(store.events) == 3
         consumer = bus.consume()
         emitted = [await anext(consumer) for _ in range(3)]
         assert [event.event_type for event in emitted] == [
@@ -151,3 +171,16 @@ def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
         bus.close()
 
     asyncio.run(scenario())
+
+
+def test_partial_fills_do_not_clear_remaining_long_position() -> None:
+    class Fill:
+        symbol = "BTC/USDT"
+        side = Side.BUY
+        quantity = Decimal("0.1")
+
+    from autotrader.strategies import MovingAverageCross
+    strategy = MovingAverageCross("BTC/USDT")
+    strategy.on_fill(Fill())
+    strategy.on_fill(SimpleNamespace(symbol="BTC/USDT", side=Side.SELL, quantity=Decimal("0.04")))
+    assert strategy._position_quantity == Decimal("0.06")

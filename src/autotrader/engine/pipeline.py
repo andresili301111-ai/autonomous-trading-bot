@@ -8,7 +8,7 @@ from uuid import UUID
 
 from autotrader.engine.event_bus import EventBus
 from autotrader.engine.events import EventEnvelope, EventType
-from autotrader.engine.ports import StrategyPort
+from autotrader.engine.ports import EventStorePort, StrategyPort
 from autotrader.engine.risk_gate import IndependentRiskGate
 from autotrader.engine.signals import ExecutionAuthorization
 from autotrader.execution.coordinator import ExecutionCoordinator
@@ -24,21 +24,29 @@ class PipelineOutcome:
 
 
 class TradingPipeline:
-    """Coordinates components without allowing strategies to call adapters."""
+    """Coordinates strategy, mandatory risk gate, execution and durable events."""
 
     def __init__(self, *, strategy: StrategyPort, risk_gate: IndependentRiskGate,
-                 execution: ExecutionCoordinator, events: EventBus) -> None:
+                 execution: ExecutionCoordinator, events: EventBus,
+                 event_store: EventStorePort | None = None) -> None:
         self._strategy = strategy
         self._risk_gate = risk_gate
         self._execution = execution
         self._events = events
+        self._event_store = event_store
+
+    async def _publish(self, event: EventEnvelope) -> None:
+        # Persist before exposing the event or proceeding to a subsequent side effect.
+        if self._event_store is not None:
+            self._event_store.append(event)
+        await self._events.publish(event)
 
     async def process_snapshot(self, market_snapshot: Mapping[str, object],
                                risk_snapshot: Mapping[str, object]) -> Sequence[PipelineOutcome]:
         proposals = await self._strategy.propose(market_snapshot)
         outcomes: list[PipelineOutcome] = []
         for proposal in proposals:
-            await self._events.publish(EventEnvelope(
+            await self._publish(EventEnvelope(
                 EventType.SIGNAL_PROPOSED, "strategy",
                 {"proposal_id": str(proposal.proposal_id), "instrument_id": proposal.instrument_id,
                  "side": proposal.side.value, "quantity": str(proposal.proposed_quantity),
@@ -46,7 +54,7 @@ class TradingPipeline:
             ))
             decision = self._risk_gate.authorize(proposal, risk_snapshot)
             if not decision.approved or decision.authorization is None:
-                await self._events.publish(EventEnvelope(
+                await self._publish(EventEnvelope(
                     EventType.RISK_REJECTED, "risk",
                     {"proposal_id": str(proposal.proposal_id), "reason": decision.reason},
                     causation_id=proposal.proposal_id, instrument_id=proposal.instrument_id,
@@ -55,7 +63,7 @@ class TradingPipeline:
                 continue
 
             authorization: ExecutionAuthorization = decision.authorization
-            await self._events.publish(EventEnvelope(
+            await self._publish(EventEnvelope(
                 EventType.RISK_APPROVED, "risk",
                 {"proposal_id": str(proposal.proposal_id),
                  "authorization_id": str(authorization.authorization_id),
@@ -65,7 +73,7 @@ class TradingPipeline:
             try:
                 venue_order_id = await self._execution.submit(authorization)
             except Exception as error:
-                await self._events.publish(EventEnvelope(
+                await self._publish(EventEnvelope(
                     EventType.ORDER_UNKNOWN, "execution",
                     {"proposal_id": str(proposal.proposal_id),
                      "error_type": type(error).__name__, "reconciliation_required": True},
@@ -73,7 +81,7 @@ class TradingPipeline:
                     instrument_id=proposal.instrument_id,
                 ))
                 raise
-            await self._events.publish(EventEnvelope(
+            await self._publish(EventEnvelope(
                 EventType.ORDER_ACKNOWLEDGED, "execution",
                 {"proposal_id": str(proposal.proposal_id), "venue_order_id": venue_order_id},
                 causation_id=authorization.authorization_id,

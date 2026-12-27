@@ -13,8 +13,8 @@ ONE = Decimal(1)
 
 
 def _positive(name: str, value: Decimal) -> None:
-    if not value.is_finite() or value <= ZERO:
-        raise ValueError(f"{name} must be finite and positive")
+    if not isinstance(value, Decimal) or not value.is_finite() or value <= ZERO:
+        raise ValueError(f"{name} must be a finite positive Decimal")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +35,8 @@ class PortfolioRiskLimits:
             _positive(name, getattr(self, name))
         for name in ("max_daily_loss_fraction", "max_drawdown_fraction", "max_position_risk_fraction", "max_order_equity_fraction"):
             value = getattr(self, name)
-            if not value.is_finite() or not ZERO < value < ONE:
-                raise ValueError(f"{name} must be between zero and one")
+            if not isinstance(value, Decimal) or not value.is_finite() or not ZERO < value < ONE:
+                raise ValueError(f"{name} must be a Decimal between zero and one")
         if self.max_open_positions < 1 or self.max_market_data_age_seconds < 1:
             raise ValueError("position and market-data limits must be positive")
 
@@ -55,6 +55,7 @@ class AccountRiskSnapshot:
     mark_price: Decimal
     contract_multiplier: Decimal
     market_data_at: datetime
+    stop_loss_price: Decimal | None = None
     account_mode: str = "demo"
     trading_enabled: bool = True
     emergency_stop: bool = False
@@ -64,8 +65,12 @@ class AccountRiskSnapshot:
             _positive(name, getattr(self, name))
         for name in ("gross_exposure", "current_instrument_exposure", "current_instrument_quantity"):
             value = getattr(self, name)
-            if not value.is_finite() or value < ZERO:
-                raise ValueError(f"{name} must be finite and non-negative")
+            if not isinstance(value, Decimal) or not value.is_finite() or value < ZERO:
+                raise ValueError(f"{name} must be a finite non-negative Decimal")
+        if self.stop_loss_price is not None and (
+            not isinstance(self.stop_loss_price, Decimal) or not self.stop_loss_price.is_finite() or self.stop_loss_price <= ZERO
+        ):
+            raise ValueError("stop_loss_price must be a finite positive Decimal")
         if self.open_positions < 0:
             raise ValueError("open_positions cannot be negative")
         if self.market_data_at.tzinfo is None or self.market_data_at.utcoffset() is None:
@@ -82,6 +87,7 @@ class PolicyDecision:
 
 class PortfolioRiskPolicy:
     """No ML-controlled input can relax these operator-owned limits."""
+
     def __init__(self, limits: PortfolioRiskLimits, *, version: str = "risk-v1") -> None:
         if not version.strip():
             raise ValueError("policy version is required")
@@ -90,6 +96,10 @@ class PortfolioRiskPolicy:
 
     def evaluate(self, proposal: SignalProposal, snapshot: AccountRiskSnapshot) -> PolicyDecision:
         reject = lambda reason: PolicyDecision(False, ZERO, reason, self.version)
+        if not isinstance(snapshot, AccountRiskSnapshot):
+            return reject("invalid or missing account risk snapshot")
+        if not isinstance(proposal.side, Side):
+            return reject("invalid proposal side")
         if snapshot.account_mode != "demo":
             return reject("non-Demo account mode rejected")
         if snapshot.emergency_stop:
@@ -99,8 +109,6 @@ class PortfolioRiskPolicy:
         age = (datetime.now(timezone.utc) - snapshot.market_data_at).total_seconds()
         if age < -1 or age > self.limits.max_market_data_age_seconds:
             return reject("market data is stale or timestamp is in the future")
-        if snapshot.equity <= ZERO:
-            return reject("account equity is not positive")
         daily_loss = max(ZERO, (snapshot.daily_start_equity - snapshot.equity) / snapshot.daily_start_equity)
         drawdown = max(ZERO, (snapshot.peak_equity - snapshot.equity) / snapshot.peak_equity)
         if daily_loss >= self.limits.max_daily_loss_fraction or drawdown >= self.limits.max_drawdown_fraction:
@@ -115,6 +123,10 @@ class PortfolioRiskPolicy:
             return PolicyDecision(True, proposal.proposed_quantity, "position reduction approved", self.version)
         if snapshot.open_positions >= self.limits.max_open_positions and snapshot.current_instrument_quantity == ZERO:
             return reject("maximum open positions reached")
+        if snapshot.stop_loss_price is None:
+            return reject("a validated stop-loss price is required for new long exposure")
+        if snapshot.stop_loss_price >= snapshot.mark_price:
+            return reject("long stop-loss must be below current mark price")
         unit_notional = snapshot.mark_price * snapshot.contract_multiplier
         requested_notional = proposal.proposed_quantity * unit_notional
         if requested_notional > self.limits.max_order_notional:
@@ -126,7 +138,10 @@ class PortfolioRiskPolicy:
             return reject("maximum position notional exceeded")
         if snapshot.gross_exposure + requested_notional > self.limits.max_total_exposure:
             return reject("maximum portfolio exposure exceeded")
-        required_margin = requested_notional / self.limits.max_leverage
+        stop_risk = proposal.proposed_quantity * (snapshot.mark_price - snapshot.stop_loss_price) * snapshot.contract_multiplier
+        if stop_risk > snapshot.equity * self.limits.max_position_risk_fraction:
+            return reject("position stop-loss risk exceeds equity risk cap")
+        required_margin = requested_notional / snapshot.leverage
         if required_margin > snapshot.available_margin:
-            return reject("insufficient available margin under leverage cap")
+            return reject("insufficient available margin at current account leverage")
         return PolicyDecision(True, proposal.proposed_quantity, "all independent risk checks passed", self.version)

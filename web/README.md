@@ -1,31 +1,31 @@
 # Autonomous Trading Bot — Private PWA
 
-An isolated web application; it does not replace or modify the Python research core.
+The PWA is a protected presentation shell. It is not connected to the Python trading engine and cannot submit exchange orders.
 
 ## Local development
 
-Run npm install, then npm run dev. The production gateway intentionally denies all requests without a valid Cloudflare Access JWT. Do not add a production bypass or demo authentication.
+Run `npm install`, then `npm run dev`.
 
-## Cloudflare deployment prerequisites
+## Production authentication
 
-1. Create a Cloudflare Access self-hosted application for the exact PWA hostname.
-2. Add one Allow policy containing only the owner's verified email. Do not add Everyone, wildcard email domains, or public bypass policies.
-3. Require MFA in the Access authentication policy.
-4. Copy the Access application's AUD tag.
-5. Set Worker variables ACCESS_TEAM_DOMAIN, ACCESS_AUD, and OWNER_EMAIL. The Worker independently validates JWT signature, issuer, audience, and exact owner email.
-6. Add GitHub Actions repository secrets CLOUDFLARE_API_TOKEN and ATB_OWNER_EMAIL. The account ID, Access issuer and application AUD are already bound in the Worker config; the owner email is injected as a Worker secret during production deployment.
-7. Merge the reviewed PR to main only when ready; the main-branch workflow builds and deploys the Worker. For local deployment, use npm run deploy after configuring the Worker secret separately.
-7. Verify an unauthenticated request gets 401, the owner can sign in, and a different authenticated email gets 401.
-8. Keep the Worker and Access app on the same hostname; do not expose an alternate static-assets hostname.
+The Worker implements password-based authentication. Configure these Cloudflare resources before exposing the hostname:
 
-## Security model
+1. Create the D1 database binding named `AUTH_DB` and apply the SQL schema declared in the Worker configuration.
+2. Set the encrypted Worker secret `APP_ACCESS_PASSWORD` to a password of at least 16 characters.
+3. Set `OWNER_EMAIL` to the intended account label. It is displayed in the workspace; it is not an identity verification mechanism.
+4. Configure the hostname so this Worker is the only origin. Do not expose a second static-assets hostname.
+5. If Cloudflare Access is enabled at the edge, keep its allow policy restricted to the owner and require MFA. Edge Access is an additional layer; it is not validated by this Worker.
 
-- Cloudflare Access is the edge identity gate; the Worker repeats JWT validation as defense in depth.
-- No public CORS policy; only GET and HEAD are accepted until authenticated backend routes are designed.
-- No exchange credentials or trading controls are present in this frontend.
-- HTML, scripts, styles and API responses are served only after successful owner JWT verification.
-- Responses are private/no-store; the service worker is network-only and clears Cache Storage.
-- The UI displays unavailable states instead of invented portfolio, market, risk or execution values.
-- The PWA is a presentation shell, not connected to the Python engine and cannot place orders.
+The GitHub Actions workflow deploys on pushes to `main` when the required Cloudflare secrets are present. Verify the deployed Worker with unauthenticated, invalid-password, valid-password, rate-limit, session-expiry, and logout checks.
 
-Do not commit real email addresses, Access AUD tags, API keys, or secrets. Configure them in Cloudflare. Production is not private until the Access allow policy and Worker variables are configured and tested.
+## Security model and current limitations
+
+- Login accepts same-origin JSON POST requests only and limits request size.
+- Sessions use signed HMAC cookies with HttpOnly, Secure and SameSite=Strict attributes.
+- The Worker checks the session on every API request and rate-limits failed login attempts in D1.
+- The UI displays unavailable states rather than fabricated market, account, risk, or execution values.
+- No exchange credentials or order-execution controls are present in browser code.
+- The health endpoint currently reports the gateway only. It must not be interpreted as proof that a Python engine, Demo exchange, or execution service is online.
+- Trading controls are disabled until a separately authenticated engine API is implemented and integrated.
+
+Never commit passwords, API keys, session secrets, or private credentials.

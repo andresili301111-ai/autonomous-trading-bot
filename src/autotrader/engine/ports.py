@@ -32,4 +32,5 @@ class DemoExecutionPort(Protocol):
 
 @runtime_checkable
 class EventStorePort(Protocol):
-    async def append(self, event: EventEnvelope) -> None: ...
+    """Synchronous contract matching the SQLAlchemy store's transaction boundary."""
+    def append(self, event: EventEnvelope) -> bool: ...
