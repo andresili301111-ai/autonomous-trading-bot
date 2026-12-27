@@ -23,15 +23,17 @@ The PWA asks for the Bybit Demo API key and secret over same-origin HTTPS. The
 Worker verifies the key using `GET /v5/user/query-api` and `GET
 /v5/account/wallet-balance` on `https://api-demo.bybit.com` before encrypting and
 storing it. A read-only key or a key with no Spot/Contract order permission is
-rejected. Keys with Wallet permissions for withdrawals or account/subaccount
-transfers are also rejected. Account refresh reads wallet balance, linear USDT
+rejected. Additional Wallet permissions do not prevent connection because this Worker is
+scoped to the Bybit Demo API host and does not expose transfer or withdrawal
+operations. Account refresh reads wallet balance, linear USDT
 positions, and open Spot/linear orders.
 
-Use a dedicated Bybit Demo key with account read access and only the Spot and/or
-ContractTrade order permissions needed for the planned test. Do not grant Wallet
-transfer, subaccount-transfer, withdrawal, conversion, or asset-management
-permissions. The Worker still has no order placement, amendment, cancellation,
-transfer, or withdrawal route; checking trade permission does not execute trades.
+Use only a key created inside Bybit Demo Trading, never a Live API key. The key
+may report additional permissions, but this application does not implement or
+call transfer, withdrawal, conversion, or asset-management endpoints. All
+exchange requests use `https://api-demo.bybit.com`. The Worker still has no order
+placement, amendment, or cancellation route; checking trade permission does not
+execute trades.
 
 The PWA reports the exchange as connected only after authenticated Demo account
 and permission checks succeed. The Python Engine is not hosted or connected to the
