@@ -991,10 +991,14 @@ export class BotController extends DurableObject<Env> {
     });
     const stopPrice = decimalUnits(parent.stop_loss ?? venueOrder.stopLoss ?? "0");
     const takePrice = decimalUnits(parent.take_profit ?? venueOrder.takeProfit ?? "0");
+    const matchesDecimal = (actual: unknown, expected: bigint): boolean => {
+      if (actual == null || actual === "") return false;
+      try { return decimalUnits(actual) === expected; } catch { return false; }
+    };
     const stopCandidates = candidates.filter((item:any) =>
-      decimalUnits(item.triggerPrice ?? item.stopLoss ?? "0") === stopPrice);
+      matchesDecimal(item.triggerPrice, stopPrice) || matchesDecimal(item.stopLoss, stopPrice));
     const takeCandidates = candidates.filter((item:any) =>
-      decimalUnits(item.triggerPrice ?? item.takeProfit ?? "0") === takePrice);
+      matchesDecimal(item.triggerPrice, takePrice) || matchesDecimal(item.takeProfit, takePrice));
     const ids = Array.from(new Set([...stopCandidates, ...takeCandidates]
       .map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
     const stopQty = stopCandidates.reduce((maximum:bigint,item:any) => {
@@ -1016,11 +1020,19 @@ export class BotController extends DurableObject<Env> {
       this.hold("Bybit accepted the Spot entry but full-size attached TP/SL OCO protection could not be verified");
     }
   }
+  private latestFilledBuyOrder(): BotOrderRow | undefined {
+    const rows = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' ORDER BY created_at DESC");
+    for (const row of rows) {
+      try { if (decimalUnits(row.filled_quantity ?? "0") > 0n) return row; }
+      catch { return row; }
+    }
+    return undefined;
+  }
   private hasUnprotectedInventory(): boolean {
     let netQty: bigint;
     try { netQty = decimalUnits(this.accounting().net_qty); } catch { return true; }
     if (netQty <= 0n) return false;
-    const latest = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND filled_quantity!='0' ORDER BY created_at DESC LIMIT 1")[0];
+    const latest = this.latestFilledBuyOrder();
     if (!latest) return true;
     try {
       const ids = JSON.parse(latest.protection_order_ids || "[]") as string[];
@@ -1031,7 +1043,7 @@ export class BotController extends DurableObject<Env> {
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
     if (decimalUnits(this.accounting().net_qty) > 0n) {
-      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND filled_quantity!='0' ORDER BY created_at DESC LIMIT 1")[0];
+      const latestEntry = this.latestFilledBuyOrder();
       if (latestEntry && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]" ||
           decimalUnits(latestEntry.protection_qty ?? "0") < decimalUnits(this.accounting().net_qty))) {
         await this.ensureProtectionOrders(credentials, latestEntry, {
