@@ -160,7 +160,8 @@ def test_execution_authorization_carries_the_proposal_stop_loss():
 
 
 def test_risk_policy_uses_signal_stop_loss_not_unrelated_account_snapshot_data():
-    policy = PortfolioRiskPolicy(PortfolioRiskLimits())
+    limits = PortfolioRiskLimits(max_position_risk_fraction=Decimal("0.00000001"))
+    policy = PortfolioRiskPolicy(limits)
     decision = policy.evaluate(
         proposal(stop_loss_price=Decimal(49999)),
         snapshot(),
