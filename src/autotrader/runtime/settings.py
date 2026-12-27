@@ -4,6 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 
+from dotenv import load_dotenv
+
+# Load host-local secrets without overriding variables provided by the host.
+load_dotenv(override=False)
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeSettings:
