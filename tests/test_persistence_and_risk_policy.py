@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
 
 from autotrader.contracts import Side
 from autotrader.engine.events import EventEnvelope, EventType
@@ -9,7 +8,7 @@ from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.risk_policy import AccountRiskSnapshot, PortfolioRiskLimits, PortfolioRiskPolicy
 
 
-def proposal(side=Side.BUY, qty="0.01"):
+def proposal(side=Side.BUY, qty="0.001"):
     return SignalProposal("BTC/USDT", side, Decimal(qty), Decimal("0.8"), "candidate-1",
                           datetime.now(timezone.utc), "test proposal")
 
