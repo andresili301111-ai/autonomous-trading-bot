@@ -9,17 +9,18 @@ execute_process(
   RESULT_VARIABLE pybind11_cmake_result
 )
 if(NOT "${pybind11_cmake_result}" STREQUAL "0")
-  message(FATAL_ERROR
-    "Could not locate pybind11's CMake package directory: ${pybind11_cmake_result}"
-  )
+  message(FATAL_ERROR "Could not locate pybind11 CMake package directory")
 endif()
 find_package(pybind11 CONFIG REQUIRED)
 
 pybind11_add_module(_native src/bindings.cpp)
+target_include_directories(_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(_native PRIVATE cxx_std_17)
 set_target_properties(_native PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../src/autotrader"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../src/autotrader"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
 )
 if(MSVC)
   target_compile_options(_native PRIVATE /W4 /WX)
