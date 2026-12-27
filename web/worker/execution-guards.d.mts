@@ -6,3 +6,11 @@ export function isRunCurrent(state: {
 } | null | undefined, generation: number): boolean;
 export function withinNotionalCap(quantity: number, price: number, budget: number, hardCap?: number): boolean;
 export function protectionCoversQuantity(childQuantity: number, filledQuantity: number, quantityStep: number): boolean;
+
+export function canBeginStart(state: {
+  enabled?: number;
+  status?: string;
+  reconciliation_hold?: number;
+  run_generation?: number;
+} | null | undefined, observedGeneration: number): boolean;
+export function canChangeSymbol(currentSymbol: string, nextSymbol: string, botQuantity: number, openProtectionCount: number): boolean;
