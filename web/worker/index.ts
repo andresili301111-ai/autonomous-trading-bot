@@ -1,3 +1,4 @@
+import { isTelegramOwnerPrivateMessage } from "./telegram_auth.ts";
 import { DurableObject } from "cloudflare:workers";
 import { hasForeignProtectionOrders, hasProtectionShortfall, orderFailureDisposition } from "./order_safety.ts";
 import { hasSpotTradePermission, isDemoPermissionLookupUnavailable, hasBaseInventoryShortfall, hasMaterialExternalBaseInventory } from "./demo_capabilities.ts";
@@ -1469,11 +1470,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   let update: any;
   try { update = JSON.parse(raw || "{}"); } catch { return json({error:"invalid_json"},400); }
   const message = update?.message;
-  const sender = message?.from;
-  const chat = message?.chat;
-  if (!sender || !chat || chat.type !== "private" ||
-      String(sender.id) !== env.TELEGRAM_ALLOWED_USER_ID ||
-      String(chat.id) !== env.TELEGRAM_ALLOWED_USER_ID ||
+  if (!isTelegramOwnerPrivateMessage(message,env.TELEGRAM_ALLOWED_USER_ID) ||
       typeof message.text !== "string") {
     // Unknown users and group messages receive no response and no account information.
     return json({ok:true});
