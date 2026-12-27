@@ -1457,6 +1457,58 @@ function telegramMoney(value: unknown, digits = 4): string {
   const number = Number(value);
   return Number.isFinite(number) ? number.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:digits}) : "—";
 }
+async function syncTelegramMenu(env: Env, chatId: number): Promise<Record<string, unknown>> {
+      const commands = [
+        {command:"start",description:"Главное меню и команды"},
+        {command:"help",description:"Полный список команд"},
+        {command:"status",description:"Состояние бота и движка"},
+        {command:"activity",description:"Последняя активность и циклы"},
+        {command:"connect",description:"Безопасное подключение Bybit Demo"},
+        {command:"disconnect",description:"Отключить биржевой аккаунт"},
+        {command:"balance",description:"Баланс и активы аккаунта"},
+        {command:"positions",description:"Открытые позиции и экспозиция"},
+        {command:"orders",description:"Активные биржевые ордера"},
+        {command:"pnl",description:"Прибыль, убыток и комиссии"},
+        {command:"report",description:"Полный финансовый отчёт"},
+        {command:"trades",description:"Последние исполнения и сделки"},
+        {command:"risk",description:"Риск-контроль и блокировки"},
+        {command:"engine",description:"Состояние Python-движка"},
+        {command:"settings",description:"Параметры стратегии"},
+        {command:"startbot",description:"Запустить Demo-стратегию"},
+        {command:"pause",description:"Пауза новых входов"},
+        {command:"stop",description:"Штатная остановка бота"},
+        {command:"kill",description:"Аварийная остановка входов"},
+        {command:"reconcile",description:"Сверить ордера и позиции"},
+        {command:"journal",description:"Подробный журнал событий"}
+      ];
+  await telegramCall(env,"deleteMyCommands",{});
+  await telegramCall(env,"deleteMyCommands",{scope:{type:"chat",chat_id:chatId}});
+  await telegramCall(env,"setMyCommands",{commands});
+  await telegramCall(env,"setMyCommands",{commands,scope:{type:"chat",chat_id:chatId}});
+  await telegramCall(env,"setChatMenuButton",{menu_button:{type:"commands"}});
+  await telegramCall(env,"setChatMenuButton",{chat_id:chatId,menu_button:{type:"commands"}});
+  const [globalCommands,chatCommands,globalMenu,chatMenu] = await Promise.all([
+    telegramCall(env,"getMyCommands",{}),
+    telegramCall(env,"getMyCommands",{scope:{type:"chat",chat_id:chatId}}),
+    telegramCall(env,"getChatMenuButton",{}),
+    telegramCall(env,"getChatMenuButton",{chat_id:chatId})
+  ]);
+  const result = {
+    commandCount: commands.length,
+    globalCommandCount: Array.isArray(globalCommands) ? globalCommands.length : -1,
+    chatCommandCount: Array.isArray(chatCommands) ? chatCommands.length : -1,
+    globalMenuType: globalMenu?.type ?? "unknown",
+    chatMenuType: chatMenu?.type ?? "unknown"
+  };
+  if (result.globalCommandCount !== commands.length ||
+      result.chatCommandCount !== commands.length ||
+      result.globalMenuType !== "commands" ||
+      result.chatMenuType !== "commands") {
+    throw new Error("telegram_menu_verification_failed:" + JSON.stringify(result));
+  }
+  return result;
+}
+
 async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<Response> {
   const secret = env.TELEGRAM_WEBHOOK_SECRET ?? "";
   if (!secret || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ALLOWED_USER_ID) {
@@ -1483,35 +1535,7 @@ async function handleTelegramWebhook(req: Request, url: URL, env: Env): Promise<
   try {
     let reply = "";
     if (command === "/start" || command === "/help") {
-      const commands = [
-        {command:"start",description:"Главное меню и команды"},
-        {command:"help",description:"Полный список команд"},
-        {command:"status",description:"Состояние бота и движка"},
-        {command:"activity",description:"Последняя активность и циклы"},
-        {command:"connect",description:"Безопасное подключение Bybit Demo"},
-        {command:"disconnect",description:"Отключить биржевой аккаунт"},
-        {command:"balance",description:"Баланс и активы аккаунта"},
-        {command:"positions",description:"Открытые позиции и экспозиция"},
-        {command:"orders",description:"Активные биржевые ордера"},
-        {command:"pnl",description:"Прибыль, убыток и комиссии"},
-        {command:"report",description:"Полный финансовый отчёт"},
-        {command:"trades",description:"Последние исполнения и сделки"},
-        {command:"risk",description:"Риск-контроль и блокировки"},
-        {command:"engine",description:"Состояние Python-движка"},
-        {command:"settings",description:"Параметры стратегии"},
-        {command:"startbot",description:"Запустить Demo-стратегию"},
-        {command:"pause",description:"Пауза новых входов"},
-        {command:"stop",description:"Штатная остановка бота"},
-        {command:"kill",description:"Аварийная остановка входов"},
-        {command:"reconcile",description:"Сверить ордера и позиции"},
-        {command:"journal",description:"Подробный журнал событий"}
-      ];
-      await telegramCall(env,"deleteMyCommands",{});
-      await telegramCall(env,"deleteMyCommands",{scope:{type:"chat",chat_id:chatId}});
-      await telegramCall(env,"setMyCommands",{commands});
-      await telegramCall(env,"setMyCommands",{commands,scope:{type:"chat",chat_id:chatId}});
-      await telegramCall(env,"setChatMenuButton",{menu_button:{type:"commands"}});
-      await telegramCall(env,"setChatMenuButton",{chat_id:chatId,menu_button:{type:"commands"}});
+      await syncTelegramMenu(env,chatId);
       reply = "<b>◈ TRADING CONTROL</b>\n<i>Личный терминал управления</i>\n\n" +
         "🟢 Доступ: только владелец\n" +
         "🧪 Режим: Bybit Demo\n\n" +
@@ -1830,5 +1854,18 @@ export default {
     }
     if (req.method !== "GET" && req.method !== "HEAD") return secure(json({error:"method_not_allowed"},405));
     return secure(await env.ASSETS.fetch(req));
+  },
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    const chatId = Number(env.TELEGRAM_ALLOWED_USER_ID ?? "");
+    if (!Number.isSafeInteger(chatId) || chatId <= 0) {
+      console.error("telegram_menu_sync_skipped: invalid owner chat configuration");
+      return;
+    }
+    try {
+      const result = await syncTelegramMenu(env,chatId);
+      console.log("telegram_menu_sync_verified",JSON.stringify(result));
+    } catch (error) {
+      console.error("telegram_menu_sync_failed",error instanceof Error ? error.message : "unknown_error");
+    }
   }
 };
