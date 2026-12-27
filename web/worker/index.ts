@@ -613,25 +613,30 @@ export class BotController extends DurableObject<Env> {
   }
   async reconcile(): Promise<Record<string, unknown>> {
     await this.ready;
-    const credentials = await loadStoredDemo(this.env);
-    if (!credentials) throw new Error("Bybit Demo account is not connected");
-    await this.reconcileOrders(credentials);
-    const state = this.runtime();
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
-    const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
-      String(state.last_error ?? "").includes("did not return the submitted order") ||
-      String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
-    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-    const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
-      String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing");
-    const ocoRecovered = ocoError && pendingProtection === 0 && Number(this.accounting().net_qty) <= 1e-10;
-    const botPosition = Number(this.accounting().net_qty);
-    const protectionsVerified = botPosition <= 1e-10 || pendingProtection > 0;
-    if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered) && active === 0) {
-      this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
-      this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
-    }
-    return this.status();
+    return this.withExecutionLock(async () => {
+      const credentials = await loadStoredDemo(this.env);
+      if (!credentials) throw new Error("Bybit Demo account is not connected");
+      await this.reconcileOrders(credentials);
+      const state = this.runtime();
+      const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
+      const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
+        String(state.last_error ?? "").includes("did not return the submitted order") ||
+        String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
+      const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+      const lastError = String(state.last_error ?? "");
+      const ocoError = lastError.includes("Spot TP/SL OCO orders are terminal") ||
+        lastError.includes("managed Spot TP/SL child order is missing");
+      const netQty = Number(this.accounting().net_qty);
+      const ocoRecovered = ocoError && pendingProtection === 0 && netQty <= 1e-10;
+      const coverageRecovered = lastError.includes("no verified full-size TP/SL protection") &&
+        netQty > 1e-10 && !this.hasUnprotectedInventory();
+      const protectionsVerified = netQty <= 1e-10 || pendingProtection > 0;
+      if (state.reconciliation_hold === 1 && ((recoverable && protectionsVerified) || ocoRecovered || coverageRecovered) && active === 0) {
+        this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
+        this.log("reconciliation_cleared", "Exchange orders, fills and protection reconciled; bot remains stopped");
+      }
+      return this.status();
+    });
   }
   async alarm(): Promise<void> {
     await this.ready;
