@@ -71,10 +71,12 @@ exercised successfully.
 ## Credentials
 
 Pass a `DemoCredentials` object built from environment variables or a secrets
-manager. Never commit keys. Use Demo-only keys with read permissions for this
-phase. OKX additionally requires its API passphrase. The adapter will not accept
-credentials through the public capability bootstrap, and no credentials are
-embedded in configuration or tests.
+manager. For example, load `BYBIT_DEMO_API_KEY` and
+`BYBIT_DEMO_API_SECRET` with `DemoCredentials.from_env("BYBIT_DEMO")`.
+OKX additionally requires `OKX_DEMO_API_PASSPHRASE`. Never commit keys. Use
+Demo-only keys with read permissions for this phase. The adapter will not
+accept credentials through the public capability bootstrap, and no credentials
+are embedded in configuration or tests.
 
 ## Remaining verification
 
