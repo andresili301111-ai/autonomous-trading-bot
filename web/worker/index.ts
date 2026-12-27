@@ -13,6 +13,7 @@ interface Env {
     status(): Promise<Record<string, unknown>>;
     journal(limit?: number): Promise<Record<string, unknown>>;
     cancelOrder(clientOrderId: string): Promise<Record<string, unknown>>;
+    reconcile(): Promise<Record<string, unknown>>;
   } };
 }
 const COOKIE = "atb_session";
@@ -431,10 +432,14 @@ export class BotController extends DurableObject<Env> {
         }
       }
     } else if (active.length) failures++;
-    if (failures) this.hold("One or more bot orders could not be confirmed cancelled; reconcile before restarting");
+    if (credentials && active.length) {
+      try { await this.reconcileOrders(credentials); } catch { failures++; }
+    }
+    const remaining = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    if (failures || remaining > 0) this.hold("Managed orders are not all confirmed terminal after Stop; reconcile before restarting");
     else {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
-      this.log("bot_stopped", "New entries disabled; managed open orders cancellation requested");
+      this.log("bot_stopped", "New entries disabled; managed orders are terminal");
     }
     return this.status();
   }
@@ -449,6 +454,22 @@ export class BotController extends DurableObject<Env> {
     await bybitPost(credentials, "/v5/order/cancel", {category:"spot",symbol:order.symbol,orderLinkId:clientOrderId});
     this.ctx.storage.sql.exec("UPDATE bot_orders SET status='cancel_requested',updated_at=? WHERE client_order_id=?", Date.now(), clientOrderId);
     this.log("order_cancel_requested", "Cancel requested for managed Demo order", {client_order_id:clientOrderId});
+    await this.reconcileOrder(credentials, clientOrderId);
+    return this.status();
+  }
+  async reconcile(): Promise<Record<string, unknown>> {
+    await this.ready;
+    const credentials = await loadStoredDemo(this.env);
+    if (!credentials) throw new Error("Bybit Demo account is not connected");
+    await this.reconcileOrders(credentials);
+    const state = this.runtime();
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
+      String(state.last_error ?? "").includes("did not return the submitted order");
+    if (state.reconciliation_hold === 1 && recoverable && active === 0) {
+      this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
+      this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
+    }
     return this.status();
   }
   async alarm(): Promise<void> {
@@ -750,6 +771,12 @@ export default {
         } catch { return secure(json({error:"invalid_request"},400)); }
         try { return secure(json(await controller.start(body))); }
         catch (error) { return secure(json({error:error instanceof Error ? error.message : "bot_start_failed"},409)); }
+      }
+      if (path === "/api/bot/reconcile") {
+        if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
+        if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
+        try { return secure(json(await controller.reconcile())); }
+        catch (error) { return secure(json({error:error instanceof Error ? error.message : "reconciliation_failed"},409)); }
       }
       if (path === "/api/bot/stop") {
         if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
