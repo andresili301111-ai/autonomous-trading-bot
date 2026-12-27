@@ -1021,7 +1021,16 @@ export class BotController extends DurableObject<Env> {
         });
         for (const fill of fills) this.persistFill(parent, fill);
         const status = String(child.orderStatus ?? "unknown");
-        if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
+        const terminal = ["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status);
+        if (!terminal) {
+          allTerminal = false;
+          const childQty = Number(child.qty ?? 0);
+          const netQty = Number(this.accounting().net_qty);
+          if (!Number.isFinite(childQty) || childQty <= 0 || childQty + Math.max(childQty * 0.001, 1e-8) < netQty) {
+            this.hold("A live Spot OCO leg does not cover the full bot-owned inventory");
+            return;
+          }
+        }
       }
       if (allTerminal) {
         if (Number(this.accounting().net_qty) > 1e-10) {
