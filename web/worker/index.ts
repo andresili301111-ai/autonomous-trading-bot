@@ -455,12 +455,24 @@ export class BotController extends DurableObject<Env> {
       message.slice(0, 500), Date.now());
     this.log("safety_hold", message);
   }
-  async status(): Promise<Record<string, unknown>> {
+  async status(refreshMarket = false): Promise<Record<string, unknown>> {
     await this.ready;
     const state = this.runtime();
     const accounting = this.accounting();
     let account: Record<string, unknown> = {};
     try { account = state.account_json ? JSON.parse(state.account_json) as Record<string, unknown> : {}; } catch {}
+    if (refreshMarket && decimalUnits(accounting.net_qty) > 0n) {
+      try {
+        const ticker = await bybitPublicGet("/v5/market/tickers",{category:"spot",symbol:state.symbol});
+        const markPrice = String(ticker.result?.list?.[0]?.lastPrice ?? "");
+        if (Number.isFinite(Number(markPrice)) && Number(markPrice) > 0) {
+          account.mark_price = markPrice;
+          account.updated_at_ms = Date.now();
+          this.ctx.storage.sql.exec("UPDATE bot_runtime SET account_json=?,updated_at=? WHERE id=1",
+            JSON.stringify(account),Date.now());
+        }
+      } catch { /* Retain the last exchange-sourced mark when the public ticker is unavailable. */ }
+    }
     const mark = account.mark_price == null ? 0n : decimalUnits(account.mark_price);
     const netQty = decimalUnits(accounting.net_qty);
     const costBasis = decimalUnits(accounting.cost_basis);
@@ -1275,7 +1287,7 @@ export default {
       const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
       if (path === "/api/bot/status") {
         if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
-        return secure(json(await controller.status()));
+        return secure(json(await controller.status(true)));
       }
       if (path === "/api/bot/journal") {
         if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
