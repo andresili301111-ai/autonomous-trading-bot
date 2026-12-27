@@ -1,6 +1,12 @@
 """Transactional SQLAlchemy store for events and venue-neutral trading state."""
 from __future__ import annotations
 
+from datetime import datetime
+from decimal import Decimal
+from enum import Enum
+from collections.abc import Mapping
+from uuid import UUID
+
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -10,6 +16,27 @@ from autotrader.engine.events import EventEnvelope
 from autotrader.persistence.models import (
     Base, FillRecord, OrderRecord, PositionRecord, StoredEvent,
 )
+
+
+def _json_safe(value: object) -> object:
+    """Convert supported immutable event payload values into JSON primitives."""
+    if isinstance(value, Mapping):
+        if not all(isinstance(key, str) for key in value):
+            raise TypeError("event payload mapping keys must be strings")
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        raise TypeError("sets are not supported in persisted event payloads")
+    if isinstance(value, (Decimal, UUID)):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError(f"unsupported event payload value: {type(value).__name__}")
 
 
 class SqlAlchemyEventStore:
@@ -30,6 +57,7 @@ class SqlAlchemyEventStore:
 
     def append(self, event: EventEnvelope) -> bool:
         """Append exactly once by event UUID; concurrent duplicate inserts are safe."""
+        payload = _json_safe(event.payload)
         try:
             with self._sessions.begin() as session:
                 session.add(StoredEvent(
@@ -39,7 +67,7 @@ class SqlAlchemyEventStore:
                     correlation_id=str(event.correlation_id) if event.correlation_id else None,
                     causation_id=str(event.causation_id) if event.causation_id else None,
                     venue=event.venue, instrument_id=event.instrument_id,
-                    schema_version=event.schema_version, payload=dict(event.payload),
+                    schema_version=event.schema_version, payload=payload,
                 ))
             return True
         except IntegrityError:
