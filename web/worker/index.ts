@@ -627,8 +627,8 @@ export class BotController extends DurableObject<Env> {
         marketUnit:"baseCoin", orderLinkId:clientOrderId
       };
     }
-    this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?, '0')",
-      clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null);
+    this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','0')",
+      clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
     this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity,symbol});
     try {
       const result = await bybitPost(credentials, "/v5/order/create", orderBody);
