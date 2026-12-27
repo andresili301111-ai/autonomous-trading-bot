@@ -28,7 +28,7 @@ class IndependentRiskGate:
         self._halted = False
 
     @classmethod
-    def from_portfolio_policy(cls, policy: Any) -> "IndependentRiskGate":
+    def from_portfolio_policy(cls, policy: Any) -> IndependentRiskGate:
         """Bind the concrete portfolio policy; missing/invalid snapshots reject."""
         def evaluate(proposal: SignalProposal, snapshot: Any) -> tuple[bool, Decimal, str]:
             from autotrader.risk_policy import AccountRiskSnapshot
