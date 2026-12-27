@@ -37,6 +37,8 @@ class FakeExchange:
         self.order_filled = "0"
         self.order_average = None
         self.trades = []
+        self.recent_trades = None
+        self.has = {"fetchOrderTrades": True}
         self.order_error = None
 
     def enable_demo_trading(self, enabled):
@@ -107,7 +109,10 @@ class FakeExchange:
         return []
 
     async def fetch_my_trades(self, symbol=None, since=None, limit=None):
-        return self.trades
+        return self.trades if self.recent_trades is None else self.recent_trades
+
+    async def fetch_order_trades(self, order_id, symbol=None, since=None, limit=None):
+        return [trade for trade in self.trades if trade.get("order") == order_id]
 
     async def close(self):
         return None
@@ -340,6 +345,49 @@ async def test_order_lifecycle_persists_partial_fills_idempotently(tmp_path):
     assert store.list_orders()[0].status == "canceled"
     store.close()
 
+
+
+@pytest.mark.asyncio
+async def test_refresh_order_uses_order_scoped_history_when_recent_trade_page_is_full(tmp_path):
+    exchange = FakeExchange()
+    market = BinanceSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'order-scoped-fills.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="binance",
+        account_id="demo-account",
+    )
+    authorization = make_authorization()
+    venue_order_id = await lifecycle.submit(authorization)
+    old_fill = {
+        "id": "old-order-fill", "order": venue_order_id, "symbol": "BTC/USDT",
+        "side": "buy", "amount": "0.04", "price": "99", "cost": "3.96",
+        "fee": {"cost": "0.001"}, "timestamp": 1798360000000,
+    }
+    exchange.trades = [old_fill]
+    exchange.recent_trades = [
+        {
+            "id": f"newer-{index}", "order": "other-order", "symbol": "BTC/USDT",
+            "side": "buy", "amount": "0.001", "price": "100",
+            "fee": {"cost": "0"}, "timestamp": 1798360001000 + index,
+        }
+        for index in range(1000)
+    ]
+    exchange.order_filled = "0.04"
+    exchange.order_average = "99"
+
+    snapshot = await lifecycle.refresh_order(venue_order_id, "BTC/USDT")
+    assert snapshot.filled == Decimal("0.04")
+    fills = store.list_fills(venue="binance")
+    assert len(fills) == 1
+    assert fills[0].venue_fill_id == "old-order-fill"
+    assert fills[0].fee == Decimal("0.001")
+    store.close()
 
 
 @pytest.mark.asyncio

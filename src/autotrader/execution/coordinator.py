@@ -77,6 +77,14 @@ class ExecutionCoordinator:
             raise NotImplementedError("Demo adapter does not implement fill history")
         return await fetch(instrument_id, since=since, limit=limit)
 
+    async def fetch_order_trades(
+        self, venue_order_id: str, instrument_id: str, *, limit: int = 1000
+    ) -> tuple[Mapping[str, object], ...]:
+        fetch = getattr(self._adapter, "fetch_order_trades", None)
+        if not callable(fetch):
+            raise NotImplementedError("Demo adapter does not implement order-scoped fill history")
+        return await fetch(venue_order_id, instrument_id, limit=limit)
+
 
     def release_definitive_rejection(self, proposal_id: UUID) -> None:
         """Release idempotency reservation only when no venue order was accepted."""

@@ -287,7 +287,14 @@ class DemoOrderLifecycle:
         """Refresh status and persist every newly observed fill exactly once."""
         snapshot = await self._execution.fetch_order(venue_order_id, instrument_id)
         local_order = self._persist_order_snapshot(snapshot)
-        trades = await self._execution.fetch_my_trades(instrument_id, limit=1000)
+        try:
+            trades = await self._execution.fetch_order_trades(
+                venue_order_id, instrument_id, limit=1000
+            )
+        except NotImplementedError:
+            # Fallback for venues without an order-scoped endpoint. This is
+            # bounded recent history and cannot guarantee old fills are found.
+            trades = await self._execution.fetch_my_trades(instrument_id, limit=1000)
         self._persist_fills(trades, venue_order_id=venue_order_id, local_order=local_order)
         refreshed_order = self._refresh_known_order_fill_totals(local_order)
         if refreshed_order is not local_order:
