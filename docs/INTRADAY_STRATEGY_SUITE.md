@@ -119,6 +119,9 @@ The Spot research backtester is implemented in
 
 - Signals are calculated only after a completed 15m bar; entries fill at the
   next 15m bar open with configurable adverse slippage and fees.
+- Indicator calculations use a bounded rolling history (five slow-EMA periods,
+  250 bars with current defaults) and an incremental 1h cursor, avoiding
+  quadratic rescanning on 90–365 day datasets.
 - Position size is recalculated from simulated equity, ATR stop distance,
   venue lot/tick steps, and the same explicit risk policy.
 - Exchange-style stop and target levels are checked against each bar's OHLC.

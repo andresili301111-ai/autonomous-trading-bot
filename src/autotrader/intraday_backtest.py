@@ -224,6 +224,12 @@ class IntradayBacktestEngine:
             atr_period + 1,
         )
         minimum_1h = slow_period + 4
+        # EMA(50) initialization bias decays substantially over ~5 periods.
+        # Keep a bounded rolling window rather than rescanning the entire
+        # history on every candle (which would make a 180-day test quadratic).
+        lookback_15m = max(minimum_15m, slow_period * 5)
+        lookback_1h = max(minimum_1h, slow_period * 5)
+        h1_cursor = 0
 
         def close_position(
             open_position: _OpenPosition,
@@ -259,6 +265,11 @@ class IntradayBacktestEngine:
             position = None
 
         for index, bar in enumerate(bars_15m):
+            while (
+                h1_cursor < len(bars_1h)
+                and bars_1h[h1_cursor].timestamp <= bar.timestamp
+            ):
+                h1_cursor += 1
             bar_day = bar.timestamp.astimezone(timezone.utc).date()
             if current_day != bar_day:
                 current_day = bar_day
@@ -403,11 +414,13 @@ class IntradayBacktestEngine:
             # Signals are calculated only after the current 15m candle closes.
             # Future 1h bars are excluded even when the caller supplied them.
             if position is None and pending_entry is None and index + 1 < len(bars_15m):
-                prefix_15m = bars_15m[: index + 1]
-                closed_1h = tuple(item for item in bars_1h if item.timestamp <= bar.timestamp)
-                if len(prefix_15m) >= minimum_15m and len(closed_1h) >= minimum_1h:
+                prefix_start = max(0, index + 1 - lookback_15m)
+                window_15m = bars_15m[prefix_start : index + 1]
+                if h1_cursor >= minimum_1h and len(window_15m) >= minimum_15m:
+                    h1_start = max(0, h1_cursor - lookback_1h)
+                    window_1h = bars_1h[h1_start:h1_cursor]
                     pending_entry = self.suite.select_one(
-                        prefix_15m, closed_1h, MarketType.SPOT
+                        window_15m, window_1h, MarketType.SPOT
                     )
 
         # Close any remaining Spot inventory at the final close so the reported
