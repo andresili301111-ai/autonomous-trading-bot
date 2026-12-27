@@ -950,25 +950,36 @@ export class BotController extends DurableObject<Env> {
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<boolean> {
     const generation = this.runtime().run_generation;
-    const accounting = this.accounting();
-    const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
-    if (Number(accounting.net_qty) > 1e-10 && latestEntry &&
-        latestEntry.fills_synced === 1 &&
-        (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
-      const venueOrder = await bybitGet(credentials, "/v5/order/realtime", {
-        category:"spot", symbol:latestEntry.symbol, orderLinkId:latestEntry.client_order_id
-      });
-      const order = venueOrder.result?.list?.[0] ?? (await bybitGet(credentials, "/v5/order/history", {
-        category:"spot", symbol:latestEntry.symbol, orderLinkId:latestEntry.client_order_id
-      })).result?.list?.[0];
-      if (order) await this.ensureProtectionOrders(credentials, latestEntry, order);
-      if (this.runtime().reconciliation_hold === 1) return false;
-    }
-    const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_order_ids!='[]'");
-    for (const parent of parents) {
+    const parents = this.rows<BotOrderRow>(
+      "SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 AND protection_state IN ('pending','active') ORDER BY created_at ASC"
+    );
+    for (let parent of parents) {
       let ids: string[] = [];
-      try { ids = JSON.parse(parent.protection_order_ids) as string[]; } catch {}
-      if (!ids.length) continue;
+      try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
+      if (parent.protection_state === "pending" || ids.length === 0) {
+        if (parent.fills_synced !== 1) return false;
+        const realtime = await bybitGet(credentials, "/v5/order/realtime", {
+          category:"spot", symbol:parent.symbol, orderLinkId:parent.client_order_id
+        });
+        let venueOrder = realtime.result?.list?.[0];
+        if (!venueOrder) {
+          const history = await bybitGet(credentials, "/v5/order/history", {
+            category:"spot", symbol:parent.symbol, orderLinkId:parent.client_order_id
+          });
+          venueOrder = history.result?.list?.[0];
+        }
+        if (!venueOrder) {
+          if (Date.now() - parent.created_at > 20_000) {
+            this.hold("Filled Spot entry cannot be found while verifying its TP/SL bracket");
+          }
+          return false;
+        }
+        await this.ensureProtectionOrders(credentials, parent, venueOrder);
+        if (this.runtime().run_generation !== generation) return false;
+        parent = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0] ?? parent;
+        try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch { ids = []; }
+        if (ids.length === 0 || parent.protection_state !== "active") return false;
+      }
       let allTerminal = true;
       for (const id of ids) {
         const child = await bybitFindProtectionOrder(credentials, parent.symbol, id);
@@ -979,7 +990,10 @@ export class BotController extends DurableObject<Env> {
         const fills = await bybitGetAll(credentials, "/v5/execution/list", {
           category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
         });
-        for (const fill of fills) this.persistFill(parent, fill);
+        for (const fill of fills) {
+          this.persistFill(parent, fill);
+          if (this.runtime().run_generation !== generation) return false;
+        }
         const childCumQty = Number(child.cumExecQty ?? 0);
         const childRecorded = this.rows<{quantity:string}>("SELECT quantity FROM bot_fills WHERE order_id=?", id);
         const childRecordedQty = childRecorded.reduce((sum:number, fill) => sum + Number(fill.quantity), 0);
@@ -997,7 +1011,7 @@ export class BotController extends DurableObject<Env> {
       }
       const netQty = Number(this.accounting().net_qty);
       if (allTerminal && netQty <= 1e-10) {
-        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
+        this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',protection_state='closed',updated_at=? WHERE client_order_id=?",
           Date.now(), parent.client_order_id);
         this.log("protection_closed", "Bybit Demo OCO bracket is terminal and bot inventory is flat", {
           client_order_id:parent.client_order_id, protection_order_ids:ids
