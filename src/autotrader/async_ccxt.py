@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, AsyncIterator
+from typing import Any
 
 from autotrader.contracts import Bar
 
