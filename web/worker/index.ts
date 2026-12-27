@@ -892,45 +892,59 @@ export class BotController extends DurableObject<Env> {
     const current = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
     let known: string[] = [];
     try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
-    if (known.length) return;
+    if (known.length && Number(current?.protection_qty ?? 0) > 0) return;
     const [tpsl, oco] = await Promise.all([
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
       bybitGet(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"})
     ]);
     const protectionList = [...(tpsl.result?.list ?? []), ...(oco.result?.list ?? [])];
+    const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? parent.quantity);
+    const tolerance = Math.max(filledQty * 0.001, 1e-8);
     const candidates = protectionList.filter((item:any) => {
       const created = Number(item.createdTime ?? item.updatedTime ?? 0);
       const qty = Number(item.qty ?? 0);
-      return item.side === "Sell" && qty > 0 &&
+      return item.side === "Sell" && Number.isFinite(qty) && qty > 0 &&
         (!created || created >= parent.created_at - 10_000) &&
-        qty <= Number(venueOrder.cumExecQty ?? parent.quantity) + 1e-8;
+        Math.abs(qty - filledQty) <= tolerance;
     });
     const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
     const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
     const closeEnough = (value:number, expected:number) => Number.isFinite(value) && Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
-    const hasStop = candidates.some((item:any) =>
+    const stopCandidates = candidates.filter((item:any) =>
       closeEnough(Number(item.triggerPrice ?? 0), stopPrice) ||
       closeEnough(Number(item.stopLoss ?? 0), stopPrice));
-    const hasTake = candidates.some((item:any) =>
+    const takeCandidates = candidates.filter((item:any) =>
       closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
       closeEnough(Number(item.takeProfit ?? 0), takePrice));
-    const matched = candidates.filter((item:any) => {
-      const trigger = Number(item.triggerPrice ?? 0);
-      const stop = Number(item.stopLoss ?? 0);
-      const take = Number(item.takeProfit ?? 0);
-      return closeEnough(trigger, stopPrice) || closeEnough(stop, stopPrice) ||
-        closeEnough(trigger, takePrice) || closeEnough(take, takePrice);
-    });
+    const hasStop = stopCandidates.length > 0;
+    const hasTake = takeCandidates.length > 0;
+    const matched = [...stopCandidates, ...takeCandidates];
     const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
-    if (hasStop && hasTake && ids.length > 0 && ids.length <= 2) {
-      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
-        JSON.stringify(ids), Date.now(), parent.client_order_id);
+    const stopQty = stopCandidates.reduce((maximum:number,item:any) => Math.max(maximum,Number(item.qty ?? 0)),0);
+    const takeQty = takeCandidates.reduce((maximum:number,item:any) => Math.max(maximum,Number(item.qty ?? 0)),0);
+    const protectedQty = Math.min(stopQty,takeQty);
+    if (hasStop && hasTake && ids.length > 0 && ids.length <= 2 && protectedQty + tolerance >= filledQty) {
+      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,protection_qty=?,updated_at=? WHERE client_order_id=?",
+        JSON.stringify(ids), String(protectedQty), Date.now(), parent.client_order_id);
       this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed", {
         client_order_id:parent.client_order_id, protection_order_ids:ids
       });
     } else if (Date.now() - parent.created_at > 20_000) {
-      this.hold("Bybit accepted the Spot entry but its attached TP/SL OCO orders could not be verified");
+      this.hold("Bybit accepted the Spot entry but full-size attached TP/SL OCO protection could not be verified");
     }
+  }
+  private hasUnprotectedInventory(): boolean {
+    let netQty: bigint;
+    try { netQty = decimalUnits(this.accounting().net_qty); } catch { return true; }
+    if (netQty <= 0n) return false;
+    const latest = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    if (!latest) return true;
+    try {
+      const ids = JSON.parse(latest.protection_order_ids || "[]") as string[];
+      if (!ids.length) return true;
+      const protectedQty = decimalUnits(latest.protection_qty ?? "0");
+      return protectedQty + decimalUnits("0.00000001") < netQty;
+    } catch { return true; }
   }
   private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
     if (Number(this.accounting().net_qty) > 1e-10) {
