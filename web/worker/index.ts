@@ -3,6 +3,7 @@ import { hasForeignProtectionOrders } from "./order_safety.ts";
 import { hasSpotTradePermission } from "./demo_capabilities.ts";
 import { hasUnmanagedBaseBalance } from "./demo_capabilities.ts";
 import { hasBaseInventoryShortfall } from "./demo_capabilities.ts";
+import { sizeSpotLimitQtyAtAsk } from "./spot_sizing.ts";
 import { decodeEncryptionKeyBytes } from "./encryption_key.ts";
 
 interface Env {
@@ -771,7 +772,7 @@ export class BotController extends DurableObject<Env> {
     if (botQtyUnits < 0n) { this.hold("Persisted bot inventory is invalid"); return; }
     const lot = instrument.lotSizeFilter ?? {};
     const priceFilter = instrument.priceFilter ?? {};
-    const minQtyRaw = String(lot.minOrderQty ?? "0");
+    const minQtyRaw = String(lot.basePrecision ?? lot.qtyStep ?? "0");
     const minQtyUnits = decimalUnits(minQtyRaw);
     const externalQtyUnits = totalBaseUnits > botQtyUnits ? totalBaseUnits - botQtyUnits : 0n;
     const openPositions = botQtyUnits > 0n || externalQtyUnits >= minQtyUnits ? 1 : 0;
@@ -803,7 +804,7 @@ export class BotController extends DurableObject<Env> {
     const marketSnapshot = {
       active: instrument.status === "Trading",
       qty_step: String(lot.basePrecision ?? lot.qtyStep ?? ""),
-      min_qty: String(lot.minOrderQty ?? ""),
+      min_qty: String(lot.basePrecision ?? lot.qtyStep ?? ""),
       min_notional: String(lot.minOrderAmt ?? "0"),
       tick_size: String(priceFilter.tickSize ?? "")
     };
@@ -884,12 +885,35 @@ export class BotController extends DurableObject<Env> {
     if (this.rows("SELECT client_order_id FROM bot_orders WHERE client_order_id=?", clientOrderId).length) return;
     if (finalAskUnits <= 0n) throw new Error("Best ask is unavailable");
     const configuredNotionalUnits = decimalUnits(latestBeforeSubmit.order_notional);
+    const approvedQuoteUnits = decimalUnits(decision.quote_notional ?? "0");
     const equityBudgetUnits = multiplyUnits(freshEquityUnits, decimalUnits("0.20"));
-    const limitNotionalUnits = multiplyUnits(qtyUnits, finalAskUnits);
-    const maximumNotionalUnits = [decimalUnits("25"), configuredNotionalUnits, equityBudgetUnits, freshAvailableQuoteUnits]
+    const lot = instrument.lotSizeFilter ?? {};
+    const qtyStepUnits = decimalUnits(lot.basePrecision ?? lot.qtyStep ?? "0");
+    const minQtyUnits = qtyStepUnits;
+    const minNotionalUnits = decimalUnits(lot.minOrderAmt ?? "0");
+    const maxQtyUnits = decimalUnits(lot.maxLimitOrderQty ?? lot.maxOrderQty ?? "0");
+    const maximumNotionalUnits = [decimalUnits("25"), configuredNotionalUnits, approvedQuoteUnits,
+      equityBudgetUnits, freshAvailableQuoteUnits]
       .reduce((minimum, value) => value < minimum ? value : minimum);
-    if (configuredNotionalUnits <= 0n || limitNotionalUnits > maximumNotionalUnits) {
-      this.hold("Final limit price would exceed the configured Demo order budget or available balance");
+    if (configuredNotionalUnits <= 0n || approvedQuoteUnits <= 0n || qtyStepUnits <= 0n) {
+      this.hold("Final Spot order sizing inputs are unavailable");
+      return;
+    }
+    const resizedQtyUnits = sizeSpotLimitQtyAtAsk(
+      maximumNotionalUnits, finalAskUnits, qtyStepUnits, minQtyUnits, minNotionalUnits, maxQtyUnits
+    );
+    const finalQtyUnits = resizedQtyUnits < qtyUnits ? resizedQtyUnits : qtyUnits;
+    if (finalQtyUnits <= 0n || finalQtyUnits < minQtyUnits ||
+        multiplyUnits(finalQtyUnits, finalAskUnits) < minNotionalUnits) {
+      this.log("strategy_hold", "Final Ask price leaves no valid Spot quantity above exchange minimums", {
+        symbol, ask:finalAskRaw, approved_quote_notional:formatUnits(maximumNotionalUnits)
+      });
+      return;
+    }
+    const finalQuantity = formatUnits(finalQtyUnits);
+    const limitNotionalUnits = multiplyUnits(finalQtyUnits, finalAskUnits);
+    if (limitNotionalUnits > maximumNotionalUnits) {
+      this.hold("Final limit quantity would exceed the approved Demo order budget or available balance");
       return;
     }
     const stopLoss = String(decision.stop_loss_price ?? "");
@@ -905,14 +929,14 @@ export class BotController extends DurableObject<Env> {
       return;
     }
     const orderBody: Record<string, unknown> = {
-      category:"spot", symbol, side, orderType:"Limit", qty:quantity,
+      category:"spot", symbol, side, orderType:"Limit", qty:finalQuantity,
       price:finalAskRaw, timeInForce:"IOC", orderLinkId:clientOrderId,
       stopLoss, slOrderType:"Market",
       takeProfit, tpOrderType:"Market"
     };
     this.ctx.storage.sql.exec("INSERT INTO bot_orders (client_order_id,symbol,side,quantity,status,created_at,updated_at,stop_loss,take_profit,protection_order_ids,filled_quantity) VALUES (?,?,?,?,'submitting',?,?,?,?, '[]','0')",
-      clientOrderId, symbol, side, quantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
-    this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity,symbol});
+      clientOrderId, symbol, side, finalQuantity, Date.now(), Date.now(), side === "Buy" ? String(decision.stop_loss_price) : null, side === "Buy" ? String(decision.take_profit_price) : null);
+    this.log("order_submitting", "Risk-approved Bybit Demo order submitted", {client_order_id:clientOrderId,side,quantity:finalQuantity,symbol,limit_price:finalAskRaw,quote_notional:formatUnits(limitNotionalUnits)});
     try {
       const result = await bybitPost(credentials, "/v5/order/create", orderBody);
       const orderId = String(result.result?.orderId ?? "");
