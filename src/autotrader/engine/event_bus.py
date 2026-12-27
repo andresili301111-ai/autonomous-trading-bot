@@ -25,7 +25,7 @@ class EventBus:
         while not self._closed or not self._queue.empty():
             try:
                 event = await asyncio.wait_for(self._queue.get(), timeout=0.25)
-            except TimeoutError:
+            except asyncio.TimeoutError:
                 continue
             try:
                 yield event
