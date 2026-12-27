@@ -177,6 +177,35 @@ def run(args: argparse.Namespace) -> dict:
     )
     result = IntradayBacktestEngine(backtest_config).run(bars_15m, bars_1h)
     metrics = result.metrics
+    grouped: dict[str, dict[str, Decimal | int]] = {}
+    for trade in result.trades:
+        bucket = grouped.setdefault(
+            trade.strategy_id.value,
+            {"trades": 0, "wins": 0, "losses": 0, "net_profit": Decimal(0),
+             "gross_wins": Decimal(0), "gross_losses": Decimal(0)},
+        )
+        bucket["trades"] = int(bucket["trades"]) + 1
+        bucket["net_profit"] = Decimal(bucket["net_profit"]) + trade.net_pnl
+        if trade.net_pnl > 0:
+            bucket["wins"] = int(bucket["wins"]) + 1
+            bucket["gross_wins"] = Decimal(bucket["gross_wins"]) + trade.net_pnl
+        elif trade.net_pnl < 0:
+            bucket["losses"] = int(bucket["losses"]) + 1
+            bucket["gross_losses"] = Decimal(bucket["gross_losses"]) + trade.net_pnl
+    strategy_breakdown = {}
+    for strategy_id, bucket in grouped.items():
+        trade_count = int(bucket["trades"])
+        gross_losses = abs(Decimal(bucket["gross_losses"]))
+        strategy_breakdown[strategy_id] = {
+            "trades": trade_count,
+            "wins": int(bucket["wins"]),
+            "losses": int(bucket["losses"]),
+            "win_rate": decimal_text(Decimal(int(bucket["wins"])) / Decimal(trade_count)),
+            "net_profit": decimal_text(Decimal(bucket["net_profit"])),
+            "profit_factor": decimal_text(
+                Decimal(bucket["gross_wins"]) / gross_losses if gross_losses > 0 else None
+            ),
+        }
     return {
         "symbol": symbol,
         "market": "Bybit Spot",
@@ -201,6 +230,7 @@ def run(args: argparse.Namespace) -> dict:
             "max_drawdown_limit": "5%",
             "max_holding": "12 x 15m bars",
         },
+        "strategy_breakdown": strategy_breakdown,
         "results": {
             "final_equity": decimal_text(metrics.final_equity),
             "net_profit": decimal_text(metrics.net_profit),
