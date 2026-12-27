@@ -637,8 +637,7 @@ export class BotController extends DurableObject<Env> {
         String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
       const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
       const lastError = String(state.last_error ?? "");
-      const ocoError = lastError.includes("Spot TP/SL OCO orders are terminal") ||
-        lastError.includes("managed Spot TP/SL child order is missing");
+      const ocoError = lastError.includes("TP/SL") || lastError.includes("OCO");
       const netQty = decimalUnits(this.accounting().net_qty);
       const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
       let latestProtectionIds: string[] = [];
