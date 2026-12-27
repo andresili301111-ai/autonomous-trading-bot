@@ -482,8 +482,9 @@ export class BotController extends DurableObject<Env> {
       String(state.last_error ?? "").includes("did not return the submitted order") ||
       String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
     const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
-    const ocoRecovered = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") &&
-      pendingProtection === 0 && Number(this.accounting().net_qty) <= 1e-10;
+    const ocoError = String(state.last_error ?? "").includes("Spot TP/SL OCO orders are terminal") ||
+      String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing");
+    const ocoRecovered = ocoError && pendingProtection === 0 && Number(this.accounting().net_qty) <= 1e-10;
     if (state.reconciliation_hold === 1 && (recoverable || ocoRecovered) && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
       this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
@@ -689,7 +690,7 @@ export class BotController extends DurableObject<Env> {
     }
     const statusMap: Record<string,string> = {
       New:"open", PartiallyFilled:"partially_filled", Filled:"filled",
-      Cancelled:"cancelled", PartiallyFilledCanceled:"cancelled", Rejected:"rejected"
+      Cancelled:"cancelled", PartiallyFilledCanceled:"cancelled", Deactivated:"cancelled", Rejected:"rejected"
     };
     const venueStatus = String(order.orderStatus ?? "unknown");
     const localStatus = statusMap[venueStatus] ?? "unknown";
@@ -769,7 +770,7 @@ export class BotController extends DurableObject<Env> {
         closeEnough(trigger, takePrice) || closeEnough(take, takePrice);
     });
     const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
-    if (hasStop && hasTake && ids.length > 0) {
+    if (hasStop && hasTake && ids.length > 0 && ids.length <= 2) {
       this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
         JSON.stringify(ids), Date.now(), parent.client_order_id);
       this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed", {
