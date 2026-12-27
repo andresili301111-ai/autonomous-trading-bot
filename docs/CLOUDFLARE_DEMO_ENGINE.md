@@ -40,7 +40,9 @@ Limits are operator-owned in the Python engine. UI configuration can lower the o
 - Attached TP/SL child order IDs are discovered and stored. If the OCO pair cannot be confirmed, new entries are disabled.
 - If an OCO leg fills, actual execution records update inventory, weighted-average cost basis, realized PnL and fee totals by currency. The OCO sibling must reach a terminal state before the next entry.
 - If an unrelated manual order appears on the managed symbol, the bot enters a safety hold.
-- Stop disables new entries and cancels pending bot entry orders. It deliberately leaves active OCO protection in place for any open bot position.
+- Start/Stop, cancel, manual reconciliation, credential rotation and final order submission are serialized. Generation checks prevent a stale market-data tick from submitting after Stop/restart.
+- Stop disables new entries and cancels pending bot entry orders. It deliberately leaves active OCO protection in place for any open bot position; a stopped bot continues a read-only reconciliation alarm until the position and child orders are terminal.
+- API key replacement/disconnect is blocked while the bot is running, a position exists, an order/fill is unresolved, or OCO protection is still active.
 
 ## UI/API
 
