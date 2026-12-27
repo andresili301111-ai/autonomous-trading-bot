@@ -95,3 +95,30 @@ def test_quote_validation_rejects_crossed_market() -> None:
     )
     with pytest.raises((ValueError, RuntimeError), match="bid cannot exceed ask"):
         validate_quote(quote)
+
+
+def test_batch_stream_ingestion_and_bounded_overflow() -> None:
+    stream = StreamProcessor(2)
+    quote = quote_event(
+        venue="bybit", symbol="BTC/USDT", timestamp_ns=1_800_000_000_000_000_000,
+        sequence=1, bid=100.0, ask=100.1, bid_size=5, ask_size=7,
+    )
+    assert stream.push_quotes([quote, quote, quote]) == 2
+    assert stream.size() == 2
+    assert stream.dropped() == 1
+    assert len(stream.drain()) == 2
+
+
+def test_batch_validation_is_atomic_before_enqueue() -> None:
+    stream = StreamProcessor(4)
+    good = quote_event(
+        venue="bybit", symbol="BTC/USDT", timestamp_ns=1_800_000_000_000_000_000,
+        sequence=1, bid=100.0, ask=100.1, bid_size=5, ask_size=7,
+    )
+    bad = quote_event(
+        venue="bybit", symbol="BTC/USDT", timestamp_ns=1_800_000_000_000_000_000,
+        sequence=2, bid=101.0, ask=100.1, bid_size=5, ask_size=7,
+    )
+    with pytest.raises((ValueError, RuntimeError), match="bid cannot exceed ask"):
+        stream.push_quotes([good, bad])
+    assert stream.size() == 0
