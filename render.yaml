@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: autonomous-trading-bot-engine
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: python -m pip install --no-cache-dir -e ".[server]"
+    startCommand: alembic upgrade head && exec uvicorn autotrader.runtime.app:app --host 0.0.0.0 --port "$PORT" --workers 1
+    healthCheckPath: /healthz
+    autoDeploy: true
+    maxShutdownDelaySeconds: 120
+    envVars:
+      # Reuse the existing Neon PostgreSQL database; enter both URLs in Render.
+      - key: DATABASE_URL
+        sync: false
+      - key: MIGRATION_DATABASE_URL
+        sync: false
+      - key: ENGINE_API_TOKEN
+        generateValue: true
+      - key: TRADING_MODE
+        value: demo
+      - key: ENGINE_MONITOR_INTERVAL_SECONDS
+        value: "600"
+      - key: BYBIT_DEMO_API_KEY
+        sync: false
+      - key: BYBIT_DEMO_API_SECRET
+        sync: false
