@@ -997,16 +997,16 @@ export class BotController extends DurableObject<Env> {
       this.log("order_accepted", "Bybit Demo accepted the order; awaiting exchange confirmation", {client_order_id:clientOrderId,order_id:orderId});
       await this.reconcileOrder(credentials, clientOrderId);
     } catch (error) {
-      const isVenueRejection = error instanceof BybitApiRejection;
-      const disposition = orderFailureDisposition(submitAcknowledged, isVenueRejection);
-      const errorMessage = isVenueRejection
-        ? ("Bybit API " + error.code + " at " + error.endpoint + ": " + error.message +
-            (error.details ? " (" + error.details + ")" : "")).slice(0,300)
+      const bybitError = error instanceof BybitApiRejection ? error : null;
+      const disposition = orderFailureDisposition(submitAcknowledged, bybitError !== null);
+      const errorMessage = bybitError
+        ? ("Bybit API " + bybitError.code + " at " + bybitError.endpoint + ": " + bybitError.message +
+            (bybitError.details ? " (" + bybitError.details + ")" : "")).slice(0,300)
         : error instanceof Error ? error.message.slice(0,300) : "unknown_submit_outcome";
       if (disposition === "rejected") {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='rejected',error=?,updated_at=? WHERE client_order_id=?",
           errorMessage, Date.now(), clientOrderId);
-        this.log("order_rejected", errorMessage, {client_order_id:clientOrderId,code:isVenueRejection ? error.code : null});
+        this.log("order_rejected", errorMessage, {client_order_id:clientOrderId,code:bybitError?.code ?? null});
       } else if (disposition === "unknown") {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET status='unknown',error=?,updated_at=? WHERE client_order_id=?",
           errorMessage, Date.now(), clientOrderId);
