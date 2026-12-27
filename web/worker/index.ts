@@ -421,8 +421,10 @@ export class BotController extends DurableObject<Env> {
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
     if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
     const today = new Date().toISOString().slice(0, 10);
-    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=1,status='running',symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1",
-      symbol, rawNotional, Date.now(), Date.now(), today, String(equity), String(equity));
+    const dailyStart = state.daily_date === today && state.daily_start_equity ? Number(state.daily_start_equity) : equity;
+    const peak = state.peak_equity ? Math.max(Number(state.peak_equity), equity) : equity;
+    this.ctx.storage.sql.exec("UPDATE bot_runtime SET enabled=?,status=?,symbol=?,order_notional=?,started_at=?,updated_at=?,last_error=NULL,reconciliation_hold=0,daily_date=?,daily_start_equity=?,peak_equity=? WHERE id=1",
+      1, "running", symbol, rawNotional, Date.now(), Date.now(), today, String(dailyStart), String(peak));
     this.log("bot_started", "Demo Spot strategy started", {symbol, order_notional_usdt:rawNotional, strategy:"SMA(5/20)"});
     await this.ctx.storage.setAlarm(Date.now() + 1000);
     return this.status();
