@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { isRunCurrent, withinNotionalCap, protectionCoversQuantity } from "./execution-guards.mjs";
+import { isRunCurrent, withinNotionalCap, protectionCoversQuantity, canBeginStart, canChangeSymbol } from "./execution-guards.mjs";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -429,8 +429,8 @@ export class BotController extends DurableObject<Env> {
   async start(config: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     await this.ready;
     const state = this.runtime();
-    if (state.enabled === 1 || state.status === "stopping") throw new Error("The Demo strategy is already running or stopping");
     if (state.reconciliation_hold === 1) throw new Error("Trading is held until the unresolved Demo order is reconciled");
+    if (!canBeginStart(state, state.run_generation)) throw new Error("The Demo strategy is already running or stopping");
     const symbol = String(config.symbol ?? "BTCUSDT").trim().toUpperCase();
     if (!/^[A-Z0-9]{5,20}$/.test(symbol) || !symbol.endsWith("USDT")) throw new Error("Use a valid USDT-quoted Spot symbol");
     const rawNotional = String(config.order_notional_usdt ?? "10");
@@ -465,14 +465,14 @@ export class BotController extends DurableObject<Env> {
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     if (active > 0) throw new Error("An existing bot order must be reconciled before Start");
     const latest = this.runtime();
-    if (latest.enabled === 1 || latest.status === "stopping" || latest.run_generation !== state.run_generation) {
+    if (!canBeginStart(latest, state.run_generation)) {
       throw new Error("Bot state changed while Start was validating; retry after the current transition finishes");
     }
     if (symbol !== latest.symbol) {
       const openProtection = this.rows<{count:number}>(
         "SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0"
       )[0]?.count ?? 0;
-      if (Number(this.accounting().net_qty) > 1e-10 || openProtection > 0) {
+      if (!canChangeSymbol(latest.symbol, symbol, Number(this.accounting().net_qty), openProtection)) {
         throw new Error("Cannot change symbols while the previous symbol has bot-owned inventory or TP/SL orders");
       }
     }
