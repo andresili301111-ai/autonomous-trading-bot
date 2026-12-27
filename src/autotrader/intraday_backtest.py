@@ -45,11 +45,13 @@ class IntradayBacktestConfig:
     slippage_rate: Decimal
     lot_step: Decimal
     tick_size: Decimal
+    min_quantity: Decimal
+    min_notional: Decimal
     risk_policy: IntradayRiskPolicy
     max_participation_rate: Decimal | None = None
 
     def __post_init__(self) -> None:
-        for name in ("initial_equity", "lot_step", "tick_size"):
+        for name in ("initial_equity", "lot_step", "tick_size", "min_quantity", "min_notional"):
             value = getattr(self, name)
             if not isinstance(value, Decimal) or not value.is_finite() or value <= ZERO:
                 raise ValueError(f"{name} must be a finite positive Decimal")
@@ -336,6 +338,11 @@ class IntradayBacktestEngine:
                         self.config.lot_step,
                     )
                     quantity = min(quantity, cash_cap)
+                    if (
+                        quantity < self.config.min_quantity
+                        or quantity * entry_price < self.config.min_notional
+                    ):
+                        quantity = ZERO
                     if quantity > ZERO:
                         entry_fee = entry_price * quantity * self.config.fee_rate
                         cash -= entry_price * quantity + entry_fee
