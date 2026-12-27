@@ -182,7 +182,6 @@ def test_only_completed_higher_timeframe_bars_are_passed_to_strategy() -> None:
         def select_one(self, candles_15m, candles_1h, market_type):
             if any(item.timestamp > candles_15m[-1].timestamp for item in candles_1h):
                 self.saw_future_bar = True
-            return None
 
     suite = LookaheadGuard()
     IntradayBacktestEngine(config(), suite).run(bars_15m, bars_1h)
