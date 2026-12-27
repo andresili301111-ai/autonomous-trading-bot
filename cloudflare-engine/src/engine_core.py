@@ -114,6 +114,16 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
     crossed_up = previous_fast <= previous_slow and current_fast > current_slow
     crossed_down = previous_fast >= previous_slow and current_fast < current_slow
 
+    config = payload.get("config") or {}
+    if not isinstance(config, Mapping):
+        return _result(None, "strategy configuration is invalid")
+    manual_test_order = config.get("manual_test_order") is True
+    if manual_test_order:
+        # Explicit user-confirmed Demo-only test: bypass the SMA entry condition,
+        # but retain all account, exposure, balance, market and sizing risk gates.
+        crossed_up = True
+        crossed_down = False
+
     if not crossed_up and not crossed_down:
         return _result(None, "no moving-average crossover", fast_sma=str(current_fast),
                        slow_sma=str(current_slow))
@@ -138,9 +148,6 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
     if drawdown >= MAX_DRAWDOWN:
         return _result(None, "maximum drawdown reached", drawdown=str(drawdown))
 
-    config = payload.get("config") or {}
-    if not isinstance(config, Mapping):
-        return _result(None, "strategy configuration is invalid")
     requested_notional = _decimal(config.get("order_notional_usdt", "10"),
                                   "config.order_notional_usdt", positive=True)
     order_cap = min(requested_notional, MAX_ORDER_NOTIONAL,
@@ -169,7 +176,9 @@ def evaluate(payload: Mapping[str, Any], *, now_ms: int | None = None) -> dict[s
             return _result(None, "protective TP/SL prices failed validation")
         return {"engine": "python-cloudflare-v1", "strategy": "sma-cross-5-20",
                 "symbol": symbol, "signal": "buy", "allowed": True,
-                "reason": "bullish SMA crossover; Spot risk limits passed",
+                "reason": ("explicitly confirmed Demo test order; Spot risk limits passed"
+                           if manual_test_order else
+                           "bullish SMA crossover; Spot risk limits passed"),
                 "quantity": format(quantity, "f"), "quote_notional": format(quantity * mark, "f"),
                 "market_unit": "baseCoin", "stop_loss_price": format(stop_loss, "f"),
                 "take_profit_price": format(take_profit, "f"),

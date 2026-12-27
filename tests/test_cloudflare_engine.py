@@ -63,6 +63,27 @@ def test_no_crossover_does_not_create_a_proposal():
     assert result["reason"] == "no moving-average crossover"
 
 
+def test_explicit_demo_test_order_bypasses_only_the_sma_entry_condition():
+    data = payload()
+    data["config"]["manual_test_order"] = True
+    result = run(data)
+    assert result["signal"] == "buy"
+    assert result["allowed"] is True
+    assert result["reason"] == "explicitly confirmed Demo test order; Spot risk limits passed"
+    assert Decimal(result["quote_notional"]) <= Decimal(10)
+    assert Decimal(result["stop_loss_price"]) < Decimal(100)
+    assert Decimal(result["take_profit_price"]) > Decimal(100)
+
+
+def test_demo_test_order_still_obeys_existing_position_risk_gate():
+    data = payload(account_overrides={"position_qty": "0.01", "open_positions": 1,
+                                      "gross_exposure": "1"})
+    data["config"]["manual_test_order"] = True
+    result = run(data)
+    assert result["allowed"] is False
+    assert "existing Spot position" in result["reason"]
+
+
 def test_bullish_cross_is_capped_and_includes_protective_stop():
     result = run(bullish_payload())
     assert result["signal"] == "buy"
