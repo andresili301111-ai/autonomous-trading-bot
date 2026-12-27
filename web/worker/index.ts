@@ -306,6 +306,24 @@ async function bybitGetAll(credentials: DemoCredentials, path: string, params: R
   }
   throw new Error("Bybit execution history exceeded the safe pagination limit");
 }
+async function bybitFindProtectionOrder(credentials: DemoCredentials, symbol: string, orderId: string): Promise<any | null> {
+  for (const filter of ["OcoOrder", "tpslOrder"]) {
+    const realtime = await bybitGet(credentials, "/v5/order/realtime", {
+      category:"spot", symbol, orderId, orderFilter:filter
+    });
+    const found = realtime.result?.list?.[0];
+    if (found) return found;
+  }
+  const history = await bybitGet(credentials, "/v5/order/history", {
+    category:"spot", symbol, orderId, limit:"10"
+  });
+  const found = history.result?.list?.[0];
+  if (found) return found;
+  const terminal = await bybitGet(credentials, "/v5/order/history", {
+    category:"spot", symbol, orderId, orderStatus:"Cancelled,Deactivated,Rejected", limit:"10"
+  });
+  return terminal.result?.list?.[0] ?? null;
+}
 async function bybitPublicGet(path: string, params: Record<string, string>): Promise<BybitEnvelope> {
   const query = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a.localeCompare(b))).toString();
   const response = await fetch("https://api-demo.bybit.com" + path + (query ? "?" + query : ""), {
