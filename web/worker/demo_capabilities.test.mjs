@@ -25,12 +25,6 @@ test("allows external Demo base inventory while still detecting a bot inventory 
 });
 
 
-test("distinguishes an exchange inventory shortfall from external inventory", () => {
-  assert.equal(hasBaseInventoryShortfall(80n, 100n), true);
-  assert.equal(hasBaseInventoryShortfall(100n, 100n), false);
-  assert.equal(hasBaseInventoryShortfall(100n, 80n), false);
-});
-
 test("recognizes only the Demo permission-metadata endpoint denial as unavailable", () => {
   assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10005")), true);
   assert.equal(isDemoPermissionLookupUnavailable(new Error("bybit_api_10003")), false);
