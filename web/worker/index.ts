@@ -339,6 +339,37 @@ async function bybitPublicGet(path: string, params: Record<string, string>): Pro
   return data;
 }
 
+const DECIMAL_SCALE = 10n ** 18n;
+function decimalUnits(value: unknown): bigint {
+  const raw = String(value ?? "0").trim();
+  const match = /^(-?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(raw);
+  if (!match) throw new Error("Invalid decimal value in exchange accounting");
+  const fraction = match[3] ?? "";
+  const exponent = Number(match[4] ?? "0");
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 30) throw new Error("Decimal exponent is out of range");
+  const digits = BigInt(match[2] + fraction);
+  const shift = 18 + exponent - fraction.length;
+  let magnitude: bigint;
+  if (shift >= 0) {
+    magnitude = digits * (10n ** BigInt(shift));
+  } else {
+    const divisor = 10n ** BigInt(-shift);
+    if (digits % divisor !== 0n) throw new Error("Exchange decimal exceeds supported precision");
+    magnitude = digits / divisor;
+  }
+  return match[1] === "-" ? -magnitude : magnitude;
+}
+function multiplyUnits(left: bigint, right: bigint): bigint {
+  return left * right / DECIMAL_SCALE;
+}
+function formatUnits(value: bigint): string {
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
+  const whole = absolute / DECIMAL_SCALE;
+  const fraction = (absolute % DECIMAL_SCALE).toString().padStart(18, "0").replace(/0+$/, "");
+  return (negative ? "-" : "") + whole.toString() + (fraction ? "." + fraction : "");
+}
+
 type BotRuntimeRow = {
   id: number; enabled: number; generation: number; status: string; symbol: string; order_notional: string;
   started_at: number | null; updated_at: number; last_tick_at: number | null;
