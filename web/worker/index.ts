@@ -5,6 +5,13 @@ interface Env {
   OWNER_EMAIL?: string;
   DEMO_CREDENTIALS_ENCRYPTION_KEY?: string;
   PYTHON_ENGINE: { health(): Promise<{ready?: boolean; engine?: string; strategy?: string}>; evaluate(payload: Record<string, unknown>): Promise<Record<string, unknown>> };
+  BOT_CONTROLLER: { idFromName(name: string): unknown; get(id: unknown): {
+    start(config?: Record<string, unknown>): Promise<Record<string, unknown>>;
+    stop(): Promise<Record<string, unknown>>;
+    status(): Promise<Record<string, unknown>>;
+    journal(limit?: number): Promise<Record<string, unknown>>;
+    cancelOrder(clientOrderId: string): Promise<Record<string, unknown>>;
+  } };
 }
 const COOKIE = "atb_session";
 const MAX_AGE = 30 * 86400;
@@ -718,6 +725,46 @@ export class BotController {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url), path = url.pathname;
+    if (path.startsWith("/api/bot/")) {
+      const secret = env.APP_ACCESS_PASSWORD;
+      if (!secret || secret.length < 16 || !env.AUTH_DB) return secure(json({error:"authentication_not_configured"},503));
+      if (!(await validSession(req,secret))) return secure(json({error:"unauthorized"},401));
+      const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+      if (path === "/api/bot/status") {
+        if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
+        return secure(json(await controller.status()));
+      }
+      if (path === "/api/bot/journal") {
+        if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
+        return secure(json(await controller.journal(Number(url.searchParams.get("limit") ?? "50"))));
+      }
+      if (path === "/api/bot/start") {
+        if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
+        if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
+        let body: Record<string,unknown> = {};
+        try {
+          const raw = await readLimited(req,4096);
+          if (raw === null) return secure(json({error:"request_too_large"},413));
+          body = raw ? JSON.parse(raw) as Record<string,unknown> : {};
+        } catch { return secure(json({error:"invalid_request"},400)); }
+        try { return secure(json(await controller.start(body))); }
+        catch (error) { return secure(json({error:error instanceof Error ? error.message : "bot_start_failed"},409)); }
+      }
+      if (path === "/api/bot/stop") {
+        if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
+        if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
+        try { return secure(json(await controller.stop())); }
+        catch (error) { return secure(json({error:error instanceof Error ? error.message : "bot_stop_failed"},502)); }
+      }
+      const cancelMatch = path.match(/^\/api\/bot\/orders\/([A-Za-z0-9_-]{1,36})\/cancel$/);
+      if (cancelMatch) {
+        if (req.method !== "POST") return secure(json({error:"method_not_allowed"},405,{Allow:"POST"}));
+        if (req.headers.get("Origin") !== url.origin) return secure(json({error:"origin_not_allowed"},403));
+        try { return secure(json(await controller.cancelOrder(cancelMatch[1]))); }
+        catch (error) { return secure(json({error:error instanceof Error ? error.message : "order_cancel_failed"},409)); }
+      }
+      return secure(json({error:"not_found"},404));
+    }
     if (path.startsWith("/api/demo/")) {
       const secret = env.APP_ACCESS_PASSWORD;
       if (!secret || secret.length < 16 || !env.AUTH_DB) return secure(json({error:"authentication_not_configured"},503));
@@ -756,10 +803,16 @@ export default {
       if (path === "/api/health") {
         let demoConnected = false;
         let engine: {ready?: boolean; engine?: string; strategy?: string} = {};
+        let bot: Record<string,unknown> = {};
         try { demoConnected = Boolean(await env.AUTH_DB.prepare("SELECT owner_key FROM demo_exchange_credentials WHERE owner_key=?1").bind(await ownerKey(env)).first()); } catch {}
         try { engine = await env.PYTHON_ENGINE.health(); } catch {}
+        try {
+          const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
+          bot = await controller.status();
+        } catch {}
         const engineReady = engine.ready === true;
-        return secure(json({status:"gateway_online",trading_engine:engineReady ? "connected" : "unavailable",engine_version:engine.engine ?? null,strategy:engine.strategy ?? null,demo_exchange:demoConnected ? "connected" : "not_connected",demo_trading:demoConnected,execution:"stopped"}));
+        const running = bot.running === true;
+        return secure(json({status:"gateway_online",trading_engine:engineReady ? "connected" : "unavailable",engine_version:engine.engine ?? null,strategy:engine.strategy ?? null,demo_exchange:demoConnected ? "connected" : "not_connected",demo_trading:demoConnected,execution:running ? "running" : "stopped",bot_status:bot.status ?? "stopped",reconciliation_hold:bot.reconciliation_hold === true}));
       }
       return secure(json({error:"not_found"},404));
     }
