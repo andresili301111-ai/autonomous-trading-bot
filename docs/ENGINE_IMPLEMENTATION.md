@@ -21,6 +21,14 @@ Market adapters publish canonical events. Strategy/ML consumes immutable snapsho
 
 The native module currently contains one deterministic primitive: normalized order-book depth imbalance. It accepts integer quantities to avoid silently converting binary floating-point prices or quantities. The Python package works without a compiler; the extension is optional until built. C++ does not contain risk policy, ML, exchange I/O, credentials, or order routing.
 
-## Explicitly not implemented in this update
+## Cloudflare Demo runtime (implemented first slice)
 
-No authenticated Demo exchange adapter, private-account reconciliation implementation, persistent event database, model training/promotion service, or production daemon is enabled by these interfaces. Those require venue contract tests, secrets management, persistence/recovery tests, and an always-on Python host. There are no simulated fills and no live execution mode. The in-memory one-shot authorization cache is process-local and must be replaced with durable idempotency before production Demo operation.
+The private PWA now has a separate Cloudflare Python Worker for deterministic SMA(5/20) evaluation and Decimal risk checks, invoked over a private Service Binding/RPC. A TypeScript Durable Object owns persistent execution state, one-minute alarms, Bybit Demo REST calls, order intent, order/fill journal, OCO child-order reconciliation and weighted-average-cost PnL accounting.
+
+The current slice is intentionally narrower than the complete engine architecture above: Bybit Demo Spot only, one USDT-quoted symbol, one-minute candles, SMA entry with exchange-side 2% Stop Loss / 4% Take Profit OCO exits. Hard limits are 25 USDT/order, 100 USDT/position, 250 USDT gross non-cash exposure, 3% daily loss, 10% drawdown and 20% equity/order. Unknown order outcomes, missing OCO children, stale data and unrelated manual orders fail closed.
+
+## Remaining boundaries
+
+The full existing Python package (including its SQLAlchemy persistence, CCXT execution adapter, coordinator and native C++ extension) is not deployed unchanged inside Pyodide. The Cloudflare Python Worker is a pure compute service; exchange networking and durable state are handled by the TypeScript Worker and Durable Object. This avoids relying on native extensions, threads, local files or Python socket transports in Pyodide.
+
+Derivatives, multi-symbol concurrency, trained ML model training/promotion, multi-exchange routing, a general production Python daemon and Live execution are not enabled. The SMA strategy is a baseline rule, not a trained model. Actual Bybit Demo attached OCO behavior, partial-fill handling and fee-currency accounting still require venue-level Demo validation before unattended operation can be considered production-ready.
