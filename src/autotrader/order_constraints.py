@@ -15,7 +15,7 @@ def _positive_decimal(value: Any, field: str) -> Decimal | None:
     if value is None:
         return None
     if isinstance(value, (bool, float)):
-        raise ValueError(f"{field} must be a Decimal, integer, or decimal string")
+        raise TypeError(f"{field} must be a Decimal, integer, or decimal string")
     try:
         result = value if isinstance(value, Decimal) else Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as error:
@@ -41,11 +41,11 @@ class MarketOrderConstraints:
             raise TypeError("market must be a mapping")
         limits = market.get("limits") or {}
         if not isinstance(limits, Mapping):
-            raise ValueError("market.limits must be a mapping")
+            raise TypeError("market.limits must be a mapping")
         amount = limits.get("amount") or {}
         cost = limits.get("cost") or {}
         if not isinstance(amount, Mapping) or not isinstance(cost, Mapping):
-            raise ValueError("amount and cost limits must be mappings")
+            raise TypeError("amount and cost limits must be mappings")
         active = market.get("active")
         if active is not None and not isinstance(active, bool):
             raise ValueError("market.active must be a boolean when supplied")
