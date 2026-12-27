@@ -7,11 +7,13 @@ by default so a broken stream cannot silently loop forever.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections.abc import AsyncIterator, Callable
 from typing import TypeVar
 
 T = TypeVar("T")
+_LOGGER = logging.getLogger(__name__)
 
 
 class StreamDisconnected(ConnectionError):
@@ -68,6 +70,7 @@ class ReconnectingStream:
     async def _iterate(self) -> AsyncIterator[T]:
         failures = 0
         while True:
+            source = None
             try:
                 source = self._source_factory()
                 if not hasattr(source, "__aiter__"):
@@ -87,3 +90,17 @@ class ReconnectingStream:
                 delay = min(self._max_backoff, self._initial_backoff * (2**exponent))
                 if delay:
                     await asyncio.sleep(delay)
+            finally:
+                # Closing the outer iterator does not automatically close an
+                # async generator used by async-for. Release its websocket /
+                # exchange resources on cancellation and consumer shutdown.
+                close = getattr(source, "aclose", None)
+                if callable(close):
+                    try:
+                        await close()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:  # noqa: BLE001
+                        # Preserve the stream failure (or cancellation) that
+                        # caused cleanup rather than masking it with close errors.
+                        _LOGGER.debug("market-data source cleanup failed: %s", error)
