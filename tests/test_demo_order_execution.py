@@ -15,6 +15,7 @@ from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter, DemoOrderSn
 from autotrader.execution.errors import DefinitiveDemoOrderRejection, OrderNotSubmitted
 from autotrader.execution.coordinator import ExecutionCoordinator
 from autotrader.execution.lifecycle import DemoOrderLifecycle
+from autotrader.persistence.models import FillRecord, PositionRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
 
 
@@ -526,4 +527,48 @@ async def test_durable_demo_lifecycle_can_be_wired_directly_into_trading_pipelin
     assert len(store.list_orders(venue="binance")) == 1
     assert store.list_orders(venue="binance")[0].status == "open"
     bus.close()
+    store.close()
+
+
+
+def test_all_persisted_financial_decimals_round_trip_exactly_on_sqlite(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'exact-decimals.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+
+    fill = FillRecord(
+        id="fill-precision",
+        venue="bybit",
+        venue_fill_id="venue-fill-precision",
+        order_id="order-precision",
+        instrument_id="BTC/USDT",
+        quantity=Decimal("0.0000000137"),
+        price=Decimal("12345.67890123456789"),
+        fee=Decimal("0.0000000137"),
+        occurred_at=now,
+    )
+    assert store.record_fill(fill) is True
+    persisted_fill = store.list_fills()[0]
+    assert persisted_fill.quantity == Decimal("0.0000000137")
+    assert persisted_fill.price == Decimal("12345.67890123456789")
+    assert persisted_fill.fee == Decimal("0.0000000137")
+
+    position = PositionRecord(
+        id="position-precision",
+        venue="bybit",
+        account_id="demo-account",
+        instrument_id="BTC/USDT",
+        market_type="spot",
+        side="long",
+        quantity=Decimal("0.0000000137"),
+        entry_price=Decimal("12345.67890123456789"),
+        mark_price=Decimal("12345.67890123456789"),
+        leverage=Decimal("1.0001"),
+    )
+    store.upsert_position(position)
+    persisted_position = store.list_positions()[0]
+    assert persisted_position.quantity == Decimal("0.0000000137")
+    assert persisted_position.entry_price == Decimal("12345.67890123456789")
+    assert persisted_position.mark_price == Decimal("12345.67890123456789")
+    assert persisted_position.leverage == Decimal("1.0001")
     store.close()
