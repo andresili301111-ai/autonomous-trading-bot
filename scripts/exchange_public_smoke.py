@@ -46,9 +46,12 @@ async def check(exchange_id: str, market_type: str) -> dict[str, Any]:
         symbol = choose_symbol(markets, market_type)
         market = markets[symbol]
         ticker = await exchange.fetch_ticker(symbol)
+        order_book = await exchange.fetch_order_book(symbol, limit=5)
         ws_ticker = await asyncio.wait_for(exchange.watch_ticker(symbol), timeout=20)
         if ticker.get("last") is None or ws_ticker.get("last") is None:
             raise RuntimeError("REST or WebSocket ticker did not include last price")
+        if not order_book.get("bids") or not order_book.get("asks"):
+            raise RuntimeError("REST order book did not include both sides")
         limits = market.get("limits") or {}
         precision = market.get("precision") or {}
         return {
@@ -62,6 +65,8 @@ async def check(exchange_id: str, market_type: str) -> dict[str, Any]:
             "sample_symbol": symbol,
             "rest_last": str(ticker["last"]),
             "websocket_last": str(ws_ticker["last"]),
+            "best_bid": str(order_book["bids"][0][0]),
+            "best_ask": str(order_book["asks"][0][0]),
             "precision": precision,
             "limits": limits,
         }
