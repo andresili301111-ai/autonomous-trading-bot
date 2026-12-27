@@ -31,6 +31,7 @@ class AsyncTaskQueue:
         self._tasks: list[asyncio.Task[None]] = []
         self._started = False
         self._closing = False
+        self._close_task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if self._started:
@@ -65,7 +66,7 @@ class AsyncTaskQueue:
                 except asyncio.CancelledError:
                     if not work.result.done():
                         work.result.cancel()
-                    raise
+                    # A cancelled operation must not permanently remove a worker.
                 except Exception as error:  # noqa: BLE001 - worker failures must reach the submitter
                     if not work.result.done():
                         work.result.set_exception(error)
@@ -78,16 +79,21 @@ class AsyncTaskQueue:
     async def join(self) -> None:
         await self._queue.join()
 
-    async def close(self) -> None:
-        if not self._started or self._closing:
-            return
-        self._closing = True
+    async def _finish_close(self) -> None:
         await self._queue.join()
         for _ in self._tasks:
             await self._queue.put(_STOP)
         await asyncio.gather(*self._tasks)
         self._tasks.clear()
         self._started = False
+
+    async def close(self) -> None:
+        if not self._started and self._close_task is None:
+            return
+        if self._close_task is None:
+            self._closing = True
+            self._close_task = asyncio.create_task(self._finish_close())
+        await asyncio.shield(self._close_task)
 
     async def __aenter__(self) -> AsyncTaskQueue:  # noqa: PYI034
         await self.start()
