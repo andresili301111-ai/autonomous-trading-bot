@@ -57,7 +57,7 @@ function renderWorkspace(email: string) {
             <input id="demo-api-key" name="apiKey" type="password" autocomplete="off" required maxlength="256">
             <label for="demo-api-secret">BYBIT DEMO API SECRET</label>
             <input id="demo-api-secret" name="apiSecret" type="password" autocomplete="off" required maxlength="256">
-            <p class="form-note">Use only a Bybit Demo key. This app calls Demo account and trading endpoints only; it never calls transfer or withdrawal endpoints. The key is encrypted before storage and never shown again.</p>
+            <p class="form-note">Create the key while switched to Bybit Demo Trading (not Live or Testnet). Use a system-generated HMAC key; RSA keys are not supported. Enable account read access and Spot Trade. Do not enable transfers or withdrawals. This app calls Demo endpoints only; the key is encrypted before storage and never shown again.</p>
             <button class="primary" id="demo-submit" type="submit">Verify and connect</button>
           </form>
           <section class="account-data" id="account-data" hidden aria-live="polite">
