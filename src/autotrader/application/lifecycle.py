@@ -72,7 +72,7 @@ class EngineLifecycle:
             first_error: Exception | None = None
             cancellation: asyncio.CancelledError | None = None
             for hook in hooks:
-                cleanup_task = asyncio.create_task(hook())
+                cleanup_task = asyncio.ensure_future(hook())
                 try:
                     await asyncio.shield(cleanup_task)
                 except asyncio.CancelledError as error:
