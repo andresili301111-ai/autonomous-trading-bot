@@ -113,3 +113,41 @@ def test_lifecycle_start_and_stop_are_ordered() -> None:
         assert lifecycle.state is EngineState.STOPPED
     asyncio.run(scenario())
     assert calls == ["start-a", "start-b", "stop-b", "stop-a"]
+
+
+def test_pipeline_wires_strategy_risk_events_and_demo_execution() -> None:
+    from autotrader.engine.pipeline import TradingPipeline
+
+    class Strategy:
+        async def propose(self, market_snapshot):
+            return [make_proposal()]
+
+    class DemoAdapter:
+        account_mode = AccountMode.DEMO
+        async def submit(self, authorization):
+            return "venue-demo-123"
+
+    async def scenario() -> None:
+        bus = EventBus(maxsize=10)
+        pipeline = TradingPipeline(
+            strategy=Strategy(),
+            risk_gate=IndependentRiskGate(
+                lambda signal, state: (True, Decimal("0.05"), "approved"),
+                policy_version="risk-1",
+            ),
+            execution=ExecutionCoordinator(DemoAdapter()),
+            events=bus,
+        )
+        outcomes = await pipeline.process_snapshot({"last": 100}, {"equity": "1000"})
+        assert len(outcomes) == 1 and outcomes[0].approved
+        assert outcomes[0].venue_order_id == "venue-demo-123"
+        consumer = bus.consume()
+        emitted = [await anext(consumer) for _ in range(3)]
+        assert [event.event_type for event in emitted] == [
+            EventType.SIGNAL_PROPOSED, EventType.RISK_APPROVED,
+            EventType.ORDER_ACKNOWLEDGED,
+        ]
+        await consumer.aclose()
+        bus.close()
+
+    asyncio.run(scenario())
