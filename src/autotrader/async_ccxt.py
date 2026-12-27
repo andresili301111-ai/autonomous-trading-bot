@@ -6,7 +6,8 @@ the adapter fails explicitly rather than silently polling.
 """
 from __future__ import annotations
 
-from contextlib import suppress
+import asyncio
+import inspect
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, AsyncIterator
@@ -38,9 +39,25 @@ class AsyncCCXTMarketDataProvider:
         self.market_type = market_type
         if sandbox:
             switch = getattr(exchange, "set_sandbox_mode", None)
-            if not callable(switch):
-                raise NotImplementedError(f"{exchange_id} has no CCXT sandbox switch")
-            switch(True)
+            try:
+                if not callable(switch):
+                    raise NotImplementedError(
+                        f"{exchange_id} has no CCXT sandbox switch"
+                    )
+                switch(True)
+            except Exception:
+                # The async client already exists; close it even though __init__ is sync.
+                close = getattr(exchange, "close", None)
+                if callable(close):
+                    result = close()
+                    if inspect.isawaitable(result):
+                        try:
+                            loop = asyncio.get_running_loop()
+                        except RuntimeError:
+                            asyncio.run(result)
+                        else:
+                            loop.create_task(result)
+                raise
 
     async def load_markets(self) -> tuple[dict[str, Any], ...]:
         markets = await self.exchange.load_markets()
