@@ -464,9 +464,9 @@ export class BotController extends DurableObject<Env> {
     if (!credentials) throw new Error("Connect a Bybit Demo account first");
     const permissions = await readBybitPermissions(credentials);
     if (!permissions.spotTrade) throw new Error("This Demo API key has no Spot trade permission");
-    await this.reconcileOrders(credentials);
-    if (this.runtime().reconciliation_hold === 1) throw new Error("Existing orders or protective brackets require reconciliation before Start");
-    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const reconciled = await this.reconcileOrders(credentials);
+    if (!reconciled || this.runtime().reconciliation_hold === 1) throw new Error("Existing orders or protective brackets require reconciliation before Start");
+    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     const netQtyBeforeStart = Number(this.accounting().net_qty);
     if (!canChangeSymbol(state.symbol, symbol, netQtyBeforeStart, pendingProtection)) {
       throw new Error("The previous bot position or its OCO bracket must finish on " + state.symbol + " before changing symbols");
@@ -501,7 +501,7 @@ export class BotController extends DurableObject<Env> {
     const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
     let latestProtectionIds: string[] = [];
     try { latestProtectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
-    if (Number(this.accounting().net_qty) > 1e-10 && latestProtectionIds.length === 0) {
+    if (Number(this.accounting().net_qty) > 1e-10 && (latestEntry?.protection_state !== "active" || latestProtectionIds.length === 0)) {
       throw new Error("The existing Demo position has no verified full-size TP/SL protection yet");
     }
     const latest = this.runtime();
@@ -550,7 +550,9 @@ export class BotController extends DurableObject<Env> {
     const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
     let protectionIds: string[] = [];
     try { protectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
-    const unresolvedProtection = botQty > 1e-10 && (!credentials || protectionIds.length === 0);
+    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state='pending' AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
+    const unresolvedProtection = pendingProtection > 0 ||
+      (botQty > 1e-10 && (!credentials || latestEntry?.protection_state !== "active" || protectionIds.length === 0));
     if (failures || remaining > 0 || unresolvedProtection || this.runtime().reconciliation_hold === 1) {
       this.hold("Stop could not confirm all orders terminal and full-size TP/SL protection for bot-owned inventory; reconcile before restarting");
     }
@@ -585,7 +587,7 @@ export class BotController extends DurableObject<Env> {
     const recoverable = String(state.last_error ?? "").includes("submission outcome is ambiguous") ||
       String(state.last_error ?? "").includes("did not return the submitted order") ||
       String(state.last_error ?? "").includes("Managed orders are not all confirmed terminal after Stop");
-    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const pendingProtection = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
     let latestProtectionIds: string[] = [];
     try { latestProtectionIds = JSON.parse(latestEntry?.protection_order_ids || "[]") as string[]; } catch {}
@@ -594,7 +596,7 @@ export class BotController extends DurableObject<Env> {
       String(state.last_error ?? "").includes("managed Spot TP/SL child order is missing") ||
       String(state.last_error ?? "").includes("full-size TP/SL protection");
     const ocoRecovered = ocoError && reconciled && ((pendingProtection === 0 && netQty <= 1e-10) ||
-      (netQty > 1e-10 && latestProtectionIds.length > 0));
+      (netQty > 1e-10 && latestEntry?.protection_state === "active" && latestProtectionIds.length > 0));
     if (state.reconciliation_hold === 1 && reconciled && (recoverable || ocoRecovered) && active === 0) {
       this.ctx.storage.sql.exec("UPDATE bot_runtime SET reconciliation_hold=0,status='stopped',last_error=NULL,enabled=0,updated_at=? WHERE id=1", Date.now());
       this.log("reconciliation_cleared", "Ambiguous submission was found and reconciled; bot remains stopped");
@@ -631,7 +633,7 @@ export class BotController extends DurableObject<Env> {
     state = this.runtime();
     const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
     if (active > 0) return;
-    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     if (protectedPositions > 0 || Number(this.accounting().net_qty) > 1e-10) return;
 
     const symbol = state.symbol;
