@@ -800,47 +800,37 @@ export class BotController extends DurableObject<Env> {
       }
     }
   }
-  private async reconcileOrders(credentials: DemoCredentials): Promise<void> {
-    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) ORDER BY created_at ASC LIMIT 50");
-    for (const order of active) await this.reconcileOrder(credentials, order.client_order_id);
-    await this.reconcileProtectionOrders(credentials);
+  private async reconcileOrders(credentials: DemoCredentials): Promise<boolean> {
+    const active = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) ORDER BY created_at ASC");
+    for (const order of active) {
+      await this.reconcileOrder(credentials, order.client_order_id);
+      if (this.runtime().reconciliation_hold === 1) return false;
+    }
+    return await this.reconcileProtectionOrders(credentials);
   }
   private async reconcileOrder(credentials: DemoCredentials, clientOrderId: string): Promise<void> {
     const local = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", clientOrderId)[0];
     if (!local) return;
-    let order: any = null;
-    const realtime = await bybitGet(credentials, "/v5/order/realtime", {
-      category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, openOnly:"0", limit:"50"
-    });
-    order = realtime.result?.list?.[0] ?? null;
+    let response: BybitEnvelope;
+    try {
+      response = await bybitGet(credentials, "/v5/order/realtime", {
+        category:"spot", symbol:local.symbol, orderLinkId:clientOrderId
+      });
+    } catch (error) {
+      if (Date.now() - local.created_at > 20_000) this.hold("Unable to reconcile an order against Bybit Demo");
+      throw error;
+    }
+    let order = response.result?.list?.[0];
     if (!order) {
       const history = await bybitGet(credentials, "/v5/order/history", {
-        category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"50"
+        category:"spot", symbol:local.symbol, orderLinkId:clientOrderId
       });
-      order = history.result?.list?.[0] ?? null;
-      if (!order) {
-        const terminal = await bybitGet(credentials, "/v5/order/history", {
-          category:"spot", symbol:local.symbol, orderLinkId:clientOrderId,
-          orderStatus:"Cancelled,Rejected,Deactivated", limit:"50"
-        });
-        order = terminal.result?.list?.[0] ?? null;
-      }
+      order = history.result?.list?.[0];
     }
     if (!order) {
-      if (Date.now() - local.created_at > 20_000 && ["submitting","unknown","accepted"].includes(local.status)) {
-        this.hold("Bybit did not return the submitted order in realtime or history; no duplicate retry is allowed");
-      }
+      if (Date.now() - local.created_at > 20_000) this.hold("Order submission remains ambiguous after querying Bybit realtime and history");
       return;
     }
-    const statusMap: Record<string,string> = {
-      New:"open", PartiallyFilled:"partially_filled", Filled:"filled",
-      Cancelled:"cancelled", PartiallyFilledCanceled:"cancelled", Deactivated:"cancelled", Rejected:"rejected"
-    };
-    const venueStatus = String(order.orderStatus ?? "unknown");
-    const localStatus = statusMap[venueStatus] ?? "unknown";
-    this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,stop_loss=?,take_profit=? WHERE client_order_id=?",
-      String(order.orderId ?? local.order_id ?? ""), localStatus, String(order.cumExecQty ?? "0"),
-      String(order.avgPrice ?? ""), Date.now(), String(order.stopLoss ?? local.stop_loss ?? ""), String(order.takeProfit ?? local.take_profit ?? ""), clientOrderId);
     const fills = await bybitGetAll(credentials, "/v5/execution/list", {
       category:"spot", symbol:local.symbol, orderLinkId:clientOrderId, limit:"100"
     });
@@ -856,116 +846,47 @@ export class BotController extends DurableObject<Env> {
       }
       return;
     }
+    const status = String(order.orderStatus ?? "unknown");
+    const mapped = status === "New" ? "open" :
+      status === "PartiallyFilled" ? "partially_filled" :
+      status === "Filled" ? "filled" :
+      ["Cancelled","Deactivated","PartiallyFilledCanceled"].includes(status) ? "cancelled" :
+      status === "Rejected" ? "rejected" : "unknown";
+    this.ctx.storage.sql.exec("UPDATE bot_orders SET order_id=?,status=?,filled_quantity=?,average_price=?,updated_at=?,error=NULL WHERE client_order_id=?",
+      String(order.orderId ?? local.order_id ?? ""), mapped, String(order.cumExecQty ?? "0"),
+      String(order.avgPrice ?? ""), Date.now(), clientOrderId);
     if (local.side === "Buy" && filled > 0) {
-      if (Number(order.stopLoss ?? local.stop_loss ?? 0) <= 0 || Number(order.takeProfit ?? local.take_profit ?? 0) <= 0) {
-        this.hold("A filled Spot entry has no exchange-confirmed attached TP/SL bracket");
-        return;
-      }
       await this.ensureProtectionOrders(credentials, local, order);
+      if (this.runtime().reconciliation_hold === 1) return;
     }
-    this.log("order_reconciled", "Order state refreshed from Bybit Demo", {
-      client_order_id:clientOrderId, venue_status:venueStatus, filled:String(order.cumExecQty ?? "0")
-    });
+    this.log("order_reconciled", "Bybit Demo order state and fills reconciled", {client_order_id:clientOrderId,status:mapped,filled_quantity:String(order.cumExecQty ?? "0")});
   }
-  private async assertNoForeignOrders(credentials: DemoCredentials): Promise<boolean> {
-    const [normal, tpsl, oco] = await Promise.all([
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"Order",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"tpslOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",orderFilter:"OcoOrder",limit:"50"})
-    ]);
-    const protection = [...tpsl, ...oco];
-    const managedOrderIds = new Set<string>();
-    for (const order of this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")) {
-      managedOrderIds.add(order.client_order_id);
-      if (order.order_id) managedOrderIds.add(order.order_id);
-    }
-    const managedProtectionIds = new Set<string>();
-    for (const row of this.rows<{protection_order_ids:string}>("SELECT protection_order_ids FROM bot_orders")) {
-      try { for (const id of JSON.parse(row.protection_order_ids || "[]") as string[]) managedProtectionIds.add(id); } catch {}
-    }
-    if (hasForeignOpenOrders(normal, protection, managedOrderIds, managedProtectionIds)) {
-      this.hold("An unmanaged Spot order appeared on the Demo account, including another symbol; automatic trading paused");
-      return false;
-    }
-    return true;
-  }
-  private async ensureProtectionOrders(credentials: DemoCredentials, parent: BotOrderRow, venueOrder: any): Promise<void> {
-    const current = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE client_order_id=?", parent.client_order_id)[0];
-    let known: string[] = [];
-    try { known = JSON.parse(current?.protection_order_ids || "[]") as string[]; } catch {}
-    if (known.length) return;
-    const filledQty = Number(venueOrder.cumExecQty ?? parent.filled_quantity ?? 0);
-    const positionQty = Number(this.accounting().net_qty);
-    if (!Number.isFinite(filledQty) || filledQty <= 0 || !Number.isFinite(positionQty) || positionQty <= 0) return;
-    const [tpslRealtime, ocoRealtime, tpslHistory, ocoHistory, tpslTerminal, ocoTerminal, market] = await Promise.all([
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/realtime", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"tpslOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
-      bybitGetAll(credentials, "/v5/order/history", {category:"spot",symbol:parent.symbol,orderFilter:"OcoOrder",orderStatus:"Cancelled,Deactivated,Rejected",limit:"50"}),
-      bybitPublicGet("/v5/market/instruments-info", {category:"spot",symbol:parent.symbol})
-    ]);
-    const all = new Map<string,any>();
-    for (const item of [...tpslRealtime,...ocoRealtime,...tpslHistory,...ocoHistory,...tpslTerminal,...ocoTerminal]) {
-      const id = String(item.orderId ?? "");
-      if (id) all.set(id,item);
-    }
-    const lot = market.result?.list?.[0]?.lotSizeFilter ?? {};
-    const step = Number(lot.basePrecision ?? lot.qtyStep ?? 0);
-    const candidates = Array.from(all.values()).filter((item:any) => {
-      const created = Number(item.createdTime ?? 0);
-      const qty = Number(item.qty ?? 0);
-      return item.side === "Sell" && Number.isFinite(created) &&
-        created >= parent.created_at - 10_000 &&
-        protectionCoversQuantity(qty, positionQty, step) &&
-        protectionCoversQuantity(positionQty, qty, step);
-    });
-    const stopPrice = Number(parent.stop_loss ?? venueOrder.stopLoss ?? 0);
-    const takePrice = Number(parent.take_profit ?? venueOrder.takeProfit ?? 0);
-    const closeEnough = (value:number, expected:number) => Number.isFinite(value) && expected > 0 &&
-      Math.abs(value - expected) <= Math.max(expected * 0.001, 1e-8);
-    const isStop = (item:any) => closeEnough(Number(item.triggerPrice ?? 0), stopPrice) ||
-      closeEnough(Number(item.stopLoss ?? 0), stopPrice);
-    const isTake = (item:any) => closeEnough(Number(item.triggerPrice ?? 0), takePrice) ||
-      closeEnough(Number(item.takeProfit ?? 0), takePrice);
-    const hasStop = candidates.some(isStop);
-    const hasTake = candidates.some(isTake);
-    const matched = candidates.filter((item:any) => isStop(item) || isTake(item));
-    const ids = Array.from(new Set(matched.map((item:any) => String(item.orderId ?? "")).filter((id:string) => id.length > 0)));
-    if (hasStop && hasTake && ids.length > 0 && ids.length <= 2) {
-      this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids=?,updated_at=? WHERE client_order_id=?",
-        JSON.stringify(ids), Date.now(), parent.client_order_id);
-      this.log("protection_confirmed", "Bybit Demo Spot TP/SL OCO orders confirmed for the full bot-owned inventory", {
-        client_order_id:parent.client_order_id, protection_order_ids:ids, position_quantity:String(positionQty)
+  private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<boolean> {
+    const accounting = this.accounting();
+    const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
+    if (Number(accounting.net_qty) > 1e-10 && latestEntry &&
+        latestEntry.fills_synced === 1 &&
+        (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
+      const venueOrder = await bybitGet(credentials, "/v5/order/realtime", {
+        category:"spot", symbol:latestEntry.symbol, orderLinkId:latestEntry.client_order_id
       });
-    } else if (Date.now() - parent.created_at > 20_000) {
-      this.hold("Bybit accepted the Spot entry but full-size attached TP/SL OCO protection could not be verified");
-    }
-  }
-  private async reconcileProtectionOrders(credentials: DemoCredentials): Promise<void> {
-    if (Number(this.accounting().net_qty) > 1e-10) {
-      const latestEntry = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND CAST(filled_quantity AS REAL)>0 ORDER BY created_at DESC LIMIT 1")[0];
-      if (latestEntry && latestEntry.fills_synced === 1 && (!latestEntry.protection_order_ids || latestEntry.protection_order_ids === "[]")) {
-        await this.ensureProtectionOrders(credentials, latestEntry, {
-          cumExecQty:latestEntry.filled_quantity,
-          stopLoss:latestEntry.stop_loss,
-          takeProfit:latestEntry.take_profit
-        });
-        if (this.runtime().reconciliation_hold === 1) return;
-      }
+      const order = venueOrder.result?.list?.[0] ?? (await bybitGet(credentials, "/v5/order/history", {
+        category:"spot", symbol:latestEntry.symbol, orderLinkId:latestEntry.client_order_id
+      })).result?.list?.[0];
+      if (order) await this.ensureProtectionOrders(credentials, latestEntry, order);
+      if (this.runtime().reconciliation_hold === 1) return false;
     }
     const parents = this.rows<BotOrderRow>("SELECT * FROM bot_orders WHERE side='Buy' AND protection_order_ids!='[]'");
     for (const parent of parents) {
       let ids: string[] = [];
-      try { ids = JSON.parse(parent.protection_order_ids || "[]") as string[]; } catch {}
+      try { ids = JSON.parse(parent.protection_order_ids) as string[]; } catch {}
       if (!ids.length) continue;
       let allTerminal = true;
       for (const id of ids) {
         const child = await bybitFindProtectionOrder(credentials, parent.symbol, id);
         if (!child) {
           this.hold("A managed Spot TP/SL child order is missing from Bybit realtime and history");
-          return;
+          return false;
         }
         const fills = await bybitGetAll(credentials, "/v5/execution/list", {
           category:"spot", symbol:parent.symbol, orderId:id, limit:"100"
@@ -978,23 +899,30 @@ export class BotController extends DurableObject<Env> {
         const status = String(child.orderStatus ?? "unknown");
         if (!childFillsSynced) {
           const created = Number(child.createdTime ?? parent.created_at);
-          if (Date.now() - created > 20_000) this.hold("Bybit TP/SL execution history is incomplete; position accounting is held");
+          if (Date.now() - created > 20_000) {
+            this.hold("Bybit TP/SL execution history is incomplete; position accounting is held");
+            return false;
+          }
           allTerminal = false;
         }
         if (!["Filled","Cancelled","Deactivated","Rejected","PartiallyFilledCanceled"].includes(status)) allTerminal = false;
       }
-      if (allTerminal) {
-        if (Number(this.accounting().net_qty) > 1e-10) {
-          this.hold("Spot TP/SL OCO orders are terminal while bot-owned inventory remains; manual review required");
-          return;
-        }
+      const netQty = Number(this.accounting().net_qty);
+      if (allTerminal && netQty <= 1e-10) {
         this.ctx.storage.sql.exec("UPDATE bot_orders SET protection_order_ids='[]',updated_at=? WHERE client_order_id=?",
           Date.now(), parent.client_order_id);
-        this.log("protection_closed", "Spot TP/SL OCO completed and bot-owned inventory reconciled", {
-          client_order_id:parent.client_order_id
+        this.log("protection_closed", "Bybit Demo OCO bracket is terminal and bot inventory is flat", {
+          client_order_id:parent.client_order_id, protection_order_ids:ids
         });
+      } else if (allTerminal && netQty > 1e-10) {
+        this.hold("Spot TP/SL OCO orders are terminal but bot-owned inventory remains; manual reconciliation required");
+        return false;
+      } else if (!allTerminal && netQty <= 1e-10) {
+        this.hold("Spot TP/SL protection remains open after bot inventory reached zero; possible orphan order");
+        return false;
       }
     }
+    return this.runtime().reconciliation_hold === 0;
   }
   private persistFill(local: BotOrderRow, fill: any): void {
     const execId = String(fill.execId ?? "");
