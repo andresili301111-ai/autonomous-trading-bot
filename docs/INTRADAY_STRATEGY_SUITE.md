@@ -148,8 +148,12 @@ days, with a per-entry quote budget of 5–25 USDT matching the Telegram Demo
 setting. The JSON report includes aggregate metrics and a separate breakdown
 for each strategy. The workflow is research-only and does not submit orders. The downloader tries the EEA endpoint, the official Demo REST host, and then
 the global Bybit endpoints; it accepts an optional `BYBIT_API_BASE` override.
-Endpoint references: [Bybit V5 integration guide](https://bybit-exchange.github.io/docs/v5/guide)
-and [Demo Trading service](https://bybit-exchange.github.io/docs/v5/demo).
+If all Bybit hosts are blocked, automatic mode falls back to Binance Spot public
+market data. The report labels Binance as a research proxy, not a Bybit
+execution test. Manual runs can force `bybit` or `binance`.
+Endpoint references: [Bybit V5 integration guide](https://bybit-exchange.github.io/docs/v5/guide),
+[Bybit Demo Trading service](https://bybit-exchange.github.io/docs/v5/demo), and
+[Binance Spot market-data API](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints).
 The endpoint list follows the [Bybit V5 integration guide](https://bybit-exchange.github.io/docs/v5/guide)
 and [Bybit EU API documentation](https://bybit-exchange.github.io/eu-docs/v3/intro).
 
