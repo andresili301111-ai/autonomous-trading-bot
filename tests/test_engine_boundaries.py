@@ -884,3 +884,25 @@ def test_pipeline_halts_when_acknowledgement_publish_is_cancelled():
         assert adapter.submissions == 1
 
     asyncio.run(scenario())
+
+
+def test_lifecycle_accepts_future_returning_shutdown_hooks():
+    calls: list[str] = []
+
+    async def start_hook():
+        calls.append("start")
+
+    def shutdown_hook():
+        calls.append("shutdown")
+        future = asyncio.get_running_loop().create_future()
+        future.set_result(None)
+        return future
+
+    lifecycle = EngineLifecycle(startup=[start_hook], shutdown=[shutdown_hook])
+
+    async def scenario() -> None:
+        await lifecycle.start()
+        await lifecycle.stop()
+
+    asyncio.run(scenario())
+    assert calls == ["start", "shutdown"]
