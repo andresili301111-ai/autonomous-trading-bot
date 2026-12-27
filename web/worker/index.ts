@@ -1310,7 +1310,7 @@ export default {
       const controller = env.BOT_CONTROLLER.get(env.BOT_CONTROLLER.idFromName(await ownerKey(env)));
       if (path === "/api/bot/status") {
         if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
-        return secure(json(await controller.status()));
+        return secure(json(await controller.status(true)));
       }
       if (path === "/api/bot/journal") {
         if (req.method !== "GET") return secure(json({error:"method_not_allowed"},405,{Allow:"GET"}));
