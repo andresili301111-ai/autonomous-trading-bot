@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 
 from autotrader.exchanges.protocols import ExchangeAdapter, ReadOnlyExchangeAdapter
+from autotrader.order_constraints import MarketOrderConstraints
 from autotrader.exchanges import (
     BinanceSpotDemoAdapter,
     BybitDerivativesDemoAdapter,
@@ -71,7 +72,7 @@ async def test_binance_adapter_switches_demo_and_reads_market_constraints():
     markets = await adapter.fetch_markets()
     assert markets[0]["symbol"] == "BTC/USDT"
     assert markets[0]["precision"]["amount"] == 6
-    assert markets[0]["limits"]["amount"]["min"] == 0.00001
+    assert markets[0]["limits"]["amount"]["min"] == "0.00001"
     await adapter.close()
 
 
@@ -148,3 +149,34 @@ def test_demo_credentials_fail_when_environment_is_incomplete(monkeypatch):
     monkeypatch.delenv("BYBIT_DEMO_API_SECRET", raising=False)
     with pytest.raises(ValueError, match="missing BYBIT_DEMO_API_KEY"):
         DemoCredentials.from_env("BYBIT_DEMO")
+
+
+
+@pytest.mark.asyncio
+async def test_ccxt_float_market_limits_are_normalized_before_risk_validation():
+    exchange = FakeExchange()
+    adapter = BinanceSpotDemoAdapter(exchange=exchange)
+    market = (await adapter.fetch_markets())[0]
+    constraints = MarketOrderConstraints.from_ccxt_market(market)
+    assert constraints.min_amount == Decimal("0.00001")
+    assert constraints.min_cost == Decimal("5")
+    assert isinstance(market["limits"]["amount"]["min"], str)
+
+
+def test_zero_ccxt_limit_is_not_misrepresented_as_a_valid_minimum():
+    market = BinanceSpotDemoAdapter._market_record(
+        "BTC/USDT",
+        {
+            "limits": {
+                "amount": {"min": 0.0, "max": 10.0},
+                "cost": {"min": 0.0, "max": 1000.0},
+                "price": {"min": 0.0, "max": 100000.0},
+            },
+            "precision": {},
+        },
+    )
+    constraints = MarketOrderConstraints.from_ccxt_market(market)
+    assert constraints.min_amount is None
+    assert constraints.min_cost is None
+    assert constraints.max_amount == Decimal("10")
+    assert constraints.max_cost == Decimal("1000")
