@@ -71,3 +71,47 @@ def test_sma_strategy_waits_for_warmup():
     strategy = MovingAverageCross("TEST", fast_period=2, slow_period=3)
     assert strategy.on_bar(bar(0, 10, 10)) == ()
     assert strategy.on_bar(bar(1, 11, 11)) == ()
+
+
+
+def test_engine_rejects_sell_intent_larger_than_available_position():
+    class BuyThenOversell:
+        def __init__(self):
+            self.count = 0
+
+        def on_bar(self, candle):
+            self.count += 1
+            if self.count == 1:
+                return (OrderIntent("TEST", Side.BUY, Decimal(1), "entry"),)
+            if self.count == 2:
+                return (OrderIntent("TEST", Side.SELL, Decimal(2), "invalid oversell"),)
+            return ()
+
+    with pytest.raises(ValueError, match="exceeds available long position"):
+        BacktestEngine(
+            BacktestConfig(
+                initial_cash=Decimal(100),
+                fee_rate=Decimal(0),
+                slippage_rate=Decimal(0),
+            )
+        ).run(BuyThenOversell(), [bar(0, 10, 10), bar(1, 10, 10), bar(2, 10, 10)])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"initial_cash": 1000.0},
+        {"fee_rate": 0.001},
+        {"slippage_rate": True},
+        {"max_participation_rate": 0.1},
+    ],
+)
+def test_backtest_config_rejects_untyped_numeric_values(changes):
+    values = {
+        "initial_cash": Decimal(1000),
+        "fee_rate": Decimal("0.001"),
+        "slippage_rate": Decimal("0.0005"),
+    }
+    values.update(changes)
+    with pytest.raises(TypeError):
+        BacktestConfig(**values)
