@@ -596,7 +596,7 @@ export class BotController extends DurableObject<Env> {
         this.ctx.storage.sql.exec("UPDATE bot_runtime SET status='stopped',last_error=NULL,updated_at=? WHERE id=1", Date.now());
         this.log("bot_stopped", "New entries disabled; managed orders are terminal and OCO protection remains active");
       }
-      const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]' OR (status IN ('filled','cancelled') AND fills_synced=0) OR status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+      const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0 OR (status IN ('filled','cancelled') AND fills_synced=0) OR status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
       if (pending > 0 || decimalUnits(this.accounting().net_qty) > 0n) await this.ctx.storage.setAlarm(Date.now() + 60_000);
       else await this.ctx.storage.deleteAlarm();
       return this.status();
@@ -661,7 +661,7 @@ export class BotController extends DurableObject<Env> {
           this.log("stopped_reconciliation_error", error instanceof Error ? error.message : "unknown_reconciliation_error");
         }
         const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
-        const protectedCount = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+        const protectedCount = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
         if (active > 0 || protectedCount > 0 || decimalUnits(this.accounting().net_qty) > 0n) {
           await this.ctx.storage.setAlarm(Date.now() + 60_000);
         } else {
@@ -678,7 +678,13 @@ export class BotController extends DurableObject<Env> {
         message.slice(0,500), Date.now());
       this.log("tick_error", message);
     }
-    if (this.runtime().enabled === 1) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    const afterTick = this.runtime();
+    const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0 OR (status IN ('filled','cancelled') AND fills_synced=0) OR status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    if (afterTick.enabled === 1 || pending > 0 || decimalUnits(this.accounting().net_qty) > 0n) {
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
   }
   private async tick(): Promise<void> {
     let state = this.runtime();
@@ -690,9 +696,9 @@ export class BotController extends DurableObject<Env> {
     if (!(await this.assertNoForeignOrders(credentials))) return;
     state = this.runtime();
     if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
     if (active > 0) return;
-    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state='active' AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     if (protectedPositions > 0) return;
 
     const symbol = state.symbol;
