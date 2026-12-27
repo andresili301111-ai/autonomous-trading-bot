@@ -1,0 +1,5 @@
+export function hasSpotTradePermission(permissions: unknown): boolean {
+  if (!permissions || typeof permissions !== "object") return false;
+  const spot = (permissions as { Spot?: unknown }).Spot;
+  return Array.isArray(spot) && spot.includes("SpotTrade");
+}
