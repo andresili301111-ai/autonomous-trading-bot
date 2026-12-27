@@ -709,13 +709,19 @@ export class BotController extends DurableObject<Env> {
     if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
     const credentials = await loadStoredDemo(this.env);
     if (!credentials) { this.hold("Demo credentials are missing"); return; }
-    await this.reconcileOrders(credentials);
-    if (!(await this.assertNoForeignOrders(credentials, state.symbol))) return;
+    const preflight = await this.withExecutionLock(async () => {
+      if (!isCurrentRun(this.runtime(),generation)) return false;
+      const reconciled = await this.reconcileOrders(credentials);
+      if (!reconciled || !isCurrentRun(this.runtime(),generation)) return false;
+      const ordersClean = await this.assertNoForeignOrders(credentials);
+      return ordersClean && isCurrentRun(this.runtime(),generation);
+    });
+    if (!preflight) return;
     state = this.runtime();
-    if (state.enabled !== 1 || state.reconciliation_hold === 1) return;
-    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested')")[0]?.count ?? 0;
+    if (!isCurrentRun(state,generation)) return;
+    const active = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
     if (active > 0) return;
-    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+    const protectedPositions = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state='active' AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
     if (protectedPositions > 0) return;
 
     const symbol = state.symbol;
@@ -809,7 +815,8 @@ export class BotController extends DurableObject<Env> {
       qty_step: String(lot.basePrecision ?? lot.qtyStep ?? ""),
       min_qty: String(lot.minOrderQty ?? ""),
       min_notional: String(lot.minOrderAmt ?? "0"),
-      tick_size: String(priceFilter.tickSize ?? "")
+      tick_size: String(priceFilter.tickSize ?? ""),
+      ask_price: askRaw
     };
     const decision = await this.env.PYTHON_ENGINE.evaluate({
       account_mode:"demo", market_type:"spot", symbol,
@@ -817,7 +824,7 @@ export class BotController extends DurableObject<Env> {
       bars, account:accountSnapshot, config:{order_notional_usdt:state.order_notional}
     });
     const latestAfterEvaluation = this.runtime();
-    if (latestAfterEvaluation.enabled !== 1 || latestAfterEvaluation.reconciliation_hold === 1 || latestAfterEvaluation.generation !== generation) return;
+    if (!isCurrentRun(latestAfterEvaluation,generation)) return;
     const accountJson = {
       equity:equityRaw, available_usdt:formatUnits(availableQuoteUnits), mark_price:markRaw,
       base_coin:baseCoin, base_balance:formatUnits(totalBaseUnits), bot_position_qty:accounting.net_qty,
@@ -845,11 +852,11 @@ export class BotController extends DurableObject<Env> {
     if (!Number.isFinite(barTimestamp) || barTimestamp <= 0) return;
     await this.withExecutionLock(async () => {
       const latestBeforeSubmit = this.runtime();
-      if (latestBeforeSubmit.enabled !== 1 || latestBeforeSubmit.reconciliation_hold === 1 || latestBeforeSubmit.generation !== generation) return;
-      const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0)")[0]?.count ?? 0;
-      const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_order_ids!='[]'")[0]?.count ?? 0;
+      if (!isCurrentRun(latestBeforeSubmit,generation)) return;
+      const pending = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE status IN ('submitting','unknown','accepted','open','partially_filled','cancel_requested') OR (status IN ('filled','cancelled') AND fills_synced=0) OR (protection_state='pending' AND CAST(filled_quantity AS REAL)>0)")[0]?.count ?? 0;
+      const protectedNow = this.rows<{count:number}>("SELECT COUNT(*) AS count FROM bot_orders WHERE protection_state IN ('pending','active') AND CAST(filled_quantity AS REAL)>0")[0]?.count ?? 0;
       if (pending > 0 || protectedNow > 0 || decimalUnits(this.accounting().net_qty) > 0n) return;
-      if (!(await this.assertNoForeignOrders(credentials, symbol))) return;
+      if (!(await this.assertNoForeignOrders(credentials))) return;
       const [freshWallet, finalTickerResponse] = await Promise.all([
         bybitGet(credentials, "/v5/account/wallet-balance", {accountType:"UNIFIED"}),
         bybitPublicGet("/v5/market/tickers", {category:"spot",symbol})
@@ -866,6 +873,15 @@ export class BotController extends DurableObject<Env> {
         this.hold("Fresh Bybit ticker is unavailable or stale at the final order gate");
         return;
       }
+      const finalSpreadUnits = finalAskUnits >= finalMarkUnits ? finalAskUnits - finalMarkUnits : finalMarkUnits - finalAskUnits;
+      const askMoveUnits = finalAskUnits >= askUnits ? finalAskUnits - askUnits : askUnits - finalAskUnits;
+      const markMoveUnits = finalMarkUnits >= markUnits ? finalMarkUnits - markUnits : markUnits - finalMarkUnits;
+      if (finalSpreadUnits * 10_000n > finalMarkUnits * 25n ||
+          askMoveUnits * 10_000n > askUnits * 25n ||
+          markMoveUnits * 10_000n > markUnits * 25n) {
+        this.log("strategy_hold","Entry skipped because the final Bybit quote moved more than 0.25% from the evaluated quote",{initial_mark:markRaw,initial_ask:askRaw,final_mark:finalMarkRaw,final_ask:finalAskRaw});
+        return;
+      }
       const freshAccount = freshWallet.result?.list?.[0] ?? {};
       const freshCoins = Array.isArray(freshAccount.coin) ? freshAccount.coin : [];
         const freshBaseUnits = decimalUnits((freshCoins.find((coin:any) => coin.coin === baseCoin) ?? {}).walletBalance ?? "0");
@@ -874,6 +890,7 @@ export class BotController extends DurableObject<Env> {
       const freshLockedUnits = decimalUnits(freshQuoteRow.locked ?? "0");
       const freshAvailableQuoteUnits = freshQuoteBalanceUnits > freshLockedUnits ? freshQuoteBalanceUnits - freshLockedUnits : 0n;
       const freshEquityUnits = decimalUnits(freshAccount.totalEquity ?? "0");
+      if (!isCurrentRun(this.runtime(),generation)) return;
       if (freshBaseUnits > 0n) {
         this.hold("A Spot base-asset balance appeared outside the bot before order submission");
         return;
@@ -906,6 +923,13 @@ export class BotController extends DurableObject<Env> {
     const takeProfitUnits = decimalUnits(takeProfit);
     if (takeProfitUnits <= finalAskUnits || takeProfitUnits <= finalMarkUnits) {
       this.hold("Protective Take Profit failed pre-trade validation");
+      return;
+    }
+    const stopDistanceUnits = finalAskUnits - stopLossUnits;
+    const takeDistanceUnits = takeProfitUnits - finalAskUnits;
+    if (stopDistanceUnits * 10_000n < finalAskUnits * 150n || stopDistanceUnits * 10_000n > finalAskUnits * 250n ||
+        takeDistanceUnits * 10_000n < finalAskUnits * 300n || takeDistanceUnits * 10_000n > finalAskUnits * 500n) {
+      this.hold("TP/SL distances must remain within the approved 2% stop and 4% take-profit bands from the final executable ask");
       return;
     }
     const orderBody: Record<string, unknown> = {
