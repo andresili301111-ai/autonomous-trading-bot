@@ -7,10 +7,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from itertools import pairwise
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
