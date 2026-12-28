@@ -198,7 +198,7 @@ async def run_demo_trading_cycle(
     risk_anchors: dict[str, str],
     max_symbols: int = 10,
     allowed_symbols: Sequence[str] = ("BTC/USDT",),
-    max_order_notional: Decimal = Decimal("10"),
+    max_order_notional: Decimal = Decimal(10),
     persist_progress: Callable[[dict[str, int]], None] | None = None,
     persist_risk_anchors: Callable[[dict[str, str]], None] | None = None,
 ) -> dict[str, Any]:
