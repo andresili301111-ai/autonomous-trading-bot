@@ -1,0 +1,316 @@
+"""Low-footprint Bybit Demo Spot trading cycle with independent risk authorization."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from autotrader.engine.event_bus import EventBus
+from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+from autotrader.engine.risk_gate import IndependentRiskGate
+from autotrader.persistence.store import SqlAlchemyEventStore
+from autotrader.risk_policy import (
+    AccountRiskSnapshot,
+    PortfolioRiskLimits,
+    PortfolioRiskPolicy,
+)
+from autotrader.strategy.ema_rsi_atr import EmaRsiAtrSpotStrategy
+
+ZERO = Decimal(0)
+DUST = Decimal("0.00000001")
+QUOTE = "USDT"
+
+
+def _decimal(value: Any, name: str) -> Decimal:
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{name} is missing or invalid")
+    result = value if isinstance(value, Decimal) else Decimal(str(value))
+    if not result.is_finite():
+        raise ValueError(f"{name} must be finite")
+    return result
+
+
+def _timestamp(value: Any, name: str) -> datetime:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} timestamp is missing")
+    result = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+    age = (datetime.now(timezone.utc) - result).total_seconds()
+    if age < -1 or age > 10:
+        raise ValueError(f"{name} ticker is stale")
+    return result
+
+
+def _candidate_symbols(snapshot: Mapping[str, Any], markets: Mapping[str, Any]) -> list[str]:
+    group = (snapshot.get("groups") or {}).get("bybit:spot")
+    if not isinstance(group, Mapping) or group.get("status") != "complete":
+        raise RuntimeError("fresh Bybit Spot market-universe group is unavailable")
+    candidates = group.get("candidates")
+    if not isinstance(candidates, list):
+        raise RuntimeError("Bybit Spot candidate list is invalid")
+    symbols = []
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            continue
+        symbol = candidate.get("symbol")
+        market = markets.get(symbol) if isinstance(symbol, str) else None
+        if (
+            isinstance(market, Mapping)
+            and market.get("spot") is True
+            and market.get("active") is True
+            and market.get("quote") == QUOTE
+        ):
+            symbols.append(symbol)
+    if not symbols:
+        raise RuntimeError("no active Bybit USDT Spot symbols are available")
+    return sorted(set(symbols))
+
+
+def verify_spot_recovery(
+    report: Mapping[str, Any],
+    *,
+    store: SqlAlchemyEventStore,
+    venue: str,
+    markets: Mapping[str, Mapping[str, Any]],
+) -> tuple[bool, str]:
+    """Release the startup hold only when every material Spot balance is explained by durable fills."""
+    if not isinstance(report.get("balances"), Mapping):
+        return False, "venue balance snapshot is missing"
+    orders = store.list_orders(venue=venue, limit=10_000)
+    fills = store.list_fills(venue=venue, limit=10_000)
+    if len(orders) >= 10_000 or len(fills) >= 10_000:
+        return False, "local order or fill history exceeded the reconciliation safety limit"
+
+    order_by_id = {row.id: row for row in orders}
+    base_by_asset: dict[str, Mapping[str, Any]] = {}
+    for symbol, market in markets.items():
+        if market.get("spot") is True and market.get("quote") == QUOTE:
+            base = market.get("base")
+            if isinstance(base, str) and base:
+                base_by_asset[base] = market
+
+    expected: dict[str, Decimal] = {}
+    for fill in fills:
+        order = order_by_id.get(fill.order_id)
+        if order is None or order.side not in {"buy", "sell"}:
+            return False, "a persisted fill has no matching order side"
+        market = markets.get(fill.instrument_id)
+        if not isinstance(market, Mapping) or market.get("quote") != QUOTE:
+            return False, f"fill market metadata is unavailable for {fill.instrument_id}"
+        base = market.get("base")
+        if not isinstance(base, str) or not base:
+            return False, f"fill base currency is unavailable for {fill.instrument_id}"
+        signed = fill.quantity if order.side == "buy" else -fill.quantity
+        expected[base] = expected.get(base, ZERO) + signed
+
+    for order in orders:
+        if order.venue_order_id is None and order.status not in {"rejected", "not_submitted"}:
+            return False, "an order submission has an unknown venue outcome"
+    for venue_order in report.get("open_orders", ()):
+        venue_order_id = getattr(venue_order, "venue_order_id", None)
+        if not venue_order_id:
+            return False, "an open venue order has no identifier"
+        local = store.find_order(venue=venue, venue_order_id=venue_order_id)
+        if local is None or local.client_order_id.startswith("external:"):
+            return False, "an open order is not owned by this trading engine"
+
+    balances = report["balances"]
+    for asset, raw_amount in balances.items():
+        amount = _decimal(raw_amount, f"balance.{asset}")
+        if asset == QUOTE or amount <= DUST:
+            continue
+        market = base_by_asset.get(str(asset))
+        if market is None:
+            return False, f"unvalued or unsupported Spot asset balance: {asset}"
+        minimum_raw = ((market.get("limits") or {}).get("amount") or {}).get("min")
+        minimum = _decimal(minimum_raw, f"{asset}.minimum_amount") if minimum_raw is not None else DUST
+        tolerance = max(DUST, minimum / Decimal(2), abs(expected.get(str(asset), ZERO)) * Decimal("0.002"))
+        if abs(amount - expected.get(str(asset), ZERO)) > tolerance:
+            return False, f"exchange balance for {asset} does not match persisted Demo fills"
+
+    for asset, quantity in expected.items():
+        if quantity < ZERO:
+            return False, f"persisted fills imply a negative Spot balance for {asset}"
+        actual = _decimal(balances.get(asset, ZERO), f"balance.{asset}")
+        if abs(actual - quantity) > max(DUST, abs(quantity) * Decimal("0.002")):
+            return False, f"persisted fills do not reconcile with the exchange balance for {asset}"
+    return True, "Spot balances match durable order and fill history"
+
+
+async def _drain_events(bus: EventBus) -> None:
+    async for _event in bus.consume():
+        pass
+
+
+async def run_demo_trading_cycle(
+    *,
+    exchange: Any,
+    market_adapter: Any,
+    lifecycle: Any,
+    store: SqlAlchemyEventStore,
+    market_universe: Mapping[str, Any],
+    last_processed: dict[str, int],
+    risk_anchors: dict[str, str],
+    max_symbols: int = 10,
+) -> dict[str, Any]:
+    """Evaluate the most liquid Bybit USDT Spot pairs and submit at most one order per cycle."""
+    markets = await exchange.load_markets()
+    symbols = _candidate_symbols(market_universe, markets)
+    tickers = await exchange.fetch_tickers(symbols)
+    ranked: list[tuple[Decimal, str]] = []
+    for symbol in symbols:
+        ticker = tickers.get(symbol) or {}
+        volume = ticker.get("quoteVolume")
+        if volume is None and ticker.get("baseVolume") is not None and ticker.get("last") is not None:
+            volume = _decimal(ticker["baseVolume"], "baseVolume") * _decimal(ticker["last"], "last")
+        if volume is not None:
+            ranked.append((_decimal(volume, "quoteVolume"), symbol))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    selected = [symbol for _, symbol in ranked[:max_symbols]]
+    if not selected:
+        raise RuntimeError("Bybit returned no liquid USDT Spot tickers")
+
+    balance = await exchange.fetch_balance()
+    totals = balance.get("total") or {}
+    free = balance.get("free") or {}
+    now = datetime.now(timezone.utc)
+    account_state_at = datetime.now(timezone.utc)
+    quote_equity = _decimal(totals.get(QUOTE, ZERO), "USDT total balance")
+    available_quote = _decimal(free.get(QUOTE, ZERO), "USDT free balance")
+
+    asset_prices: dict[str, Decimal] = {}
+    asset_markets: dict[str, Mapping[str, Any]] = {}
+    for symbol, market in markets.items():
+        if market.get("spot") is True and market.get("quote") == QUOTE:
+            base = market.get("base")
+            if isinstance(base, str) and base and base not in asset_markets:
+                asset_markets[base] = market
+                ticker = tickers.get(symbol)
+                if ticker and ticker.get("last") is not None:
+                    asset_prices[base] = _decimal(ticker["last"], f"{symbol}.last")
+
+    equity = quote_equity
+    gross_exposure = ZERO
+    open_positions = 0
+    for asset, raw_amount in totals.items():
+        if asset == QUOTE:
+            continue
+        amount = _decimal(raw_amount, f"balance.{asset}")
+        if amount <= DUST:
+            continue
+        price = asset_prices.get(str(asset))
+        if price is None:
+            raise RuntimeError(f"cannot value existing Demo balance for {asset} in USDT")
+        notional = amount * price
+        equity += notional
+        gross_exposure += notional
+        open_positions += 1
+
+    day = now.date().isoformat()
+    stored_day = risk_anchors.get("utc_day")
+    day_start = (
+        _decimal(risk_anchors.get("daily_start_equity"), "daily_start_equity")
+        if stored_day == day and risk_anchors.get("daily_start_equity") else equity
+    )
+    previous_peak = (
+        _decimal(risk_anchors.get("peak_equity"), "peak_equity")
+        if risk_anchors.get("peak_equity") else equity
+    )
+    peak_equity = max(previous_peak, equity)
+    next_anchors = {
+        "utc_day": day,
+        "daily_start_equity": str(day_start),
+        "peak_equity": str(peak_equity),
+    }
+
+    strategy = EmaRsiAtrSpotStrategy()
+    policy = PortfolioRiskPolicy(PortfolioRiskLimits(), version="spot-risk-v1")
+    outcomes: list[dict[str, Any]] = []
+    processed = dict(last_processed)
+
+    for symbol in selected:
+        ticker = tickers.get(symbol) or {}
+        price = _decimal(ticker.get("last"), f"{symbol}.last")
+        market_at = _timestamp(ticker.get("timestamp"), f"{symbol}")
+        candles = await exchange.fetch_ohlcv(symbol, timeframe="5m", limit=100)
+        if not isinstance(candles, Sequence) or len(candles) < 53:
+            continue
+        closed_candles = candles[:-1]
+        candle_timestamp = int(closed_candles[-1][0])
+        if candle_timestamp <= processed.get(symbol, 0):
+            continue
+
+        market = markets[symbol]
+        market_metadata = market_adapter._market_record(symbol, market)
+        base = market.get("base")
+        if not isinstance(base, str) or not base:
+            continue
+        position_quantity = _decimal(totals.get(base, ZERO), f"{base}.total")
+        current_exposure = position_quantity * price
+        snapshot = AccountRiskSnapshot(
+            instrument_id=symbol,
+            equity=equity,
+            available_margin=max(available_quote, DUST),
+            gross_exposure=gross_exposure,
+            current_instrument_exposure=current_exposure,
+            current_instrument_quantity=position_quantity,
+            open_positions=open_positions,
+            leverage=ONE,
+            daily_start_equity=day_start,
+            peak_equity=peak_equity,
+            mark_price=price,
+            contract_multiplier=ONE,
+            market_data_at=market_at,
+            account_state_at=account_state_at,
+            account_mode="demo",
+            trading_enabled=True,
+            emergency_stop=False,
+            market_metadata=market_metadata,
+        )
+        proposal_snapshot = {
+            "symbol": symbol,
+            "candles": closed_candles,
+            "mark_price": price,
+            "position_quantity": position_quantity,
+            "equity": equity,
+            "available_quote": available_quote,
+        }
+        bus = EventBus(maxsize=100)
+        consumer = __import__("asyncio").create_task(_drain_events(bus))
+        pipeline = TradingPipeline(
+            strategy=strategy,
+            risk_gate=IndependentRiskGate.from_portfolio_policy(policy),
+            execution=lifecycle,
+            events=bus,
+            event_store=store,
+            require_startup_reconciliation=False,
+        )
+        try:
+            result = await pipeline.process_snapshot(proposal_snapshot, snapshot)
+        except ReconciliationRequiredError:
+            raise
+        finally:
+            bus.close()
+            await consumer
+        processed[symbol] = candle_timestamp
+        if result:
+            outcomes.extend({
+                "symbol": symbol,
+                "approved": item.approved,
+                "reason": item.reason,
+                "venue_order_id": item.venue_order_id,
+                "quantity": str(item.approved_quantity) if item.approved_quantity is not None else None,
+            } for item in result)
+            if any(item.approved for item in result):
+                for item in result:
+                    if item.approved and item.venue_order_id:
+                        await lifecycle.refresh_order(item.venue_order_id, symbol)
+                break
+
+    return {
+        "outcomes": outcomes,
+        "last_processed": processed,
+        "risk_anchors": next_anchors,
+        "symbols_evaluated": len(selected),
+        "selected_symbols": selected,
+    }
