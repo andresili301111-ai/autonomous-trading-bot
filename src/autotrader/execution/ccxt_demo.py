@@ -46,6 +46,9 @@ class DemoOrderSnapshot:
     average_price: Decimal | None
     cost: Decimal | None
     timestamp: datetime | None
+    trigger_price: Decimal | None = None
+    order_filter: str | None = None
+    info: Mapping[str, Any] | None = None
 
     @classmethod
     def from_ccxt(cls, order: Mapping[str, Any]) -> DemoOrderSnapshot:
@@ -82,6 +85,16 @@ class DemoOrderSnapshot:
             else None
         )
         client_id = order.get("clientOrderId") or order.get("client_order_id")
+        raw_info = order.get("info")
+        info = dict(raw_info) if isinstance(raw_info, Mapping) else {}
+        trigger_raw = (
+            order.get("triggerPrice")
+            or order.get("stopPrice")
+            or info.get("triggerPrice")
+        )
+        trigger_price = _decimal(trigger_raw, "order.trigger_price", optional=True)
+        order_filter_raw = info.get("stopOrderType") or info.get("orderFilter")
+        order_filter = str(order_filter_raw).lower() if order_filter_raw else None
         return cls(
             venue_order_id=order_id,
             client_order_id=str(client_id) if client_id is not None else None,
@@ -95,6 +108,9 @@ class DemoOrderSnapshot:
             average_price=average,
             cost=cost,
             timestamp=timestamp,
+            trigger_price=trigger_price,
+            order_filter=order_filter,
+            info=info,
         )
 
 
@@ -117,6 +133,7 @@ class CCXTDemoExecutionAdapter:
         self.market_type = market_adapter.market_type
         self._configuration_lock = asyncio.Lock()
         self._configured: set[tuple[str, str, str, str]] = set()
+        self._submitted_protection: dict[str, dict[str, str]] = {}
 
     def _require_auth(self) -> None:
         if self.account_mode is not AccountMode.DEMO:
@@ -366,7 +383,21 @@ class CCXTDemoExecutionAdapter:
             raise
 
         snapshot = DemoOrderSnapshot.from_ccxt(result)
+        if params.get("stopLoss") and params.get("takeProfit"):
+            self._submitted_protection[snapshot.venue_order_id] = {
+                "proposal_id": authorization.proposal_id.hex,
+                "instrument_id": authorization.instrument_id,
+                "side": authorization.side.value,
+                "stop_loss_price": str(params["stopLoss"]["triggerPrice"]),
+                "take_profit_price": str(params["takeProfit"]["triggerPrice"]),
+                "quantity": format(amount, "f"),
+            }
         return snapshot.venue_order_id
+
+    def protection_for_order(self, venue_order_id: str) -> Mapping[str, str] | None:
+        """Return the exact rounded attached protection sent with an accepted order."""
+        protection = self._submitted_protection.get(venue_order_id)
+        return dict(protection) if protection is not None else None
 
     async def submit_order(self, authorization: ExecutionAuthorization) -> str:
         """Protocol-compatible alias for the Demo-only submit method."""
