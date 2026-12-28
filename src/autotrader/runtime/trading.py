@@ -400,6 +400,18 @@ async def run_demo_trading_cycle(
                 for item in result:
                     if item.approved and item.venue_order_id:
                         await lifecycle.refresh_order(item.venue_order_id, symbol)
+                post_entry_report = await lifecycle.reconcile()
+                post_entry_safe, post_entry_reason = verify_spot_recovery(
+                    post_entry_report,
+                    store=store,
+                    venue="bybit",
+                    markets=markets,
+                )
+                if not post_entry_safe:
+                    raise RuntimeError(
+                        f"post-entry Demo reconciliation did not confirm the position and TP/SL: "
+                        f"{post_entry_reason}"
+                    )
                 break
 
     return {
