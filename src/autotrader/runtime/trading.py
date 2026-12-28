@@ -77,7 +77,11 @@ def verify_spot_recovery(
     venue: str,
     markets: Mapping[str, Mapping[str, Any]],
 ) -> tuple[bool, str]:
-    """Release the startup hold only when every material Spot balance is explained by durable fills."""
+    """Release the startup hold only after complete history and Spot protection reconciliation."""
+    if report.get("complete") is not True:
+        return False, "venue current-state reconciliation is incomplete"
+    if report.get("history_complete") is not True:
+        return False, "venue order/fill history coverage is incomplete"
     if not isinstance(report.get("balances"), Mapping):
         return False, "venue balance snapshot is missing"
     orders = store.list_orders(venue=venue, limit=10_000)
@@ -108,6 +112,10 @@ def verify_spot_recovery(
             return client_order_id in known_protection_ids
 
     order_by_id = {row.id: row for row in orders}
+    for order in orders:
+        if not is_engine_order(order.client_order_id):
+            return False, "local history contains an order not owned by this trading engine"
+
     base_by_asset: dict[str, Mapping[str, Any]] = {}
     for market in markets.values():
         if market.get("spot") is True and market.get("quote") == QUOTE:
