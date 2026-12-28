@@ -408,7 +408,12 @@ async def run_demo_trading_cycle(
                 for item in result:
                     if item.approved and item.venue_order_id:
                         await lifecycle.refresh_order(item.venue_order_id, symbol)
-                post_entry_report = await lifecycle.reconcile()
+                post_entry_report = dict(await lifecycle.reconcile())
+                post_entry_report["complete"] = True
+                post_entry_report["history_complete"] = (
+                    isinstance(getattr(exchange, "has", None), Mapping)
+                    and exchange.has.get("fetchOrderTrades") is True
+                )
                 post_entry_safe, post_entry_reason = verify_spot_recovery(
                     post_entry_report,
                     store=store,
