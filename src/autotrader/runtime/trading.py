@@ -160,12 +160,14 @@ def _portfolio_values(
 ) -> tuple[Mapping[str, Any], Decimal, Decimal, Decimal, int]:
     totals = balance.get("total") or {}
     free = balance.get("free") or {}
-    available_quote = _decimal(free.get(QUOTE, ZERO), "USDT free balance")
-    equity = _decimal(totals.get(QUOTE, ZERO), "USDT total balance")
+    available_quote = _decimal(free.get(QUOTE) or ZERO, "USDT free balance")
+    equity = _decimal(totals.get(QUOTE) or ZERO, "USDT total balance")
     gross_exposure = ZERO
     open_positions = 0
     for asset, raw_amount in totals.items():
         if asset == QUOTE:
+            continue
+        if raw_amount is None:
             continue
         amount = _decimal(raw_amount, f"balance.{asset}")
         if amount <= DUST:
@@ -291,7 +293,7 @@ async def run_demo_trading_cycle(
         base = market.get("base")
         if not isinstance(base, str) or not base:
             continue
-        position_quantity = _decimal(totals.get(base, ZERO), f"{base}.total")
+        position_quantity = _decimal(totals.get(base) or ZERO, f"{base}.total")
         if position_quantity <= DUST:
             position_quantity = ZERO
         current_exposure = position_quantity * price
@@ -373,8 +375,8 @@ async def run_demo_trading_cycle(
             totals, available_quote, equity, gross_exposure, open_positions = _portfolio_values(
                 balance, asset_prices
             )
-            position_quantity = _decimal(totals.get(base, ZERO), f"{base}.total")
-            free_base = _decimal((balance.get("free") or {}).get(base, ZERO), f"{base}.free")
+            position_quantity = _decimal(totals.get(base) or ZERO, f"{base}.total")
+            free_base = _decimal((balance.get("free") or {}).get(base) or ZERO, f"{base}.free")
             if position_quantity <= DUST:
                 continue
             if free_base + DUST < position_quantity:
