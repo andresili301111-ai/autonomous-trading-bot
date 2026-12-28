@@ -14,4 +14,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    Base.metadata.drop_all(bind=op.get_bind())
+    # The event/order/fill/position tables may predate this integration and
+    # contain durable trading history. Never drop those shared tables on
+    # rollback; this integration only owns the runtime-state table.
+    op.drop_table("engine_runtime_state")
