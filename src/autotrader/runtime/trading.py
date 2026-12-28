@@ -93,6 +93,7 @@ def verify_spot_recovery(
                 base_by_asset[base] = market
 
     expected: dict[str, Decimal] = {}
+    external_net: dict[str, Decimal] = {}
     for fill in fills:
         order = order_by_id.get(fill.order_id)
         if order is None or order.side not in {"buy", "sell"}:
@@ -105,6 +106,10 @@ def verify_spot_recovery(
             return False, f"fill base currency is unavailable for {fill.instrument_id}"
         signed = fill.quantity if order.side == "buy" else -fill.quantity
         expected[base] = expected.get(base, ZERO) + signed
+        try:
+            UUID(hex=order.client_order_id)
+        except (ValueError, TypeError):
+            external_net[base] = external_net.get(base, ZERO) + signed
 
     for order in orders:
         if order.venue_order_id is None and order.status not in {"rejected", "not_submitted"}:
@@ -134,6 +139,10 @@ def verify_spot_recovery(
         tolerance = max(DUST, minimum / Decimal(2), abs(expected.get(str(asset), ZERO)) * Decimal("0.002"))
         if abs(amount - expected.get(str(asset), ZERO)) > tolerance:
             return False, f"exchange balance for {asset} does not match persisted Demo fills"
+
+    for asset, quantity in external_net.items():
+        if abs(quantity) > max(DUST, abs(expected.get(asset, ZERO)) * Decimal("0.002")):
+            return False, f"open Spot exposure for {asset} includes external orders"
 
     for asset, quantity in expected.items():
         if quantity < ZERO:
