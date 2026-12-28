@@ -21,6 +21,7 @@ from autotrader.execution.lifecycle import DemoOrderLifecycle
 from autotrader.persistence.models import EngineRuntimeState
 from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.runtime.market_universe import load_market_universe_snapshot
+from autotrader.runtime.recovery import recovery_is_safe
 from autotrader.runtime.settings import RuntimeSettings
 from autotrader.runtime.trading import run_demo_trading_cycle, verify_spot_recovery
 from autotrader.storage.b2 import B2ObjectStore
@@ -199,23 +200,29 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         store: SqlAlchemyEventStore = app.state.event_store
         markets = await exchange.load_markets()
 
-        # Persist venue fills first, then refresh active or ambiguous orders by venue ID.
+        # Persist current venue state, then refresh every durable order (including
+        # terminal entries and TP/SL children) through its order-scoped fill history.
         await lifecycle.reconcile()
         local_orders = store.list_orders(venue="bybit", limit=10_000)
-        unresolved = 0
+        unresolved = 1 if len(local_orders) >= 10_000 else 0
         checked = 0
-        terminal_order_states = {
-            "closed", "filled", "canceled", "cancelled", "rejected",
-            "expired", "external_fills_only", "not_submitted",
-        }
+        venue_orders = [order for order in local_orders if order.venue_order_id]
+        supports_order_scoped_history = (
+            isinstance(getattr(exchange, "has", None), Mapping)
+            and exchange.has.get("fetchOrderTrades") is True
+        )
+        if venue_orders and not supports_order_scoped_history:
+            unresolved += len(venue_orders)
+
         for local_order in local_orders:
             if not local_order.venue_order_id:
                 if local_order.status not in {"rejected", "not_submitted"}:
                     unresolved += 1
                 continue
-            if local_order.status in terminal_order_states:
+            if local_order.client_order_id.startswith("external:"):
+                unresolved += 1
                 continue
-            if local_order.status == "external_fills_only":
+            if not supports_order_scoped_history:
                 continue
             try:
                 await lifecycle.refresh_order(
@@ -226,8 +233,12 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             except Exception:  # noqa: BLE001 - any order lookup failure keeps recovery blocked.
                 unresolved += 1
 
-        # Take a fresh balance/open-order snapshot after the order refreshes.
+        # Take a fresh current-state snapshot after refreshing every known order.
         report = dict(await lifecycle.reconcile())
+        report["complete"] = True
+        report["history_complete"] = (
+            (not venue_orders or supports_order_scoped_history) and unresolved == 0
+        )
         report["local_orders_checked"] = checked
         report["unresolved_local_orders"] = unresolved
         account_safe, reason = verify_spot_recovery(
@@ -236,15 +247,17 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             venue="bybit",
             markets=markets,
         )
-        safe = account_safe and unresolved == 0
+        safe = account_safe and recovery_is_safe(report)
         summary = {
             "scope": "bybit_demo_spot",
             "account_state_reconciled": safe,
-            "history_method": "durable local fills plus current balance reconciliation",
+            "history_method": "order-scoped fill history for every durable venue order plus clean-account bootstrap",
             "open_orders": len(report.get("open_orders", ())),
             "recent_fills": len(report.get("recent_fills", ())),
             "local_orders_checked": checked,
             "unresolved_local_orders": unresolved,
+            "history_complete": report["history_complete"],
+            "current_state_complete": report["complete"],
             "reason": reason if unresolved == 0 else f"{unresolved} local orders remain unresolved",
         }
         state = "READY" if safe else "SAFETY_HOLD"
