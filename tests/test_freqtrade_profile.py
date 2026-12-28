@@ -27,8 +27,8 @@ def test_profile_is_bybit_demo_usdt_futures_only():
     assert config["exchange"]["pair_whitelist"] == []
     assert config["order_types"]["stoploss_on_exchange"] is True
     assert config["order_types"]["stoploss"] == "market"
-    assert config["telegram"]["enabled"] is False
-    assert config["api_server"]["enabled"] is False
+    assert "telegram" not in config
+    assert "api_server" not in config
     assert "protections" not in config
     assert config["pairlists"][0]["number_assets"] == 20
 
