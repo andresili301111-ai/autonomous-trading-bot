@@ -130,9 +130,9 @@ class EmaRsiAtrSpotStrategy:
 
     strategy_id = "ema20-ema50-rsi14-atr14-v1"
 
-    def __init__(self, max_order_notional: Decimal = Decimal("10")) -> None:
+    def __init__(self, max_order_notional: Decimal = Decimal(10)) -> None:
         self.max_order_notional = _d(max_order_notional, "max_order_notional")
-        if self.max_order_notional < Decimal("5") or self.max_order_notional > Decimal("10"):
+        if self.max_order_notional < Decimal(5) or self.max_order_notional > Decimal(10):
             raise ValueError("max_order_notional must be between 5 and 10 USDT")
 
     async def propose(self, market_snapshot: Mapping[str, object]) -> Sequence[SignalProposal]:
