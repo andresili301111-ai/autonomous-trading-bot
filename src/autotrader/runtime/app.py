@@ -198,7 +198,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         store: SqlAlchemyEventStore = app.state.event_store
         markets = await exchange.load_markets()
 
-        # Persist venue fills first, then refresh every known order by its venue ID.
+        # Persist venue fills first, then refresh active or ambiguous orders by venue ID.
         await lifecycle.reconcile()
         local_orders = store.list_orders(venue="bybit", limit=10_000)
         unresolved = 0
@@ -208,11 +208,11 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             "expired", "external_fills_only", "not_submitted",
         }
         for local_order in local_orders:
-            if local_order.status in terminal_order_states:
-                continue
             if not local_order.venue_order_id:
                 if local_order.status not in {"rejected", "not_submitted"}:
                     unresolved += 1
+                continue
+            if local_order.status in terminal_order_states:
                 continue
             if local_order.status == "external_fills_only":
                 continue
