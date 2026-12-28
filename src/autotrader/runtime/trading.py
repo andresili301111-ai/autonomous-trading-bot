@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -153,6 +154,33 @@ def verify_spot_recovery(
     return True, "Spot balances match durable order and fill history"
 
 
+
+def _portfolio_values(
+    balance: Mapping[str, Any],
+    asset_prices: Mapping[str, Decimal],
+) -> tuple[Mapping[str, Any], Decimal, Decimal, Decimal, int]:
+    totals = balance.get("total") or {}
+    free = balance.get("free") or {}
+    available_quote = _decimal(free.get(QUOTE, ZERO), "USDT free balance")
+    equity = _decimal(totals.get(QUOTE, ZERO), "USDT total balance")
+    gross_exposure = ZERO
+    open_positions = 0
+    for asset, raw_amount in totals.items():
+        if asset == QUOTE:
+            continue
+        amount = _decimal(raw_amount, f"balance.{asset}")
+        if amount <= DUST:
+            continue
+        price = asset_prices.get(str(asset))
+        if price is None:
+            raise RuntimeError(f"cannot value existing Demo balance for {asset} in USDT")
+        notional = amount * price
+        equity += notional
+        gross_exposure += notional
+        open_positions += 1
+    return totals, available_quote, equity, gross_exposure, open_positions
+
+
 async def _drain_events(bus: EventBus) -> None:
     async for _event in bus.consume():
         pass
@@ -191,15 +219,11 @@ async def run_demo_trading_cycle(
         raise RuntimeError("Bybit returned no liquid USDT Spot tickers")
 
     balance = await exchange.fetch_balance()
-    totals = balance.get("total") or {}
-    free = balance.get("free") or {}
     now = datetime.now(timezone.utc)
     account_state_at = datetime.now(timezone.utc)
-    quote_equity = _decimal(totals.get(QUOTE, ZERO), "USDT total balance")
-    available_quote = _decimal(free.get(QUOTE, ZERO), "USDT free balance")
 
     asset_prices: dict[str, Decimal] = {}
-    for symbol, market in markets.items():
+    for market in markets.values():
         if market.get("spot") is True and market.get("quote") == QUOTE:
             base = market.get("base")
             symbol = market.get("symbol")
@@ -208,22 +232,9 @@ async def run_demo_trading_cycle(
                 if ticker and ticker.get("last") is not None:
                     asset_prices[base] = _decimal(ticker["last"], f"{symbol}.last")
 
-    equity = quote_equity
-    gross_exposure = ZERO
-    open_positions = 0
-    for asset, raw_amount in totals.items():
-        if asset == QUOTE:
-            continue
-        amount = _decimal(raw_amount, f"balance.{asset}")
-        if amount <= DUST:
-            continue
-        price = asset_prices.get(str(asset))
-        if price is None:
-            raise RuntimeError(f"cannot value existing Demo balance for {asset} in USDT")
-        notional = amount * price
-        equity += notional
-        gross_exposure += notional
-        open_positions += 1
+    totals, available_quote, equity, gross_exposure, open_positions = _portfolio_values(
+        balance, asset_prices
+    )
 
     if equity <= ZERO:
         raise RuntimeError("Demo account equity is zero; refusing to run the strategy")
@@ -260,7 +271,7 @@ async def run_demo_trading_cycle(
         try:
             price = _decimal(ticker.get("last"), f"{symbol}.last")
             market_at = _timestamp(ticker.get("timestamp"), f"{symbol}")
-        except ValueError:
+        except (ValueError, TypeError):
             continue
         if price <= ZERO:
             continue
@@ -315,6 +326,66 @@ async def run_demo_trading_cycle(
         processed[symbol] = candle_timestamp
         if persist_progress is not None:
             persist_progress(dict(processed))
+
+        # Bybit Spot reserves assets for its paired TP/SL OCO. Cancel those
+        # bot-owned triggers before an EMA-cross exit, then re-read the account.
+        preflight_proposals = await strategy.propose(proposal_snapshot)
+        if preflight_proposals and preflight_proposals[0].side.value == "sell":
+            tpsl_orders = await exchange.fetch_open_orders(
+                symbol,
+                None,
+                None,
+                {"orderFilter": "tpslOrder"},
+            )
+            for tpsl_order in tpsl_orders:
+                trigger_id = tpsl_order.get("id")
+                info = tpsl_order.get("info") or {}
+                client_id = tpsl_order.get("clientOrderId") or info.get("orderLinkId")
+                if not trigger_id:
+                    raise RuntimeError("Bybit TP/SL order has no venue identifier")
+                try:
+                    UUID(hex=str(client_id))
+                except (ValueError, TypeError):
+                    raise RuntimeError("refusing to cancel an unrecognized Spot TP/SL order") from None
+                await lifecycle.cancel_trigger_order(str(trigger_id), symbol)
+
+            balance = await exchange.fetch_balance()
+            fresh_ticker = await exchange.fetch_ticker(symbol)
+            price = _decimal(fresh_ticker.get("last"), f"{symbol}.last")
+            market_at = _timestamp(fresh_ticker.get("timestamp"), f"{symbol}")
+            asset_prices[base] = price
+            totals, available_quote, equity, gross_exposure, open_positions = _portfolio_values(
+                balance, asset_prices
+            )
+            position_quantity = _decimal(totals.get(base, ZERO), f"{base}.total")
+            free_base = _decimal((balance.get("free") or {}).get(base, ZERO), f"{base}.free")
+            if position_quantity <= DUST:
+                continue
+            if free_base + DUST < position_quantity:
+                raise RuntimeError("Spot position remains reserved after TP/SL cancellation")
+            account_state_at = datetime.now(timezone.utc)
+            peak_equity = max(peak_equity, equity)
+            next_anchors["peak_equity"] = str(peak_equity)
+            if persist_risk_anchors is not None:
+                persist_risk_anchors(dict(next_anchors))
+            snapshot = replace(
+                snapshot,
+                equity=equity,
+                available_margin=max(available_quote, DUST),
+                gross_exposure=gross_exposure,
+                current_instrument_exposure=position_quantity * price,
+                current_instrument_quantity=position_quantity,
+                open_positions=open_positions,
+                peak_equity=peak_equity,
+                mark_price=price,
+                market_data_at=market_at,
+                account_state_at=account_state_at,
+            )
+            proposal_snapshot["mark_price"] = price
+            proposal_snapshot["ask"] = fresh_ticker.get("ask")
+            proposal_snapshot["position_quantity"] = position_quantity
+            proposal_snapshot["equity"] = equity
+            proposal_snapshot["available_quote"] = available_quote
 
         pipeline = TradingPipeline(
             strategy=strategy,
