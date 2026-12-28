@@ -203,7 +203,13 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         local_orders = store.list_orders(venue="bybit", limit=10_000)
         unresolved = 0
         checked = 0
+        terminal_order_states = {
+            "closed", "filled", "canceled", "cancelled", "rejected",
+            "expired", "external_fills_only", "not_submitted",
+        }
         for local_order in local_orders:
+            if local_order.status in terminal_order_states:
+                continue
             if not local_order.venue_order_id:
                 if local_order.status not in {"rejected", "not_submitted"}:
                     unresolved += 1
