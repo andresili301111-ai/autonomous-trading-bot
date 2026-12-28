@@ -328,6 +328,93 @@ def test_recovery_blocks_non_bot_owned_open_spot_inventory(tmp_path):
     store.close()
 
 
+def test_recovery_accepts_terminal_external_history_and_unmanaged_account_assets(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'legacy-demo-account.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+    external_order_id = "external-venue-order"
+    order_id = str(uuid4())
+    store.upsert_order(OrderRecord(
+        id=order_id,
+        venue="bybit",
+        venue_order_id=external_order_id,
+        client_order_id=f"external:{external_order_id}",
+        instrument_id="BTC/USDT",
+        side="sell",
+        order_type="market",
+        status="closed",
+        quantity=Decimal("0.003733"),
+        filled_quantity=Decimal("0.003733"),
+        average_price=Decimal(49726),
+        updated_at=now,
+    ))
+    store.record_fill(FillRecord(
+        id=str(uuid4()),
+        venue="bybit",
+        venue_fill_id="external-fill-1",
+        order_id=order_id,
+        instrument_id="BTC/USDT",
+        quantity=Decimal("0.003733"),
+        price=Decimal(49726),
+        fee=Decimal("0.185627158"),
+        occurred_at=now,
+    ))
+    safe, reason = verify_spot_recovery(
+        {
+            "complete": True,
+            "history_complete": True,
+            "balances": {
+                "USDT": "93564.75276346",
+                "BTC": "0.00000057",
+                "USDC": "10993.11037671",
+                "ARB": "554.768883",
+                "NEAR": "0.37230977",
+            },
+            "open_orders": (),
+        },
+        store=store,
+        venue="bybit",
+        markets=_market(),
+        managed_symbols=("BTC/USDT",),
+    )
+    assert safe, reason
+    assert "managed Spot balances" in reason
+    store.close()
+
+
+def test_recovery_still_rejects_unresolved_external_order(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'unresolved-external.db'}")
+    store.initialize()
+    venue_order_id = "external-pending-order"
+    store.upsert_order(OrderRecord(
+        id=str(uuid4()),
+        venue="bybit",
+        venue_order_id=venue_order_id,
+        client_order_id=f"external:{venue_order_id}",
+        instrument_id="BTC/USDT",
+        side="buy",
+        order_type="limit",
+        status="external_fills_only",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal(0),
+        updated_at=datetime.now(timezone.utc),
+    ))
+    safe, reason = verify_spot_recovery(
+        {
+            "complete": True,
+            "history_complete": True,
+            "balances": {"USDT": "1000", "BTC": "0"},
+            "open_orders": (),
+        },
+        store=store,
+        venue="bybit",
+        markets=_market(),
+    )
+    assert not safe
+    assert "unresolved external order" in reason
+    store.close()
+
+
 def test_recovery_rejects_uuid_order_without_durable_acknowledgement(tmp_path):
     store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'uuid-not-owned.db'}")
     store.initialize()
