@@ -440,13 +440,19 @@ class CCXTDemoExecutionAdapter:
 
     async def fetch_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
         self._require_auth()
+        is_bybit_spot = (
+            getattr(self.market_adapter, "exchange_id", None) == "bybit"
+            and getattr(self.market_adapter, "market_type", None) == "spot"
+        )
+        primary_params = {"acknowledged": True} if is_bybit_spot else {}
         try:
-            result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+            result = await self.exchange.fetch_order(
+                venue_order_id,
+                instrument_id,
+                primary_params or None,
+            )
         except Exception as primary_error:
-            if (
-                getattr(self.market_adapter, "exchange_id", None) != "bybit"
-                or getattr(self.market_adapter, "market_type", None) != "spot"
-            ):
+            if not is_bybit_spot:
                 raise
             last_error = primary_error
             for order_filter in ("tpslOrder", "OcoOrder"):
@@ -454,7 +460,7 @@ class CCXTDemoExecutionAdapter:
                     result = await self.exchange.fetch_order(
                         venue_order_id,
                         instrument_id,
-                        {"orderFilter": order_filter},
+                        {"acknowledged": True, "orderFilter": order_filter},
                     )
                     break
                 except Exception as error:  # noqa: BLE001 - try the next supported Bybit Spot order filter.
