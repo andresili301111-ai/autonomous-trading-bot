@@ -5,7 +5,6 @@ occurs when an explicit object operation is called.
 """
 from __future__ import annotations
 
-from io import BytesIO
 import os
 from typing import Any
 from uuid import uuid4
