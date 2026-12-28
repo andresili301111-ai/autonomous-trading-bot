@@ -34,6 +34,25 @@ def test_clean_demo_spot_account_can_bootstrap(tmp_path):
     store.close()
 
 
+def test_recovery_rejects_incomplete_venue_history_even_when_balances_look_clean(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'incomplete-history.db'}")
+    store.initialize()
+    safe, reason = verify_spot_recovery(
+        {
+            "complete": True,
+            "history_complete": False,
+            "balances": {"USDT": "1000", "BTC": "0"},
+            "open_orders": (),
+        },
+        store=store,
+        venue="bybit",
+        markets=_market(),
+    )
+    assert not safe
+    assert "history coverage is incomplete" in reason
+    store.close()
+
+
 def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
     store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'fills.db'}")
     store.initialize()
