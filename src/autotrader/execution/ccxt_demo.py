@@ -421,11 +421,19 @@ class CCXTDemoExecutionAdapter:
             raise NotImplementedError("trigger-order cancellation is implemented only for Bybit Spot")
         if not venue_order_id or not instrument_id:
             raise ValueError("venue_order_id and instrument_id are required")
-        result = await self.exchange.cancel_order(
-            venue_order_id,
-            instrument_id,
-            {"orderFilter": "tpslOrder"},
-        )
+        last_error = None
+        for order_filter in ("tpslOrder", "OcoOrder"):
+            try:
+                result = await self.exchange.cancel_order(
+                    venue_order_id,
+                    instrument_id,
+                    {"orderFilter": order_filter},
+                )
+                break
+            except Exception as error:  # noqa: BLE001 - try both supported Bybit Spot protection filters.
+                last_error = error
+        else:
+            raise last_error
         if not isinstance(result, Mapping) or not result.get("id") or not result.get("symbol"):
             result = await self.fetch_order(venue_order_id, instrument_id)
         return DemoOrderSnapshot.from_ccxt(result)
