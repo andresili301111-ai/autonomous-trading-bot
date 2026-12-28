@@ -4,28 +4,54 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "ERROR: python3 is required. Install Python 3.11 or newer first." >&2
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "ERROR: this runner is intended for macOS." >&2
   exit 1
 fi
 
-PYTHON_VERSION="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
-if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
-  echo "ERROR: Python 3.11+ is required; found $PYTHON_VERSION." >&2
+if [[ "$(uname -m)" != "x86_64" ]]; then
+  echo "ERROR: this runtime profile targets Intel Macs (x86_64)." >&2
   exit 1
 fi
 
 if [[ ! -f .env ]]; then
-  echo "ERROR: .env is missing. Copy .env.example to .env and configure Neon, B2 and Bybit Demo credentials." >&2
+  cp .env.example .env
+  chmod 600 .env
+  echo "Created .env. Fill in Neon, Backblaze B2, ENGINE_API_TOKEN and Bybit Demo credentials, then run this command again."
   exit 1
 fi
 
-if [[ ! -d .venv ]]; then
-  python3 -m venv .venv
+if [[ ! -x .venv/bin/python ]]; then
+  bash scripts/mac/setup.sh
 fi
 
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -e ".[server]"
+PYTHON="$ROOT/.venv/bin/python"
 
-echo "Starting Bybit Demo Spot runtime on http://127.0.0.1:8765"
-exec .venv/bin/python -m uvicorn autotrader.runtime.app:app --host 127.0.0.1 --port 8765 --log-level info
+# Validate all required secrets and Demo-only configuration without printing values.
+"$PYTHON" - <<'PY'
+import os
+from autotrader.runtime.settings import RuntimeSettings
+from autotrader.storage.b2 import B2ObjectStore
+
+settings = RuntimeSettings.from_env()
+if not settings.bybit_demo_api_key or not settings.bybit_demo_api_secret:
+    raise SystemExit("BYBIT_DEMO_API_KEY and BYBIT_DEMO_API_SECRET are required.")
+if not os.environ.get("MIGRATION_DATABASE_URL"):
+    raise SystemExit("MIGRATION_DATABASE_URL is required.")
+B2ObjectStore.from_env()
+PY
+
+mkdir -p .local
+chmod 700 .local
+echo "Downloading and validating the latest Backblaze B2 market-universe snapshot..."
+"$PYTHON" scripts/download_market_universe.py
+chmod 600 .local/market-universe/latest.json
+
+echo "Applying pending Neon migrations (no schema reset)..."
+"$PYTHON" -m alembic upgrade head
+
+PORT="${ENGINE_PORT:-8765}"
+echo "Starting Bybit Demo Spot runtime on http://127.0.0.1:$PORT"
+echo "The process stays in the foreground. Keep this Mac awake and leave this process running."
+exec "$PYTHON" -m uvicorn autotrader.runtime.app:app \
+  --host 127.0.0.1 --port "$PORT" --workers 1 --no-access-log --log-level info
