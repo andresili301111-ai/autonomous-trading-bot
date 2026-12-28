@@ -189,11 +189,15 @@ def make_authorization(**changes):
 async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
     exchange = FakeExchange()
     exchange.id = "bybit"
-    exchange.feature_value = lambda symbol, method, feature: (
-        {"triggerPriceType": {"last": True}}
-        if method == "createOrder" and feature in {"stopLoss", "takeProfit"}
-        else None
-    )
+    feature_queries = []
+
+    def feature_value(symbol, method, feature):
+        feature_queries.append((symbol, method, feature))
+        if method == "createOrder" and feature == "attachedStopLossTakeProfit":
+            return {"triggerPriceType": None, "price": True}
+        return None
+
+    exchange.feature_value = feature_value
     market = BybitSpotDemoAdapter(
         credentials=DemoCredentials("demo-key", "demo-secret"),
         exchange=exchange,
@@ -212,6 +216,28 @@ async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
     params = order[5]
     assert params["stopLoss"]["triggerPrice"] == "98.00"
     assert params["takeProfit"]["triggerPrice"] == "106.00"
+    assert feature_queries == [("BTC/USDT", "createOrder", "attachedStopLossTakeProfit")]
+
+
+
+@pytest.mark.asyncio
+async def test_bybit_spot_attached_tpsl_fails_closed_without_combined_capability():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    market = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    authorization = make_authorization(
+        stop_loss_price=Decimal(98),
+        take_profit_price=Decimal(106),
+        order_type="limit",
+        limit_price=Decimal(100),
+        time_in_force="IOC",
+    )
+    with pytest.raises(OrderNotSubmitted, match="NotImplementedError"):
+        await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert exchange.created == []
 
 
 
