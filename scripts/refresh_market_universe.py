@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from decimal import Decimal
 from typing import Any
 
@@ -17,6 +18,8 @@ from autotrader.market_universe import MarketUniverseScanner, UniverseFilters
 from autotrader.market_universe_snapshot import build_snapshot_document
 from autotrader.storage.b2 import B2ObjectStore
 
+
+_LOGGER = logging.getLogger(__name__)
 
 # Each client is configured for one CCXT market family so ticker requests are
 # not accidentally routed to Spot only.
@@ -98,8 +101,8 @@ async def collect_groups() -> dict[str, dict[str, Any]]:
         finally:
             try:
                 await exchange.close()
-            except Exception:  # noqa: BLE001 - cleanup must not mask scan results.
-                pass
+            except Exception as error:  # noqa: BLE001 - cleanup must not mask scan results.
+                _LOGGER.warning("exchange client cleanup failed: %s", type(error).__name__)
 
     successful_venues = {
         group_name.split(":", 1)[0]
