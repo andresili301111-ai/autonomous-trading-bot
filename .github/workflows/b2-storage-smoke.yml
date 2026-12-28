@@ -26,5 +26,30 @@ jobs:
           python-version: "3.12"
       - name: Install B2 adapter dependency
         run: python -m pip install boto3
+      - name: Diagnose endpoint without exposing credentials
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+          u = urlparse(os.environ.get("B2_ENDPOINT", ""))
+          print(f"endpoint_scheme={u.scheme!r}")
+          print(f"endpoint_host={u.hostname!r}")
+          print(f"endpoint_path={u.path!r}")
+          print(f"bucket_configured={bool(os.environ.get('B2_BUCKET'))}")
+          print(f"key_id_configured={bool(os.environ.get('B2_KEY_ID'))}")
+          print(f"application_key_configured={bool(os.environ.get('B2_APPLICATION_KEY'))}")
+          PY
+          python - <<'PY'
+          import os
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+          try:
+              with urlopen(Request(os.environ["B2_ENDPOINT"], method="HEAD"), timeout=15) as response:
+                  print(f"endpoint_http_status={response.status}")
+          except HTTPError as error:
+              print(f"endpoint_http_status={error.code}")
+          except (URLError, OSError) as error:
+              print(f"endpoint_transport_error={type(error).__name__}: {error}")
+          PY
       - name: Upload, read, verify, and delete a temporary object
         run: PYTHONPATH=src python scripts/b2_smoke_test.py
