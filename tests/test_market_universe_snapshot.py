@@ -28,7 +28,7 @@ def test_build_snapshot_serializes_decimal_candidates_and_counts():
 
 
 def test_build_snapshot_rejects_empty_or_naive_data():
-    with pytest.raises(ValueError, match="empty"):
+    with pytest.raises(ValueError, match="exchange group"):
         build_snapshot_document({})
     with pytest.raises(ValueError, match="timezone-aware"):
         build_snapshot_document(
