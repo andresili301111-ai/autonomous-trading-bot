@@ -170,6 +170,11 @@ class PortfolioRiskPolicy:
             return reject("maximum open positions reached")
         if proposal.stop_loss_price is None:
             return reject("a proposal-specific stop-loss price is required for new long exposure")
+        if proposal.take_profit_price is not None and (
+            proposal.take_profit_price <= snapshot.mark_price
+            or proposal.take_profit_price <= proposal.stop_loss_price
+        ):
+            return reject("take-profit trigger must be above the current market and stop-loss")
         order_price = proposal.limit_price or snapshot.mark_price
         stop_loss_ceiling = min(order_price, snapshot.mark_price)
         if proposal.stop_loss_price >= stop_loss_ceiling:
