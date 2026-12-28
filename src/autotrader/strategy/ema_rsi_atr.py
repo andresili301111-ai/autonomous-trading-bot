@@ -159,6 +159,8 @@ class EmaRsiAtrSpotStrategy:
         if not indicators.crossed_up or not Decimal(50) <= indicators.rsi <= Decimal(70):
             return ()
 
+        if market_snapshot.get("ask") is None:
+            return ()
         entry_price = _d(market_snapshot.get("ask"), "ask")
         if entry_price <= ZERO:
             return ()
