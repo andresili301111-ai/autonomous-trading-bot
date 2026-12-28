@@ -9,6 +9,8 @@ CONFIG_PATH = ROOT / "freqtrade" / "config.demo.json"
 STRATEGY_PATH = (
     ROOT / "freqtrade" / "user_data" / "strategies" / "IntradayTrendRegime.py"
 )
+RUNNER_PATH = ROOT / "scripts" / "mac" / "run-futures-demo.sh"
+LEGACY_RUNNER_PATH = ROOT / "scripts" / "mac" / "run-demo.sh"
 
 
 def test_freqtrade_profile_is_bybit_demo_linear_futures_only():
@@ -58,3 +60,12 @@ def test_futures_profile_has_global_entry_protections():
     assert {"CooldownPeriod", "StoplossGuard", "MaxDrawdown"} <= protections.keys()
     assert protections["MaxDrawdown"]["max_allowed_drawdown"] == 0.01
     assert protections["MaxDrawdown"]["lookback_period_candles"] == 96
+
+
+def test_mac_launcher_requires_explicit_demo_account_confirmation():
+    launcher = RUNNER_PATH.read_text(encoding="utf-8")
+    legacy = LEGACY_RUNNER_PATH.read_text(encoding="utf-8")
+
+    assert "BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true" in launcher
+    assert "docker compose" in launcher
+    assert "run-futures-demo.sh" in legacy
