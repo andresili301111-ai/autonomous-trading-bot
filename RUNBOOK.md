@@ -26,8 +26,9 @@ and 2.5% ROI target are provisional settings, not guarantees or Live settings.
 - Backblaze B2 adapter, credentials, and manual upload/read/delete smoke test
   are retained. The B2 smoke test is separate from trading.
 - Existing Telegram webhook/controller and Cloudflare deployment are retained.
-  They are not yet connected to Freqtrade, so do not assume Telegram can start,
-  stop, or control this Freqtrade process.
+  The Cloudflare controller still contains its previous Bybit Demo Spot
+  execution path. It is separate from Freqtrade and is not a Futures control
+  bridge. Do not run both trading paths at once.
 
 ## One-time setup
 
