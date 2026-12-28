@@ -1,62 +1,65 @@
-# Autonomous Trading Engine runbook
+# Runbook
 
-## Mac Demo Trading (Bybit Spot only)
+## Active trading profile
 
-The Mac is the execution host. The runtime is restricted to Bybit Demo Spot,
-BTC/USDT by default, one open position, and a maximum entry notional of 10 USDT.
-The deterministic strategy is EMA20/EMA50 crossover with RSI14 confirmation;
-entry protection uses exchange-attached 1.5 ATR stop-loss and 2R take-profit.
-This is a starter strategy for Demo validation, not a validated profitable
-strategy. It does not use an LLM to make trading decisions.
+- Engine: upstream Freqtrade container.
+- Exchange: Bybit only.
+- Market: USDT linear perpetual Futures.
+- Mode: Bybit Demo API only; not dry-run or paper simulation.
+- Strategy: EMA(20)/EMA(50) crossover with RSI(14) confirmation.
+- Timeframe: 15 minutes; maximum holding time: four hours.
+- Direction: Long and Short.
+- Margin: isolated, leverage fixed at 1x.
+- Maximum configured stake: 10 USDT.
+- Maximum simultaneous positions: one.
+- Exchange-hosted market stop-loss is required.
+- No Spot, options, scalping, multi-day positions, or other exchanges.
 
-1. Install Python 3.12 for Intel macOS. The runner deliberately pins this
-   version rather than using an arbitrary existing Python environment.
-2. Copy `.env.example` to `.env` and fill in the Neon pooled URL, direct
-   `MIGRATION_DATABASE_URL`, B2 credentials, a random `ENGINE_API_TOKEN`,
-   and **Bybit Demo** API key/secret.
-3. Use a dedicated, clean Bybit Demo Spot account: no manual open orders and
-   no pre-existing non-USDT inventory. Recovery rejects balances or orders it
-   cannot explain from the bot's durable records.
-4. The Bybit key must belong to the Demo Trading account, have Spot
-   trading/read permissions, and have no withdrawal or transfer permissions.
-5. From the repository root run:
+The strategy is a simple Demo baseline, not proven profitable. The 2% stop-loss
+and 2.5% ROI target are provisional settings, not guarantees or Live settings.
 
-   ```bash
-   bash scripts/mac/run-demo.sh
-   ```
+## Preserved services
 
-6. Leave the Mac awake and connected to the internet. The process must remain
-   running; closing the terminal or sleeping the Mac stops trading.
-7. Confirm the startup logs show Demo mode and READY. Confirm the first entry
-   and both exchange-side TP/SL legs in Bybit Demo order history before treating
-   the setup as operational.
+- Neon PostgreSQL is used by Freqtrade for trade and order persistence. The
+  runner requires the direct Neon URL in MIGRATION_DATABASE_URL. Freqtrade
+  creates its own tables; it does not drop or reset existing tables.
+- Backblaze B2 adapter, credentials, and manual upload/read/delete smoke test
+  are retained. The B2 smoke test is separate from trading.
+- Existing Telegram webhook/controller and Cloudflare deployment are retained.
+  The Cloudflare controller still contains its previous Bybit Demo Spot
+  execution path. It is separate from Freqtrade and is not a Futures control
+  bridge. Do not run both trading paths at once.
 
-The script binds the runtime to 127.0.0.1:8765. It does not expose the engine
-to the public internet. The engine is fail-closed: missing credentials, stale
-B2 market universe, reconciliation mismatch, unsupported TP/SL capability,
-unknown order outcome, incomplete per-order fill history, missing TP/SL legs,
-or API/persistence error prevents new entries.
+## One-time setup
 
-## Boundaries
+1. Install and start Docker Desktop with Docker Compose v2.
+2. Copy .env.example to .env if needed. Never commit .env.
+3. Set the direct Neon MIGRATION_DATABASE_URL (non-pooler host). The Freqtrade
+   container uses this URL for its own trade tables.
+4. Add Bybit Demo Futures API key and secret. Grant contract read/trade only;
+   do not grant withdrawal or transfer permissions.
+5. Use a dedicated Demo Futures account with no manual positions or orders.
+   Freqtrade may set the account position mode to One-way Mode.
+6. After verifying the dedicated account, set
+   BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true.
+7. Ensure the account balance supports the exchange minimum contract sizes.
+   Pairs that cannot meet venue minimums must be skipped, never upsized.
 
-- This runner does not enable Live Trading and does not fall back to simulated
-  or paper orders.
-- Current execution support is Bybit Demo Spot only; no Futures, options, or
-  multi-exchange routing.
-- The 10 USDT value is a maximum order notional, not a guaranteed spend or
-  guaranteed fill. IOC limit orders may be partially filled or canceled.
-- Attached TP/SL support is validated by CCXT capability metadata at runtime.
-  If Bybit/CCXT does not confirm it for the selected symbol, the entry is
-  rejected rather than sent unprotected.
-- Keep exchange secrets only in the ignored local `.env`. Never commit them.
-- Backtests and indicator signals do not guarantee profitability.
-- Before resuming after an incident, reconcile venue orders, fills, balances,
-  and positions against durable Neon records.
+## Start
 
-## Development checks
+From the repository root:
 
-```bash
-python -m pip install -e ".[dev]"
-pytest
-ruff check .
-```
+    bash scripts/mac/run-demo.sh
+
+Stop:
+
+    docker compose --env-file .env -f freqtrade/docker-compose.yml down
+
+Keep the Mac awake and Docker Desktop running for continuous operation.
+
+## Limits
+
+- Never use Live API keys. Live trading is not configured or authorized.
+- Before unattended Demo use, verify API permissions, minimum order sizes,
+  exchange stop-loss acceptance, and restart recovery.
+- No Demo orders have been submitted by this migration branch.

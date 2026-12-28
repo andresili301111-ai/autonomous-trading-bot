@@ -1,0 +1,24 @@
+services:
+  freqtrade:
+    image: autonomous-trading-bot-freqtrade:2026.11
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autonomous-trading-bot-futures-demo
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    working_dir: /freqtrade
+    volumes:
+      - ./user_data:/freqtrade/user_data
+      - ./config.demo.json:/freqtrade/config.json:ro
+    environment:
+      FREQTRADE__EXCHANGE__KEY: ${BYBIT_DEMO_API_KEY:?Set BYBIT_DEMO_API_KEY in the repository .env}
+      FREQTRADE__EXCHANGE__SECRET: ${BYBIT_DEMO_API_SECRET:?Set BYBIT_DEMO_API_SECRET in the repository .env}
+      FREQTRADE__DB_URL: ${MIGRATION_DATABASE_URL:?Set the direct Neon MIGRATION_DATABASE_URL in .env}
+    command:
+      - trade
+      - --config
+      - /freqtrade/config.json
+      - --strategy
+      - IntradayEma

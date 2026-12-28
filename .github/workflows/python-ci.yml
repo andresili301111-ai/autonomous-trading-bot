@@ -13,13 +13,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
-      - name: Install project and runtime test dependencies
-        run: python -m pip install -e ".[dev,server]"
-      - name: Run tests
-        env:
-          PYTHONPATH: cloudflare-engine/src
-        run: python -m pytest -q
-      - name: Lint
-        run: python -m ruff check .
+      - name: Install only retained Python utilities and tests
+        run: python -m pip install -e ".[market-universe,dev]"
+      - name: Run retained B2, market-universe, Telegram-engine and Freqtrade tests
+        run: |
+          python -m pytest -q \
+            tests/test_b2_storage.py \
+            tests/test_market_universe.py \
+            tests/test_market_universe_snapshot.py \
+            tests/test_market_universe_refresh_job.py \
+            tests/test_cloudflare_engine.py \
+            tests/test_freqtrade_profile.py
+      - name: Lint retained Python code
+        run: python -m ruff check src scripts cloudflare-engine/src freqtrade/user_data tests

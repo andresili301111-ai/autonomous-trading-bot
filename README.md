@@ -1,87 +1,58 @@
-# Autonomous Algorithmic Trading System
+# autonomous-trading-bot
 
-A Python-first research and backtesting framework. The architecture separates
-strategy logic, normalized market data, simulation, risk checks, and analytics
-from optional external engines and broker gateways.
+A minimal Bybit Demo Futures bot using the upstream Freqtrade engine.
 
-## Implemented
+## Trading profile
 
-- Engine-neutral, timezone-aware OHLCV and strategy-intent contracts with
-  finite numeric validation.
-- CSV historical OHLCV loader with schema, timestamp, and numeric validation.
-- Deterministic single-symbol, long-only event-driven backtester.
-- Next-bar-open fills to avoid same-bar look-ahead execution.
-- Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
-- Optional deterministic volume-participation cap with remainder carried forward
-  as partial simulated fills; unfilled end-of-run intents are returned explicitly.
-- Bybit Demo Spot runtime with a deterministic EMA20/EMA50 + RSI14 + ATR14 strategy,
-  an independent fail-closed portfolio risk policy, Neon persistence, B2 market-universe
-  snapshots, order reconciliation, and exchange-attached TP/SL where the venue confirms support.
-- Breakeven classification, average win/loss, expectancy, break-even win rate,
-  payoff ratio, and profit factor.
-- Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
-  checks (long-only).
-- Stop-distance position sizing with explicit costs, multiplier, and lot step.
-- Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
-  and maximum drawdown calculations.
-- Rolling/anchored chronological walk-forward window generation.
-- Optional read-only CCXT public market data for OHLCV, market metadata, and funding-rate snapshots.
-- Funding-rate z-score analytics and OHLCV gap/order/duplicate diagnostics.
-- Tests and GitHub Actions CI for pytest and Ruff.
+- Bybit USDT linear perpetual Futures only.
+- Bybit Demo API only; no Live trading.
+- Intraday, 15-minute candles.
+- One open position, isolated margin, fixed 1x leverage.
+- Maximum configured stake: 10 USDT.
+- Exchange-hosted market stop-loss required.
+- One strategy: EMA(20)/EMA(50) crossover with RSI(14) confirmation.
+- No Spot, options, scalping, multi-day trading, or other exchanges.
 
-- Modular async engine lifecycle, versioned event envelope and bounded event bus.
-- Separate strategy/ML proposal, independent fail-closed risk gate and short-lived Demo-only execution authorization.
-- Exchange adapter ports separated from strategy and execution orchestration.
-- Optional C++17 numerical extension via CMake + pybind11; CI compiles and tests the native module.
+The strategy is a simple baseline, not a proven profitable system and not ML.
+The 2% stop-loss and 2.5% ROI target are provisional Demo settings.
 
-## Quick start
+## Services kept
 
-Install:
+- Neon PostgreSQL is the active Freqtrade trade database. The bot uses the
+  direct Neon connection URL; it creates its own tables and does not reset the
+  existing database.
+- Backblaze B2 configuration, adapter, and manual storage smoke test remain
+  in the repository. B2 is object storage, not the trading database.
+- Telegram webhook/controller source and deployment remain unchanged. The
+  retained Cloudflare controller still contains the previous Bybit Demo Spot
+  execution path; it is separate from Freqtrade and is not a Futures control
+  bridge. Do not run both trading paths at once.
 
-```bash
-python -m pip install -e ".[dev]"
-```
+## Run on Mac
 
-CSV format:
+Install and start Docker Desktop with Docker Compose v2. Copy .env.example
+into .env if needed. Set the direct Neon MIGRATION_DATABASE_URL, Bybit Demo
+Futures API credentials, and B2 credentials if you use the B2 storage check.
+Use a dedicated Bybit Demo Futures account with no manual open positions or
+orders. Only after confirming that condition, set
+BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true.
 
-```csv
-timestamp,symbol,open,high,low,close,volume
-2026-01-01T00:00:00+00:00,ABC,100,105,98,103,12000
-2026-01-02T00:00:00+00:00,ABC,103,107,101,106,15000
-```
+Start:
 
-## Safety and limitations
+    bash scripts/mac/run-demo.sh
 
-This repository contains a historical backtesting engine and a separate
-Bybit Demo Spot execution runtime. The Demo runtime defaults to BTC/USDT only,
-long-only, one open position, and a maximum 10 USDT entry notional. It uses
-exchange Demo endpoints and submits actual Demo orders; it is not a paper-trading
-simulator. New entries require exchange-attached stop-loss and take-profit
-parameters. If the exchange adapter cannot confirm that protection is supported,
-the entry is rejected. This does not make the system production-ready or imply
-that the strategy is profitable. Live trading is not enabled by this runtime.
+Stop:
 
-The backtester remains a simulator: volume participation is only a bar-volume
-cap, not a real order-book queue or market-impact model. Open positions are
-marked to market at the final close and are not force-liquidated. Risk checks
-are a separately callable module in the backtesting path. Walk-forward utilities
-create chronological windows but do not train or optimize strategies automatically.
-Historical risk metrics are estimates, not guarantees.
+    docker compose --env-file .env -f freqtrade/docker-compose.yml down
 
-Still missing are venue-aware market impact, funding/borrow, corporate actions,
-exchange calendars, margin, multi-currency conversion, external cash-flow
-adjusted returns, full walk-forward orchestration, multi-exchange execution,
-Futures/options execution, and durable key revocation.
+Keep the Mac awake and Docker Desktop running. The container restarts after
+process failure while Docker remains available; this does not protect against
+Mac shutdown, sleep, or network loss.
 
-See `ARCHITECTURE.md`, `docs/RISK_ARCHITECTURE.md`, `TESTING.md`,
-`RUNBOOK.md`, and `docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions
-and acceptance gates. For the Mac Demo runtime, follow `RUNBOOK.md` and run
-`bash scripts/mac/run-demo.sh` after configuring the ignored local `.env`.
+## Safety
 
-## Development
-
-```bash
-python -m pip install -e ".[dev]"
-pytest
-ruff check .
-```
+- Never use Live API keys.
+- Do not grant withdrawal or transfer permissions.
+- Markets that cannot be traded with the configured stake must be skipped,
+  never automatically upsized.
+- No Demo orders have been submitted by this migration branch.
