@@ -62,13 +62,13 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         fee=Decimal(0),
         occurred_at=now,
     ))
-    safe, _ = verify_spot_recovery(
+    safe, reason = verify_spot_recovery(
         {"balances": {"USDT": "500", "BTC": "0.01"}, "open_orders": ()},
         store=store,
         venue="bybit",
         markets=_market(),
     )
-    assert safe
+    assert safe, reason
     safe, reason = verify_spot_recovery(
         {"balances": {"USDT": "500", "BTC": "0.02"}, "open_orders": ()},
         store=store,
