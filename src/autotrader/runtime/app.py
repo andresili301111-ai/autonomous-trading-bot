@@ -6,6 +6,7 @@ held until the exchange adapter can prove complete restart reconciliation.
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import secrets
@@ -28,6 +29,7 @@ from autotrader.runtime.recovery import (
     summarize_recovery_report,
 )
 from autotrader.runtime.settings import RuntimeSettings
+from autotrader.runtime.market_universe import load_market_universe_snapshot
 from autotrader.storage.b2 import B2ObjectStore
 
 
@@ -107,6 +109,26 @@ async def _create_bybit_demo_exchange(settings: RuntimeSettings):
     return exchange
 
 
+def _refresh_market_universe(app: FastAPI) -> dict[str, Any]:
+    """Fetch and validate the cloud-produced market universe; never scan exchanges locally."""
+    store: B2ObjectStore | None = app.state.object_store
+    if store is None:
+        raise RuntimeError("Backblaze B2 credentials are not configured")
+    max_age = int(os.environ.get("MARKET_UNIVERSE_MAX_AGE_SECONDS", "3600"))
+    document = load_market_universe_snapshot(store, max_age_seconds=max_age)
+    app.state.market_universe_snapshot = document
+    summary = {
+        "created_at": document["created_at"],
+        "total_candidates": document["total_candidates"],
+        "complete_exchange_groups": sum(
+            1 for group in document["groups"].values()
+            if group.get("status") == "complete"
+        ),
+    }
+    app.state.market_universe_summary = summary
+    return summary
+
+
 async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
     settings: RuntimeSettings = app.state.settings
     repository: RuntimeRepository = app.state.repository
@@ -164,6 +186,18 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
 async def _monitor_loop(app: FastAPI) -> None:
     while True:
         await asyncio.sleep(app.state.settings.monitor_interval_seconds)
+        try:
+            _refresh_market_universe(app)
+        except Exception as error:  # noqa: BLE001 - stale/missing cloud data blocks readiness.
+            app.state.market_universe_snapshot = None
+            app.state.market_universe_summary = None
+            app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
+            app.state.repository.save(
+                state="WAITING_FOR_MARKET_UNIVERSE",
+                recovery_complete=False,
+                error_code=type(error).__name__,
+            )
+            continue
         async with app.state.recovery_lock:
             await _perform_recovery(app)
 
@@ -185,18 +219,33 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
             connection.execute(text("SELECT 1"))
         # Render runs Alembic before Uvicorn; create_all is not a migration strategy.
         app.state.settings = settings
-        # B2 is optional; credentials are validated only when at least one key is supplied.
+        # The Mac consumes the cloud-produced market universe; no local exchange-wide scan.
         app.state.object_store = (
             B2ObjectStore.from_env()
-            if os.environ.get("B2_KEY_ID") or os.environ.get("B2_APPLICATION_KEY")
+            if any(os.environ.get(name) for name in (
+                "B2_ENDPOINT", "B2_BUCKET", "B2_KEY_ID", "B2_APPLICATION_KEY"
+            ))
             else None
         )
+        app.state.market_universe_snapshot = None
+        app.state.market_universe_summary = None
         app.state.db_engine = engine
         app.state.repository = RuntimeRepository(engine)
         app.state.event_store = SqlAlchemyEventStore(settings.database_url, engine=engine)
         app.state.engine_state = "STARTING"
         app.state.recovery_lock = asyncio.Lock()
-        await _perform_recovery(app, startup=True)
+        try:
+            _refresh_market_universe(app)
+        except Exception as error:  # noqa: BLE001 - no fresh cloud universe means no readiness.
+            app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
+            app.state.repository.save(
+                state="WAITING_FOR_MARKET_UNIVERSE",
+                recovery_complete=False,
+                error_code=type(error).__name__,
+                startup=True,
+            )
+        else:
+            await _perform_recovery(app, startup=True)
         monitor = asyncio.create_task(_monitor_loop(app), name="demo-recovery-monitor")
         try:
             yield
@@ -230,16 +279,23 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
     @app.get("/readyz")
     async def readyz(request: Request):
         snapshot = request.app.state.repository.read()
-        if not snapshot or snapshot["state"] != "READY" or not snapshot["recovery_complete"]:
+        if (
+            not snapshot
+            or snapshot["state"] != "READY"
+            or not snapshot["recovery_complete"]
+            or request.app.state.market_universe_snapshot is None
+        ):
             return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
         return {"status": "ready", "mode": "demo"}
 
     @app.get("/v1/status", dependencies=[Depends(require_engine_token)])
     async def engine_status(request: Request):
-        return request.app.state.repository.read() or {
+        snapshot = request.app.state.repository.read() or {
             "mode": "demo", "state": request.app.state.engine_state,
             "trading_enabled": False, "recovery_complete": False,
         }
+        snapshot["market_universe"] = request.app.state.market_universe_summary
+        return snapshot
 
     @app.post("/v1/reconcile", dependencies=[Depends(require_engine_token)])
     async def reconcile(request: Request):
