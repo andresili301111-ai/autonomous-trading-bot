@@ -240,6 +240,18 @@ async def test_bybit_spot_tpsl_child_order_links_to_durable_parent_protection(tm
         time_in_force="IOC",
     )
     parent_order_id = await lifecycle.submit(authorization)
+    parent = store.find_order(venue="bybit", venue_order_id=parent_order_id)
+    store.record_fill(FillRecord(
+        id="parent-fill-row",
+        venue="bybit",
+        venue_fill_id="parent-fill-1",
+        order_id=parent.id,
+        instrument_id="BTC/USDT",
+        quantity=Decimal("0.1"),
+        price=Decimal(100),
+        fee=Decimal(0),
+        occurred_at=datetime.now(timezone.utc),
+    ))
 
     child = DemoOrderSnapshot.from_ccxt({
         "id": "tpsl-child-sl",
@@ -253,7 +265,7 @@ async def test_bybit_spot_tpsl_child_order_links_to_durable_parent_protection(tm
         "remaining": "0.1",
         "info": {"stopOrderType": "tpslOrder", "triggerPrice": "98.00"},
     })
-    client_id = lifecycle._protection_client_id(child)
+    client_id = lifecycle._protection_client_id(child, {"BTC": "0.1"})
     assert client_id == f"protection:{authorization.proposal_id.hex}:stop_loss"
 
     local = lifecycle._persist_order_snapshot(child, fallback_client_id=client_id)
