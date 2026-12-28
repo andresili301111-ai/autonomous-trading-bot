@@ -192,7 +192,8 @@ async def run_demo_trading_cycle(
     for symbol, market in markets.items():
         if market.get("spot") is True and market.get("quote") == QUOTE:
             base = market.get("base")
-            if isinstance(base, str) and base:
+            symbol = market.get("symbol")
+            if isinstance(base, str) and base and isinstance(symbol, str):
                 ticker = tickers.get(symbol)
                 if ticker and ticker.get("last") is not None:
                     asset_prices[base] = _decimal(ticker["last"], f"{symbol}.last")
