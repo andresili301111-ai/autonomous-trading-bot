@@ -523,7 +523,7 @@ class DemoOrderLifecycle:
         recent_fills = tuple(report.get("recent_fills", ()))
         known_fills = tuple(
             trade for trade in recent_fills
-            if self._find_order(str(trade.get("order") or "")) is not None
+            if trade.get("order") and self._find_order(str(trade["order"])) is not None
         )
         self._persist_reconciliation_fills(known_fills)
 
@@ -539,7 +539,7 @@ class DemoOrderLifecycle:
         # as external, after parent fills have refreshed current inventory.
         unknown_fills = tuple(
             trade for trade in recent_fills
-            if self._find_order(str(trade.get("order") or "")) is None
+            if not trade.get("order") or self._find_order(str(trade["order"])) is None
         )
         for trade in unknown_fills:
             order_id = str(trade.get("order") or "")
