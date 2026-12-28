@@ -170,7 +170,15 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings = settings_override or RuntimeSettings.from_env()
-        engine = create_engine(\n            settings.database_url,\n            pool_pre_ping=True,\n            pool_size=1,\n            max_overflow=1,\n            pool_timeout=20,\n            pool_recycle=1800,\n            future=True,\n        )
+        engine = create_engine(
+            settings.database_url,
+            pool_pre_ping=True,
+            pool_size=1,
+            max_overflow=1,
+            pool_timeout=20,
+            pool_recycle=1800,
+            future=True,
+        )
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         # Render runs Alembic before Uvicorn; create_all is not a migration strategy.
