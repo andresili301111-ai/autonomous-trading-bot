@@ -15,7 +15,7 @@ if [ ! -f .env ]; then
 fi
 
 # Validate Demo-only settings and load .env without printing credentials.
-"$PYTHON" -c 'from autotrader.runtime.settings import RuntimeSettings; RuntimeSettings.from_env()'
+"$PYTHON" -c 'import os; from autotrader.runtime.settings import RuntimeSettings; RuntimeSettings.from_env(); assert os.environ.get("MIGRATION_DATABASE_URL"), "MIGRATION_DATABASE_URL is required"'
 
 mkdir -p .local
 chmod 700 .local
@@ -25,7 +25,7 @@ PORT="${ENGINE_PORT:-8000}"
 
 if [ -f "$PID_FILE" ]; then
   OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null && ps -p "$OLD_PID" -o command= | grep -F "autotrader.runtime.app:app" >/dev/null 2>&1; then
     echo "Runtime already appears to be running (PID $OLD_PID)."
     exit 0
   fi
