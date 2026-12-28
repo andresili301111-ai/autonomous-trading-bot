@@ -384,6 +384,11 @@ class DemoOrderLifecycle:
         await self._execution.cancel_order(venue_order_id, instrument_id)
         return await self.refresh_order(venue_order_id, instrument_id)
 
+    async def cancel_trigger_order(self, venue_order_id: str, instrument_id: str):
+        """Cancel a Bybit Spot TP/SL OCO order and persist its final state and fills."""
+        await self._execution.cancel_trigger_order(venue_order_id, instrument_id)
+        return await self.refresh_order(venue_order_id, instrument_id)
+
     async def reconcile(self):
         """Persist the current venue snapshot without claiming incomplete history is complete."""
         report = await self._execution.reconcile()
