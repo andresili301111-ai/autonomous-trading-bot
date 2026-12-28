@@ -277,21 +277,21 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
 async def _monitor_loop(app: FastAPI) -> None:
     while True:
         await asyncio.sleep(app.state.settings.monitor_interval_seconds)
-        try:
-            _refresh_market_universe(app)
-        except Exception as error:  # noqa: BLE001 - stale cloud data disables trading.
-            app.state.market_universe_snapshot = None
-            app.state.market_universe_summary = None
-            app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
-            app.state.recovery_complete = False
-            app.state.repository.save(
-                state="WAITING_FOR_MARKET_UNIVERSE",
-                recovery_complete=False,
-                error_code=type(error).__name__,
-                trading_enabled=False,
-            )
-            continue
         async with app.state.recovery_lock:
+            try:
+                _refresh_market_universe(app)
+            except Exception as error:  # noqa: BLE001 - stale cloud data disables trading.
+                app.state.market_universe_snapshot = None
+                app.state.market_universe_summary = None
+                app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
+                app.state.recovery_complete = False
+                app.state.repository.save(
+                    state="WAITING_FOR_MARKET_UNIVERSE",
+                    recovery_complete=False,
+                    error_code=type(error).__name__,
+                    trading_enabled=False,
+                )
+                continue
             await _perform_recovery(app)
 
 
@@ -300,35 +300,57 @@ async def _trading_loop(app: FastAPI) -> None:
     repository: RuntimeRepository = app.state.repository
     while True:
         await asyncio.sleep(settings.trading_poll_interval_seconds)
-        snapshot = repository.read()
-        if (
-            not settings.demo_trading_enabled
-            or app.state.engine_state != "READY"
-            or not app.state.recovery_complete
-            or not snapshot
-            or snapshot["trading_enabled"] is not True
-            or app.state.market_universe_snapshot is None
-            or app.state.lifecycle is None
-        ):
-            continue
         try:
             async with app.state.recovery_lock:
-                result = await run_demo_trading_cycle(
-                    exchange=app.state.exchange,
-                    market_adapter=app.state.market_adapter,
-                    lifecycle=app.state.lifecycle,
-                    store=app.state.event_store,
-                    market_universe=app.state.market_universe_snapshot,
-                    last_processed=app.state.last_processed_candles,
-                    risk_anchors=app.state.risk_anchors,
-                    max_symbols=settings.max_trading_symbols,
-                    persist_progress=lambda progress: repository.save_metadata(
-                        "last_processed_candles", progress
-                    ),
-                    persist_risk_anchors=lambda anchors: repository.save_metadata(
-                        "risk_anchors", anchors
-                    ),
-                )
+                # Re-check all gates after acquiring the recovery lock.
+                snapshot = repository.read()
+                if (
+                    not settings.demo_trading_enabled
+                    or app.state.engine_state != "READY"
+                    or not app.state.recovery_complete
+                    or not snapshot
+                    or snapshot["state"] != "READY"
+                    or snapshot["trading_enabled"] is not True
+                    or snapshot["recovery_complete"] is not True
+                    or app.state.market_universe_snapshot is None
+                    or app.state.lifecycle is None
+                ):
+                    continue
+                try:
+                    result = await run_demo_trading_cycle(
+                        exchange=app.state.exchange,
+                        market_adapter=app.state.market_adapter,
+                        lifecycle=app.state.lifecycle,
+                        store=app.state.event_store,
+                        market_universe=app.state.market_universe_snapshot,
+                        last_processed=app.state.last_processed_candles,
+                        risk_anchors=app.state.risk_anchors,
+                        max_symbols=settings.max_trading_symbols,
+                        persist_progress=lambda progress: repository.save_metadata(
+                            "last_processed_candles", progress
+                        ),
+                        persist_risk_anchors=lambda anchors: repository.save_metadata(
+                            "risk_anchors", anchors
+                        ),
+                    )
+                except Exception as error:  # noqa: BLE001 - trading/API/persistence errors halt submissions.
+                    if app.state.market_adapter is not None:
+                        with suppress(Exception):
+                            await app.state.market_adapter.close()
+                    app.state.exchange = None
+                    app.state.market_adapter = None
+                    app.state.execution_adapter = None
+                    app.state.lifecycle = None
+                    app.state.engine_state = "SAFETY_HOLD"
+                    app.state.recovery_complete = False
+                    repository.save(
+                        state="SAFETY_HOLD",
+                        recovery_complete=False,
+                        error_code=type(error).__name__,
+                        trading_enabled=False,
+                    )
+                    continue
+
             app.state.last_processed_candles = result["last_processed"]
             app.state.risk_anchors = result["risk_anchors"]
             repository.save_metadata(
@@ -342,23 +364,23 @@ async def _trading_loop(app: FastAPI) -> None:
                     "outcomes": result["outcomes"],
                     "selected_symbols": result["selected_symbols"],
                 })
-        except Exception as error:  # noqa: BLE001 - trading/API/persistence errors halt submissions.
-            # Unknown order outcome, stale data, API error or persistence failure stops new submissions.
-            if app.state.market_adapter is not None:
-                with suppress(Exception):
-                    await app.state.market_adapter.close()
+        except Exception as error:  # noqa: BLE001 - persistence errors disable the runtime.
+            async with app.state.recovery_lock:
+                if app.state.market_adapter is not None:
+                    with suppress(Exception):
+                        await app.state.market_adapter.close()
                 app.state.exchange = None
                 app.state.market_adapter = None
                 app.state.execution_adapter = None
                 app.state.lifecycle = None
-            app.state.engine_state = "SAFETY_HOLD"
-            app.state.recovery_complete = False
-            repository.save(
-                state="SAFETY_HOLD",
-                recovery_complete=False,
-                error_code=type(error).__name__,
-                trading_enabled=False,
-            )
+                app.state.engine_state = "SAFETY_HOLD"
+                app.state.recovery_complete = False
+                repository.save(
+                    state="SAFETY_HOLD",
+                    recovery_complete=False,
+                    error_code=type(error).__name__,
+                    trading_enabled=False,
+                )
 
 
 def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
