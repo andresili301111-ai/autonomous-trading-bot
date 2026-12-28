@@ -75,6 +75,7 @@ class SignalProposal:
     rationale: str
     proposal_id: UUID = field(default_factory=uuid4)
     stop_loss_price: Decimal | None = None
+    take_profit_price: Decimal | None = None
     order_type: str = "market"
     limit_price: Decimal | None = None
     time_in_force: str = "GTC"
@@ -106,6 +107,15 @@ class SignalProposal:
             or self.stop_loss_price <= 0
         ):
             raise ValueError("stop_loss_price must be a finite positive Decimal")
+        if self.take_profit_price is not None:
+            if (
+                not isinstance(self.take_profit_price, Decimal)
+                or not self.take_profit_price.is_finite()
+                or self.take_profit_price <= 0
+            ):
+                raise ValueError("take_profit_price must be a finite positive Decimal")
+            if self.stop_loss_price is None or self.take_profit_price <= self.stop_loss_price:
+                raise ValueError("take_profit_price must be above a defined stop_loss_price")
         _validate_order_parameters(
             order_type=self.order_type,
             limit_price=self.limit_price,
@@ -133,6 +143,7 @@ class ExecutionAuthorization:
     authorization_id: UUID
     risk_policy_version: str
     stop_loss_price: Decimal | None = None
+    take_profit_price: Decimal | None = None
     order_type: str = "market"
     limit_price: Decimal | None = None
     time_in_force: str = "GTC"
@@ -175,6 +186,15 @@ class ExecutionAuthorization:
             or self.reference_price <= 0
         ):
             raise ValueError("reference_price must be a finite positive Decimal")
+        if self.take_profit_price is not None:
+            if (
+                not isinstance(self.take_profit_price, Decimal)
+                or not self.take_profit_price.is_finite()
+                or self.take_profit_price <= 0
+            ):
+                raise ValueError("take_profit_price must be a finite positive Decimal")
+            if self.stop_loss_price is None or self.take_profit_price <= self.stop_loss_price:
+                raise ValueError("take_profit_price must be above a defined stop_loss_price")
         _validate_order_parameters(
             order_type=self.order_type,
             limit_price=self.limit_price,
@@ -215,6 +235,7 @@ class ExecutionAuthorization:
             authorization_id=uuid4(),
             risk_policy_version=policy_version,
             stop_loss_price=proposal.stop_loss_price,
+            take_profit_price=proposal.take_profit_price,
             order_type=proposal.order_type,
             limit_price=proposal.limit_price,
             time_in_force=proposal.time_in_force,
