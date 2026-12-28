@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
+from decimal import Decimal
 import os
 import secrets
 from typing import Any
@@ -326,6 +327,8 @@ async def _trading_loop(app: FastAPI) -> None:
                         last_processed=app.state.last_processed_candles,
                         risk_anchors=app.state.risk_anchors,
                         max_symbols=settings.max_trading_symbols,
+                        allowed_symbols=settings.demo_trading_symbols,
+                        max_order_notional=Decimal(settings.max_order_notional_usdt),
                         persist_progress=lambda progress: repository.save_metadata(
                             "last_processed_candles", progress
                         ),

@@ -130,6 +130,11 @@ class EmaRsiAtrSpotStrategy:
 
     strategy_id = "ema20-ema50-rsi14-atr14-v1"
 
+    def __init__(self, max_order_notional: Decimal = Decimal(10)) -> None:
+        self.max_order_notional = _d(max_order_notional, "max_order_notional")
+        if self.max_order_notional < Decimal(5) or self.max_order_notional > Decimal(10):
+            raise ValueError("max_order_notional must be between 5 and 10 USDT")
+
     async def propose(self, market_snapshot: Mapping[str, object]) -> Sequence[SignalProposal]:
         symbol = market_snapshot.get("symbol")
         candles = market_snapshot.get("candles")
@@ -143,18 +148,10 @@ class EmaRsiAtrSpotStrategy:
         if price <= ZERO or position_quantity < ZERO:
             raise ValueError("mark price must be positive and position quantity non-negative")
 
+        # Once entered, the exchange-hosted OCO TP/SL owns the exit lifecycle.
+        # Do not cancel protective orders to submit a discretionary Spot sell.
         if position_quantity > ZERO:
-            if not indicators.crossed_down:
-                return ()
-            return (SignalProposal(
-                instrument_id=symbol,
-                side=Side.SELL,
-                proposed_quantity=position_quantity,
-                confidence=Decimal("0.70"),
-                model_id=self.strategy_id,
-                feature_timestamp=datetime.now(timezone.utc),
-                rationale="EMA20 crossed below EMA50; close the existing Spot long",
-            ),)
+            return ()
 
         if not indicators.crossed_up or not Decimal(50) <= indicators.rsi <= Decimal(70):
             return ()
@@ -173,9 +170,10 @@ class EmaRsiAtrSpotStrategy:
         if equity <= ZERO or available_quote <= ZERO:
             return ()
         risk_quantity = equity * Decimal("0.01") / (entry_price - stop_loss)
-        order_cap_quantity = Decimal(100) / entry_price
+        order_cap_quantity = self.max_order_notional / entry_price
         equity_cap_quantity = equity * Decimal("0.20") / entry_price
-        cash_cap_quantity = available_quote / entry_price
+        # Leave a small reserve for venue fees and rounding; never spend the full free balance.
+        cash_cap_quantity = available_quote * Decimal("0.995") / entry_price
         quantity = min(
             risk_quantity,
             order_cap_quantity,
