@@ -86,7 +86,7 @@ def verify_spot_recovery(
 
     order_by_id = {row.id: row for row in orders}
     base_by_asset: dict[str, Mapping[str, Any]] = {}
-    for symbol, market in markets.items():
+    for market in markets.values():
         if market.get("spot") is True and market.get("quote") == QUOTE:
             base = market.get("base")
             if isinstance(base, str) and base:
