@@ -20,6 +20,8 @@ class RuntimeSettings:
     trading_poll_interval_seconds: int = 30
     max_trading_symbols: int = 10
     demo_trading_enabled: bool = True
+    max_order_notional_usdt: int = 10
+    demo_trading_symbols: tuple[str, ...] = ("BTC/USDT",)
 
     @classmethod
     def from_env(cls) -> RuntimeSettings:
@@ -32,6 +34,8 @@ class RuntimeSettings:
         poll_raw = os.environ.get("TRADING_POLL_INTERVAL_SECONDS", "30")
         symbols_raw = os.environ.get("DEMO_TRADING_MAX_SYMBOLS", "10")
         trading_enabled_raw = os.environ.get("DEMO_TRADING_ENABLED", "true").strip().lower()
+        notional_raw = os.environ.get("DEMO_TRADING_MAX_ORDER_NOTIONAL_USDT", "10")
+        symbols_raw = os.environ.get("DEMO_TRADING_SYMBOLS", "BTC/USDT")
         if not database_url:
             raise ValueError("DATABASE_URL is required")
         if len(api_token) < 32:
@@ -49,12 +53,18 @@ class RuntimeSettings:
         try:
             poll_interval = int(poll_raw)
             max_symbols = int(symbols_raw)
+            max_order_notional = int(notional_raw)
         except ValueError as error:
             raise ValueError("trading poll interval and max symbols must be integers") from error
         if not 10 <= poll_interval <= 120:
             raise ValueError("TRADING_POLL_INTERVAL_SECONDS must be between 10 and 120")
         if not 1 <= max_symbols <= 25:
             raise ValueError("DEMO_TRADING_MAX_SYMBOLS must be between 1 and 25")
+        if not 5 <= max_order_notional <= 10:
+            raise ValueError("DEMO_TRADING_MAX_ORDER_NOTIONAL_USDT must be between 5 and 10")
+        demo_symbols = tuple(dict.fromkeys(item.strip().upper() for item in symbols_raw.split(",") if item.strip()))
+        if not demo_symbols or any("/" not in item or not item.endswith("/USDT") for item in demo_symbols):
+            raise ValueError("DEMO_TRADING_SYMBOLS must be comma-separated CCXT USDT spot symbols")
         if trading_enabled_raw not in {"true", "false"}:
             raise ValueError("DEMO_TRADING_ENABLED must be true or false")
         return cls(
@@ -66,6 +76,8 @@ class RuntimeSettings:
             trading_poll_interval_seconds=poll_interval,
             max_trading_symbols=max_symbols,
             demo_trading_enabled=trading_enabled_raw == "true",
+            max_order_notional_usdt=max_order_notional,
+            demo_trading_symbols=demo_symbols,
         )
 
 
