@@ -50,7 +50,7 @@ async def test_strategy_does_not_open_a_position_without_a_crossover():
 
 
 @pytest.mark.asyncio
-async def test_strategy_only_closes_existing_long_on_bearish_cross():
+async def test_strategy_keeps_exchange_protected_long_until_attached_tpsl_executes():
     strategy = EmaRsiAtrSpotStrategy()
     candles = flat_candles()
     # One sharp final candle moves EMA20 below EMA50 on this bar.
@@ -70,10 +70,7 @@ async def test_strategy_only_closes_existing_long_on_bearish_cross():
         "equity": Decimal(1000),
         "available_quote": Decimal(1000),
     })
-    assert len(result) == 1
-    assert result[0].side.value == "sell"
-    assert result[0].proposed_quantity == Decimal("0.01")
-    assert result[0].take_profit_price is None
+    assert result == ()
 
 
 
