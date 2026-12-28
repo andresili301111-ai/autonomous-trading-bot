@@ -90,12 +90,17 @@ def verify_spot_recovery(
         limit=10_000,
         event_type=EventType.ORDER_PROTECTION_REQUESTED.value,
     )
+    acknowledgements = store.read_after(
+        limit=10_000,
+        event_type=EventType.ORDER_ACKNOWLEDGED.value,
+    )
     if (
         len(orders) >= 10_000
         or len(fills) >= 10_000
         or len(protection_requests) >= 10_000
+        or len(acknowledgements) >= 10_000
     ):
-        return False, "local order, fill, or protection history exceeded the reconciliation safety limit"
+        return False, "local order, fill, or execution history exceeded the reconciliation safety limit"
 
     known_protection_ids = {
         f"protection:{event.payload.get('proposal_id')}:{role}"
@@ -103,13 +108,28 @@ def verify_spot_recovery(
         for role in ("stop_loss", "take_profit", "oco")
         if isinstance(event.payload.get("proposal_id"), str)
     }
-
-    def is_engine_order(client_order_id: str) -> bool:
+    acknowledged_by_venue_id: dict[str, str] = {}
+    for event in acknowledgements:
+        payload = event.payload or {}
+        venue_order_id = payload.get("venue_order_id")
+        proposal_id = payload.get("proposal_id")
+        if not isinstance(venue_order_id, str) or not isinstance(proposal_id, str):
+            continue
         try:
-            UUID(hex=client_order_id)
+            acknowledged_by_venue_id[venue_order_id] = UUID(proposal_id).hex
+        except ValueError:
+            continue
+
+    def is_engine_order(order: OrderRecord) -> bool:
+        if order.client_order_id in known_protection_ids:
             return True
+        if not order.venue_order_id:
+            return False
+        try:
+            client_order_id = UUID(order.client_order_id).hex
         except (ValueError, TypeError):
-            return client_order_id in known_protection_ids
+            return False
+        return acknowledged_by_venue_id.get(order.venue_order_id) == client_order_id
 
     order_by_id = {row.id: row for row in orders}
 
@@ -134,7 +154,7 @@ def verify_spot_recovery(
             return False, f"fill base currency is unavailable for {fill.instrument_id}"
         signed = fill.quantity if order.side == "buy" else -fill.quantity
         expected[base] = expected.get(base, ZERO) + signed
-        if not is_engine_order(order.client_order_id):
+        if not is_engine_order(order):
             external_net[base] = external_net.get(base, ZERO) + signed
 
     for order in orders:
@@ -146,8 +166,10 @@ def verify_spot_recovery(
         if not venue_order_id:
             return False, "an open venue order has no identifier"
         local = store.find_order(venue=venue, venue_order_id=venue_order_id)
-        if local is None or not is_engine_order(local.client_order_id):
-            return False, "an open order is not owned by this trading engine"
+        if local is None or not is_engine_order(local):
+            return False, "an open order is not proven to belong to this trading engine"
+        if not local.client_order_id.startswith("protection:"):
+            return False, "an entry order is still open; resolve it before starting new trades"
         if local.client_order_id.startswith("protection:"):
             _, _, role = local.client_order_id.split(":", 2)
             market = markets.get(local.instrument_id)
@@ -178,7 +200,7 @@ def verify_spot_recovery(
             return False, f"open Spot exposure for {asset} includes external orders"
 
     for order in orders:
-        if not is_engine_order(order.client_order_id):
+        if not is_engine_order(order):
             return False, "local history contains an order not owned by this trading engine"
 
     for asset, quantity in expected.items():
