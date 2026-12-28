@@ -126,6 +126,12 @@ class FakeEventStore:
     def read_after(self, *, limit=500, event_type=None):
         return []
 
+    def list_orders(self, *, venue=None, limit=500):
+        return []
+
+    def list_fills(self, *, venue=None, limit=500):
+        return []
+
 
 @pytest.mark.asyncio
 async def test_demo_cycle_runs_strategy_risk_gate_and_submits_protected_demo_order():
