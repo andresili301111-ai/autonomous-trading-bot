@@ -130,6 +130,11 @@ class EmaRsiAtrSpotStrategy:
 
     strategy_id = "ema20-ema50-rsi14-atr14-v1"
 
+    def __init__(self, max_order_notional: Decimal = Decimal("10")) -> None:
+        self.max_order_notional = _d(max_order_notional, "max_order_notional")
+        if self.max_order_notional < Decimal("5") or self.max_order_notional > Decimal("10"):
+            raise ValueError("max_order_notional must be between 5 and 10 USDT")
+
     async def propose(self, market_snapshot: Mapping[str, object]) -> Sequence[SignalProposal]:
         symbol = market_snapshot.get("symbol")
         candles = market_snapshot.get("candles")
@@ -173,7 +178,7 @@ class EmaRsiAtrSpotStrategy:
         if equity <= ZERO or available_quote <= ZERO:
             return ()
         risk_quantity = equity * Decimal("0.01") / (entry_price - stop_loss)
-        order_cap_quantity = Decimal(100) / entry_price
+        order_cap_quantity = self.max_order_notional / entry_price
         equity_cap_quantity = equity * Decimal("0.20") / entry_price
         cash_cap_quantity = available_quote / entry_price
         quantity = min(
