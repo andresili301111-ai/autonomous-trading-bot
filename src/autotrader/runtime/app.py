@@ -13,7 +13,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from autotrader.engine.signals import AccountMode
 from autotrader.exchanges import BybitSpotDemoAdapter, DemoCredentials
 from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter
 from autotrader.execution.coordinator import ExecutionCoordinator
