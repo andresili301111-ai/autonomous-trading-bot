@@ -239,7 +239,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             "recent_fills": len(report.get("recent_fills", ())),
             "local_orders_checked": checked,
             "unresolved_local_orders": unresolved,
-            "reason": reason if account_safe else reason,
+            "reason": reason if unresolved == 0 else f"{unresolved} local orders remain unresolved",
         }
         state = "READY" if safe else "SAFETY_HOLD"
         enabled = safe and settings.demo_trading_enabled
@@ -300,16 +300,20 @@ async def _trading_loop(app: FastAPI) -> None:
         ):
             continue
         try:
-            result = await run_demo_trading_cycle(
-                exchange=app.state.exchange,
-                market_adapter=app.state.market_adapter,
-                lifecycle=app.state.lifecycle,
-                store=app.state.event_store,
-                market_universe=app.state.market_universe_snapshot,
-                last_processed=app.state.last_processed_candles,
-                risk_anchors=app.state.risk_anchors,
-                max_symbols=settings.max_trading_symbols,
-            )
+            async with app.state.recovery_lock:
+                result = await run_demo_trading_cycle(
+                    exchange=app.state.exchange,
+                    market_adapter=app.state.market_adapter,
+                    lifecycle=app.state.lifecycle,
+                    store=app.state.event_store,
+                    market_universe=app.state.market_universe_snapshot,
+                    last_processed=app.state.last_processed_candles,
+                    risk_anchors=app.state.risk_anchors,
+                    max_symbols=settings.max_trading_symbols,
+                    persist_progress=lambda progress: repository.save_metadata(
+                        "last_processed_candles", progress
+                    ),
+                )
             app.state.last_processed_candles = result["last_processed"]
             app.state.risk_anchors = result["risk_anchors"]
             repository.save_metadata(
