@@ -122,8 +122,14 @@ class DemoOrderLifecycle:
             self._venue != "bybit"
             or getattr(snapshot, "order_filter", None) not in {"tpslorder", "ocoorder"}
             or str(getattr(snapshot, "side", "")).lower() != "sell"
-            or getattr(snapshot, "trigger_price", None) is None
             or not isinstance(balances, Mapping)
+            or (
+                getattr(snapshot, "trigger_price", None) is None
+                and not (
+                    getattr(snapshot, "stop_loss_price", None) is not None
+                    and getattr(snapshot, "take_profit_price", None) is not None
+                )
+            )
         ):
             return None
 
@@ -192,10 +198,22 @@ class DemoOrderLifecycle:
 
             if abs(net_quantity - current_balance) > max(DUST, abs(net_quantity) * Decimal("0.002")):
                 continue
-            for role in ("stop_loss", "take_profit"):
-                raw_price = payload.get(f"{role}_price")
-                if raw_price is not None and _decimal(raw_price, f"{role}_price") == trigger:
-                    matches.append((proposal_id, role, parent_order_id))
+            if (
+                snapshot.order_filter == "ocoorder"
+                and snapshot.stop_loss_price is not None
+                and snapshot.take_profit_price is not None
+                and _decimal(payload.get("stop_loss_price"), "stop_loss_price")
+                == snapshot.stop_loss_price
+                and _decimal(payload.get("take_profit_price"), "take_profit_price")
+                == snapshot.take_profit_price
+            ):
+                matches.append((proposal_id, "oco", parent_order_id))
+                continue
+            if trigger is not None:
+                for role in ("stop_loss", "take_profit"):
+                    raw_price = payload.get(f"{role}_price")
+                    if raw_price is not None and _decimal(raw_price, f"{role}_price") == trigger:
+                        matches.append((proposal_id, role, parent_order_id))
 
         if len(matches) != 1:
             return None
@@ -219,7 +237,9 @@ class DemoOrderLifecycle:
                     "parent_order_id": parent_order_id,
                     "venue_order_id": snapshot.venue_order_id,
                     "role": role,
-                    "trigger_price": str(trigger),
+                    "trigger_price": str(trigger) if trigger is not None else None,
+                    "stop_loss_price": str(snapshot.stop_loss_price) if snapshot.stop_loss_price is not None else None,
+                    "take_profit_price": str(snapshot.take_profit_price) if snapshot.take_profit_price is not None else None,
                 },
                 venue=self._venue,
                 instrument_id=snapshot.symbol,
