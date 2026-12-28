@@ -1,77 +1,52 @@
-# Bybit Futures Demo engine migration
+# Bybit Demo Futures
 
-## Approved target
+## Trading setup
 
-- Exchange: Bybit only.
-- Market: USDT-settled linear perpetual futures only.
-- Execution environment: Bybit Demo API, with Demo credentials.
-- Trading style: intraday only; no scalping and no multi-day swing trading.
-- Signal timeframe: completed 15-minute candles.
-- Regime timeframe: completed 1-hour candles.
-- Position mode: one-way, isolated margin, 1x leverage for the first Demo stage.
-- One open position at a time.
-- Maximum configured stake: 10 USDT per position.
+- Engine: upstream Freqtrade container; no copied Freqtrade source.
+- Exchange: Bybit.
+- Market: USDT linear perpetual Futures.
+- Account: Bybit Demo only.
+- Style: intraday, 15-minute candles, no scalping or multi-day positions.
+- Strategy: EMA(20)/EMA(50) crossover with RSI(14) confirmation.
+- Direction: Long and Short.
+- Margin: isolated, fixed 1x leverage.
+- Maximum open positions: one.
+- Configured stake: 10 USDT; never auto-increase to satisfy exchange minimums.
 - Exchange-hosted market stop-loss is mandatory.
-- Live trading is not configured.
 
-## Engine choice
+## Persistence and retained integrations
 
-Use the upstream Freqtrade runtime as a separate, unmodified container image.
-The project owns only its configuration and original strategy files under
-`freqtrade/user_data`; no Freqtrade source code is copied or vendored.
+Freqtrade uses Neon PostgreSQL for trade/order persistence through
+FREQTRADE__DB_URL, supplied from the direct Neon URL in
+MIGRATION_DATABASE_URL. The Freqtrade PostgreSQL driver is installed in the
+small derived image. Freqtrade creates its own tables; existing Neon tables
+are not reset or migrated by this profile.
 
-This avoids silently incorporating Freqtrade's GPL-3.0-only source into this
-repository. Review the upstream license before redistributing any combined
-runtime or image.
+The Backblaze B2 adapter, environment settings, and manual smoke-test workflow
+are retained. B2 remains object storage and is not the Freqtrade trade database.
 
-Freqtrade's current exchange documentation explicitly lists Bybit Futures as
-isolated-margin only and supports exchange-hosted market/limit stop-loss orders.
-It also documents Bybit Demo through `exchange.demo_trading=true`, requiring
-separate Demo API keys; Demo mode must not be combined with Freqtrade dry-run.
+The existing Telegram webhook/controller and Cloudflare deployment are
+preserved. They are not yet wired to the Freqtrade runtime. Do not claim that
+Telegram controls this new engine until a bridge is implemented and tested.
 
-## Initial strategy baseline
+## Strategy limits
 
-`IntradayTrendRegime` is a deterministic trend-pullback baseline:
-- 15m EMA(20)/EMA(50), RSI(14), ADX(14), ATR(14), and relative volume.
-- 1h EMA(20)/EMA(50) and ADX regime confirmation.
-- Long and short entries only in the matching 1h trend regime.
-- Market stop-loss on Bybit; 2% maximum price stop.
-- 2.5% ROI target and a three-hour maximum holding time.
-- No DCA, no position adjustments, and 1x leverage.
+This is a simple deterministic EMA/RSI baseline. It is not ML and has not been
+shown profitable. The configured 2% stop-loss and 2.5% ROI target are
+provisional Demo settings only.
 
-This is not a validated profitable strategy. It is not an ML strategy. ML must
-not modify live parameters until it has a separate training, validation,
-walk-forward, drift-monitoring, and bounded-parameter approval process.
+## Acceptance checks still required
 
-## Important limits and blockers
+1. Validate JSON, shell, Python strategy loading, and the derived Docker image.
+2. Verify Neon connectivity and that Freqtrade creates its tables without
+   modifying existing tables.
+3. Verify Bybit Demo account identity and read/trade permissions without
+   withdrawal or transfer permissions.
+4. Confirm contract minimums, isolated margin, 1x leverage, and exchange-side
+   market stop-loss acceptance.
+5. Only after explicit authorization, submit a small Demo order and confirm
+   the exchange-side stop is present.
+6. Restart the container and verify open positions, orders, and protective
+   stops are correctly recovered.
 
-1. This branch is an integration increment, not a verified running bot.
-2. The Bybit Demo API must be checked for linear-contract permissions,
-   one-way position mode, isolated margin, market stop-loss acceptance, and
-   actual minimum order sizes before enabling unattended operation.
-3. A 10 USDT stake may be below the minimum notional for some contracts. The
-   pairlist filters for liquidity, but minimum contract sizing still needs a
-   live metadata preflight. Pairs that cannot meet venue minimums must be
-   excluded, never silently upsized.
-4. Freqtrade's documented Bybit integration assumes a dedicated subaccount.
-   Do not mix manual positions/orders with this bot's account.
-5. The existing Telegram webhook/controller is intentionally untouched here.
-   Freqtrade's built-in Telegram polling is not enabled because taking over a
-   token with an existing webhook could break the current Telegram interface.
-   Telegram-to-Mac control must be connected and verified separately.
-6. The existing Spot runtime must not be started after the Futures migration
-   is accepted. Keep the old implementation only as inactive history until
-   the Futures path passes its acceptance gates.
-
-## Acceptance gates
-
-- Validate configuration and strategy loading against the pinned Freqtrade
-  image version.
-- Run historical Futures backtests with fees, funding, leverage, liquidation,
-  slippage, and conservative intrabar stop/target ordering.
-- Verify Bybit Demo account identity and read/write permissions without
-  withdrawal or transfer permissions.
-- Submit no order until the user explicitly authorizes a small Demo contract
-  test; verify the exchange accepted the position and exchange-hosted stop.
-- Reconcile positions, orders, fills, and protective orders after restart.
-- Only then enable unattended Demo entries.
+No Demo order has been submitted by this branch. Live trading is not enabled.
