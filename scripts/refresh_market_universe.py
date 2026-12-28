@@ -11,6 +11,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
+from functools import partial
 from typing import Any, TypeVar
 
 import ccxt.async_support as ccxt
@@ -117,7 +118,7 @@ async def collect_groups() -> dict[str, dict[str, Any]]:
                 min_quote_volume=Decimal(0),
                 require_bid_ask=False,
             )
-            candidates = await _retry_async(lambda: scanner.scan(filters))
+            candidates = await _retry_async(partial(scanner.scan, filters))
             if not candidates:
                 raise RuntimeError("no ticker-backed candidates returned")
             results[group_name] = {
