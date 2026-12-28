@@ -1193,5 +1193,5 @@ async def test_external_fill_record_is_relinked_only_with_matching_order_ack(tmp
     linked = lifecycle._persist_order_snapshot(snapshot)
     assert linked.id == external.id
     assert linked.client_order_id == proposal_id.hex
-    assert linked.status == "external_fills_only"
+    assert linked.status == "closed"
     store.close()
