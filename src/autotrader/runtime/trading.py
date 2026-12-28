@@ -168,7 +168,7 @@ def verify_spot_recovery(
             return False, "an open venue order has no identifier"
         local = store.find_order(venue=venue, venue_order_id=venue_order_id)
         if local is None or not is_engine_order(local):
-            return False, "an open order is not proven to belong to this trading engine"
+            return False, "an open order is not owned by this trading engine; no durable acknowledgement proves ownership"
         if not local.client_order_id.startswith("protection:"):
             return False, "an entry order is still open; resolve it before starting new trades"
         if local.client_order_id.startswith("protection:"):
