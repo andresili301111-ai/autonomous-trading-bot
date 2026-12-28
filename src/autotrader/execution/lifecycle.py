@@ -89,6 +89,14 @@ class DemoOrderLifecycle:
             or snapshot.client_order_id
             or f"external:{snapshot.venue_order_id}"
         )
+        status = snapshot.status
+        if (
+            existing is not None
+            and existing.client_order_id.startswith("external:")
+            and existing.status == "external_fills_only"
+            and fallback_client_id is None
+        ):
+            status = "external_fills_only"
         record = OrderRecord(
             id=existing.id if existing is not None else str(uuid4()),
             venue=self._venue,
@@ -97,7 +105,7 @@ class DemoOrderLifecycle:
             instrument_id=snapshot.symbol,
             side=snapshot.side,
             order_type=snapshot.order_type,
-            status=snapshot.status,
+            status=status,
             quantity=snapshot.amount,
             filled_quantity=snapshot.filled,
             average_price=snapshot.average_price,
@@ -496,7 +504,7 @@ class DemoOrderLifecycle:
                 continue
             try:
                 child_snapshot = await self._execution.fetch_order(order_id, symbol)
-            except Exception:
+            except Exception:  # noqa: BLE001, S112 - unresolved fills remain external and block recovery.
                 continue
             self._persist_order_snapshot(
                 child_snapshot,
