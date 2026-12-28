@@ -1155,7 +1155,7 @@ async def test_external_fill_record_is_relinked_only_with_matching_order_ack(tmp
         id="external-fill-row",
         venue="bybit",
         venue_order_id=venue_order_id,
-        client_order_id=f"external:{venue_order_id}",
+        client_order_id=proposal_id.hex,
         instrument_id="BTC/USDT",
         side="sell",
         order_type="market",
