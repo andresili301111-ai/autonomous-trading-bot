@@ -132,7 +132,8 @@ class DemoOrderLifecycle:
         filled_quantity = snapshot.filled
         average_price = snapshot.average_price
         if existing is not None and existing.status == "external_fills_only":
-            if fallback_client_id is None:
+            terminal_statuses = {"closed", "canceled", "rejected", "expired"}
+            if fallback_client_id is None and snapshot.status not in terminal_statuses:
                 status = "external_fills_only"
             quantity = max(existing.quantity, quantity)
             filled_quantity = max(existing.filled_quantity, filled_quantity)
