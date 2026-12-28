@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.signals import AccountMode, ExecutionAuthorization
@@ -92,6 +92,41 @@ class DemoOrderLifecycle:
             or snapshot.client_order_id
             or f"external:{snapshot.venue_order_id}"
         )
+        # A fill can be discovered before its order row. Keep it external until
+        # the venue's client ID is matched to our durable order-acknowledgement
+        # event; UUID-shaped client IDs alone are not proof of bot ownership.
+        if (
+            existing_client_id
+            and existing_client_id.startswith("external:")
+            and snapshot.client_order_id
+        ):
+            acknowledged = self._store.read_after(
+                limit=10_000,
+                event_type=EventType.ORDER_ACKNOWLEDGED.value,
+            )
+            if len(acknowledged) < 10_000:
+                for event in acknowledged:
+                    payload = event.payload or {}
+                    try:
+                        proposal_id = UUID(str(payload.get("proposal_id"))).hex
+                        venue_id = str(payload.get("venue_order_id") or "")
+                        venue_client_id = UUID(str(snapshot.client_order_id)).hex
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+                    if (
+                        venue_id == snapshot.venue_order_id
+                        and proposal_id == venue_client_id
+                    ):
+                        existing_proposal = self._store.find_order(
+                            venue=self._venue,
+                            client_order_id=proposal_id,
+                        )
+                        # Do not collide with a durable pre-submit intent row.
+                        # A separate row needs an explicit transactional merge,
+                        # so keep this discovery unresolved rather than duplicate it.
+                        if existing_proposal is None or existing_proposal.id == existing.id:
+                            client_order_id = proposal_id
+                        break
         status = snapshot.status
         quantity = snapshot.amount
         filled_quantity = snapshot.filled

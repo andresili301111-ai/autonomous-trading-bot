@@ -220,9 +220,6 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
                 if local_order.status not in {"rejected", "not_submitted"}:
                     unresolved += 1
                 continue
-            if local_order.client_order_id.startswith("external:"):
-                unresolved += 1
-                continue
             if not supports_order_scoped_history:
                 continue
             try:
@@ -230,7 +227,14 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
                     local_order.venue_order_id,
                     local_order.instrument_id,
                 )
-                checked += 1
+                refreshed = store.find_order(
+                    venue="bybit",
+                    venue_order_id=local_order.venue_order_id,
+                )
+                if refreshed is None or refreshed.client_order_id.startswith("external:"):
+                    unresolved += 1
+                else:
+                    checked += 1
             except Exception:  # noqa: BLE001 - any order lookup failure keeps recovery blocked.
                 unresolved += 1
 

@@ -9,6 +9,18 @@ from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.runtime.trading import verify_spot_recovery
 
 
+
+
+def _acknowledge_order(store, proposal_id: str, venue_order_id: str):
+    store.append(EventEnvelope(
+        EventType.ORDER_ACKNOWLEDGED,
+        "execution",
+        {"proposal_id": proposal_id, "venue_order_id": venue_order_id},
+        venue="bybit",
+        instrument_id="BTC/USDT",
+    ))
+
+
 def _market():
     return {
         "BTC/USDT": {
@@ -58,11 +70,12 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
     store.initialize()
     now = datetime.now(timezone.utc)
     order_id = str(uuid4())
+    proposal_id = uuid4()
     store.upsert_order(OrderRecord(
         id=order_id,
         venue="bybit",
         venue_order_id="venue-1",
-        client_order_id=uuid4().hex,
+        client_order_id=proposal_id.hex,
         instrument_id="BTC/USDT",
         side="buy",
         order_type="market",
@@ -71,6 +84,7 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         filled_quantity=Decimal("0.01"),
         updated_at=now,
     ))
+    _acknowledge_order(store, str(proposal_id), "venue-1")
     store.record_fill(FillRecord(
         id=str(uuid4()),
         venue="bybit",
@@ -158,6 +172,7 @@ def test_recovery_holds_when_either_exchange_side_protection_order_is_missing(tm
         filled_quantity=Decimal("0.01"),
         updated_at=now,
     ))
+    _acknowledge_order(store, proposal_id, "entry-1")
     store.record_fill(FillRecord(
         id=str(uuid4()),
         venue="bybit",
@@ -310,4 +325,71 @@ def test_recovery_blocks_non_bot_owned_open_spot_inventory(tmp_path):
     )
     assert not safe
     assert "external orders" in reason
+    store.close()
+
+
+def test_recovery_rejects_uuid_order_without_durable_acknowledgement(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'uuid-not-owned.db'}")
+    store.initialize()
+    order_id = str(uuid4())
+    store.upsert_order(OrderRecord(
+        id=order_id,
+        venue="bybit",
+        venue_order_id="manual-uuid-order",
+        client_order_id=uuid4().hex,
+        instrument_id="BTC/USDT",
+        side="buy",
+        order_type="limit",
+        status="open",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal(0),
+        updated_at=datetime.now(timezone.utc),
+    ))
+    safe, reason = verify_spot_recovery(
+        {
+            "complete": True,
+            "history_complete": True,
+            "balances": {"USDT": "1000", "BTC": "0"},
+            "open_orders": (SimpleNamespace(venue_order_id="manual-uuid-order"),),
+        },
+        store=store,
+        venue="bybit",
+        markets=_market(),
+    )
+    assert not safe
+    assert "not owned" in reason
+    store.close()
+
+
+def test_recovery_holds_when_acknowledged_entry_order_is_still_open(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'acknowledged-entry-open.db'}")
+    store.initialize()
+    proposal_id = uuid4()
+    store.upsert_order(OrderRecord(
+        id=str(uuid4()),
+        venue="bybit",
+        venue_order_id="engine-entry-open",
+        client_order_id=proposal_id.hex,
+        instrument_id="BTC/USDT",
+        side="buy",
+        order_type="limit",
+        status="open",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal(0),
+        updated_at=datetime.now(timezone.utc),
+    ))
+    _acknowledge_order(store, str(proposal_id), "engine-entry-open")
+    safe, reason = verify_spot_recovery(
+        {
+            "complete": True,
+            "history_complete": True,
+            "balances": {"USDT": "1000", "BTC": "0"},
+            "open_orders": (SimpleNamespace(venue_order_id="engine-entry-open"),),
+        },
+        store=store,
+        venue="bybit",
+        markets=_market(),
+    )
+    assert not safe
+    assert "entry order is still open" in reason
     store.close()

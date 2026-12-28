@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
+from uuid import uuid4
 from decimal import Decimal
 
 import pytest
 
 from autotrader.contracts import Side
+from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.signals import ExecutionAuthorization, SignalProposal
 from autotrader.exchanges import (
     BinanceSpotDemoAdapter,
@@ -16,7 +18,7 @@ from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter, DemoOrderSn
 from autotrader.execution.errors import DefinitiveDemoOrderRejection, OrderNotSubmitted
 from autotrader.execution.coordinator import ExecutionCoordinator
 from autotrader.execution.lifecycle import DemoOrderLifecycle
-from autotrader.persistence.models import FillRecord, PositionRecord
+from autotrader.persistence.models import FillRecord, OrderRecord, PositionRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
 
 
@@ -1128,4 +1130,68 @@ async def test_lifecycle_persists_local_not_submitted_outcome(tmp_path):
     assert persisted.status == "not_submitted"
     assert persisted.venue_order_id is None
     assert exchange.created == []
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_external_fill_record_is_relinked_only_with_matching_order_ack(tmp_path):
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    market = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'external-order-relink.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="bybit",
+        account_id="demo-account",
+    )
+    proposal_id = uuid4()
+    venue_order_id = "venue-external-fill"
+    external = store.upsert_order(OrderRecord(
+        id="external-fill-row",
+        venue="bybit",
+        venue_order_id=venue_order_id,
+        client_order_id=f"external:{venue_order_id}",
+        instrument_id="BTC/USDT",
+        side="sell",
+        order_type="market",
+        status="external_fills_only",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal("0.01"),
+        average_price=Decimal(50000),
+        updated_at=datetime.now(timezone.utc),
+    ))
+    snapshot = DemoOrderSnapshot.from_ccxt({
+        "id": venue_order_id,
+        "clientOrderId": str(proposal_id),
+        "symbol": "BTC/USDT",
+        "side": "sell",
+        "type": "market",
+        "status": "closed",
+        "amount": "0.01",
+        "filled": "0.01",
+        "remaining": "0",
+        "average": "50000",
+        "timestamp": 1798360000000,
+    })
+
+    # A UUID-looking exchange client ID is not enough to claim bot ownership.
+    still_external = lifecycle._persist_order_snapshot(snapshot)
+    assert still_external.client_order_id == f"external:{venue_order_id}"
+
+    store.append(EventEnvelope(
+        EventType.ORDER_ACKNOWLEDGED,
+        "execution",
+        {"proposal_id": str(proposal_id), "venue_order_id": venue_order_id},
+        venue="bybit",
+        instrument_id="BTC/USDT",
+    ))
+    linked = lifecycle._persist_order_snapshot(snapshot)
+    assert linked.id == external.id
+    assert linked.client_order_id == proposal_id.hex
+    assert linked.status == "external_fills_only"
     store.close()
