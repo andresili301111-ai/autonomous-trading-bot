@@ -172,6 +172,30 @@ def make_authorization(**changes):
     )
 
 
+
+@pytest.mark.asyncio
+async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    exchange.feature_value = lambda symbol, method, feature: (
+        {"triggerPriceType": {"last": True}}
+        if method == "createOrder" and feature in {"stopLoss", "takeProfit"}
+        else None
+    )
+    market = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    authorization = make_authorization(
+        stop_loss_price=Decimal("98"),
+        take_profit_price=Decimal("106"),
+    )
+    await CCXTDemoExecutionAdapter(market).submit(authorization)
+    params = exchange.created[0][5]
+    assert params["stopLoss"]["triggerPrice"] == "98.00"
+    assert params["takeProfit"]["triggerPrice"] == "106.00"
+
+
 @pytest.mark.asyncio
 async def test_demo_adapter_submits_market_order_with_decimal_safe_precision():
     exchange = FakeExchange()
