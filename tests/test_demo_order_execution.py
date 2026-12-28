@@ -209,6 +209,58 @@ async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
 
 
 @pytest.mark.asyncio
+async def test_bybit_spot_tpsl_child_order_links_to_durable_parent_protection(tmp_path):
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    exchange.feature_value = lambda symbol, method, feature: (
+        {"triggerPriceType": {"last": True}}
+        if method == "createOrder" and feature in {"stopLoss", "takeProfit"}
+        else None
+    )
+    market = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'bybit-protection-link.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="bybit",
+        account_id="demo-account",
+    )
+    authorization = make_authorization(
+        stop_loss_price=Decimal(98),
+        take_profit_price=Decimal(106),
+        order_type="limit",
+        limit_price=Decimal(100),
+        time_in_force="IOC",
+    )
+    parent_order_id = await lifecycle.submit(authorization)
+
+    child = DemoOrderSnapshot.from_ccxt({
+        "id": "tpsl-child-sl",
+        "clientOrderId": "987654321",
+        "symbol": "BTC/USDT",
+        "side": "sell",
+        "type": "market",
+        "status": "open",
+        "amount": "0.1",
+        "filled": "0",
+        "remaining": "0.1",
+        "info": {"stopOrderType": "tpslOrder", "triggerPrice": "98.00"},
+    })
+    client_id = lifecycle._protection_client_id(child)
+    assert client_id == f"protection:{authorization.proposal_id.hex}:stop_loss"
+
+    local = lifecycle._persist_order_snapshot(child, fallback_client_id=client_id)
+    assert local.venue_order_id == "tpsl-child-sl"
+    assert local.client_order_id == client_id
+    assert store.find_order(venue="bybit", venue_order_id=parent_order_id) is not None
+    store.close()
+
+
+@pytest.mark.asyncio
 async def test_bybit_spot_market_entry_with_attached_protection_is_rejected():
     exchange = FakeExchange()
     exchange.id = "bybit"
