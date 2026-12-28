@@ -170,6 +170,23 @@ class DemoOrderLifecycle:
                     start=Decimal(0),
                 )
 
+            # A newly observed filled child is initially stored as external.
+            # Include its fills while proving which parent protection request it belongs to.
+            pending_child = self._find_order(snapshot.venue_order_id)
+            if (
+                pending_child is not None
+                and pending_child.client_order_id.startswith("external:")
+                and pending_child.side == "sell"
+            ):
+                pending_fills = self._store.list_fills_for_order(
+                    venue=self._venue,
+                    order_id=pending_child.id,
+                )
+                net_quantity -= sum(
+                    (fill.quantity for fill in pending_fills),
+                    start=Decimal(0),
+                )
+
             if abs(net_quantity - current_balance) > max(DUST, abs(net_quantity) * Decimal("0.002")):
                 continue
             for role in ("stop_loss", "take_profit"):
@@ -527,20 +544,16 @@ class DemoOrderLifecycle:
         )
         self._persist_reconciliation_fills(known_fills)
 
-        balances = report.get("balances")
-        for snapshot in report.get("open_orders", ()):
-            self._persist_order_snapshot(
-                snapshot,
-                fallback_client_id=self._protection_client_id(snapshot, balances),
-            )
-
-        # A protective child may already have filled and disappeared from the
-        # open-order list. Resolve unknown trade order IDs before classifying them
-        # as external, after parent fills have refreshed current inventory.
+        # First persist unknown fills as external. If they belong to an attached
+        # TP/SL child, the order lookup below can then prove the exact child ID
+        # against the now-updated parent/position balance and reclassify it.
         unknown_fills = tuple(
             trade for trade in recent_fills
             if not trade.get("order") or self._find_order(str(trade["order"])) is None
         )
+        self._persist_reconciliation_fills(unknown_fills)
+
+        balances = report.get("balances")
         for trade in unknown_fills:
             order_id = str(trade.get("order") or "")
             symbol = str(trade.get("symbol") or "")
@@ -555,7 +568,11 @@ class DemoOrderLifecycle:
                 fallback_client_id=self._protection_client_id(child_snapshot, balances),
             )
 
-        self._persist_reconciliation_fills(unknown_fills)
+        for snapshot in report.get("open_orders", ()):
+            self._persist_order_snapshot(
+                snapshot,
+                fallback_client_id=self._protection_client_id(snapshot, balances),
+            )
         for position in report.get("positions", ()):
             if not isinstance(position, dict):
                 raise TypeError("venue position report must be a mapping")
