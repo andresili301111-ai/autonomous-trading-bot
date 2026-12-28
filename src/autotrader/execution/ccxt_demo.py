@@ -403,7 +403,7 @@ class CCXTDemoExecutionAdapter:
         self._require_auth()
         try:
             result = await self.exchange.fetch_order(venue_order_id, instrument_id)
-        except Exception:  # noqa: BLE001 - Bybit Spot TP/SL orders require their dedicated order filter.
+        except Exception:
             if (
                 getattr(self.market_adapter, "exchange_id", None) != "bybit"
                 or getattr(self.market_adapter, "market_type", None) != "spot"
