@@ -4,6 +4,7 @@ A deliberately small baseline: 15-minute EMA crossover with an RSI filter.
 This is not an ML model and makes no profitability claim.
 """
 from datetime import datetime
+from typing import ClassVar
 
 from pandas import DataFrame
 import talib.abstract as ta
@@ -22,7 +23,7 @@ class IntradayEma(IStrategy):
     position_adjustment_enable = False
 
     stoploss = -0.02
-    minimal_roi = {"0": 0.025}
+    minimal_roi: ClassVar[dict[str, float]] = {"0": 0.025}
     trailing_stop = False
 
     def populate_indicators(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
