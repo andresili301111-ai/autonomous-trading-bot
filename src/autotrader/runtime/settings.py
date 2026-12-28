@@ -32,10 +32,10 @@ class RuntimeSettings:
         api_secret = os.environ.get("BYBIT_DEMO_API_SECRET") or None
         interval_raw = os.environ.get("ENGINE_MONITOR_INTERVAL_SECONDS", "600")
         poll_raw = os.environ.get("TRADING_POLL_INTERVAL_SECONDS", "30")
-        symbols_raw = os.environ.get("DEMO_TRADING_MAX_SYMBOLS", "10")
+        max_symbols_raw = os.environ.get("DEMO_TRADING_MAX_SYMBOLS", "10")
         trading_enabled_raw = os.environ.get("DEMO_TRADING_ENABLED", "true").strip().lower()
         notional_raw = os.environ.get("DEMO_TRADING_MAX_ORDER_NOTIONAL_USDT", "10")
-        symbols_raw = os.environ.get("DEMO_TRADING_SYMBOLS", "BTC/USDT")
+        demo_symbols_raw = os.environ.get("DEMO_TRADING_SYMBOLS", "BTC/USDT")
         if not database_url:
             raise ValueError("DATABASE_URL is required")
         if len(api_token) < 32:
@@ -52,7 +52,7 @@ class RuntimeSettings:
             raise ValueError("monitor interval must be between 540 and 840 seconds")
         try:
             poll_interval = int(poll_raw)
-            max_symbols = int(symbols_raw)
+            max_symbols = int(max_symbols_raw)
             max_order_notional = int(notional_raw)
         except ValueError as error:
             raise ValueError("trading poll interval and max symbols must be integers") from error
@@ -62,7 +62,7 @@ class RuntimeSettings:
             raise ValueError("DEMO_TRADING_MAX_SYMBOLS must be between 1 and 25")
         if not 5 <= max_order_notional <= 10:
             raise ValueError("DEMO_TRADING_MAX_ORDER_NOTIONAL_USDT must be between 5 and 10")
-        demo_symbols = tuple(dict.fromkeys(item.strip().upper() for item in symbols_raw.split(",") if item.strip()))
+        demo_symbols = tuple(dict.fromkeys(item.strip().upper() for item in demo_symbols_raw.split(",") if item.strip()))
         if not demo_symbols or any("/" not in item or not item.endswith("/USDT") for item in demo_symbols):
             raise ValueError("DEMO_TRADING_SYMBOLS must be comma-separated CCXT USDT spot symbols")
         if trading_enabled_raw not in {"true", "false"}:
