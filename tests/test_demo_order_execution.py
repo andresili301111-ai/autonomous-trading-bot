@@ -272,6 +272,25 @@ async def test_bybit_spot_tpsl_child_order_links_to_durable_parent_protection(tm
     local = lifecycle._persist_order_snapshot(child, fallback_client_id=client_id)
     assert local.venue_order_id == "tpsl-child-sl"
     assert local.client_order_id == client_id
+
+    oco_child = DemoOrderSnapshot.from_ccxt({
+        "id": "oco-child",
+        "clientOrderId": "987654322",
+        "symbol": "BTC/USDT",
+        "side": "sell",
+        "type": "market",
+        "status": "open",
+        "amount": "0.1",
+        "filled": "0",
+        "remaining": "0.1",
+        "info": {
+            "stopOrderType": "OcoOrder",
+            "stopLoss": "98.00",
+            "takeProfit": "106.00",
+        },
+    })
+    oco_client_id = lifecycle._protection_client_id(oco_child, {"BTC": "0.1"})
+    assert oco_client_id == f"protection:{authorization.proposal_id.hex}:oco"
     assert store.find_order(venue="bybit", venue_order_id=parent_order_id) is not None
     store.close()
 
