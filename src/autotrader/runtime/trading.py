@@ -12,6 +12,7 @@ from autotrader.engine.event_bus import EventBus
 from autotrader.engine.events import EventType
 from autotrader.engine.pipeline import TradingPipeline
 from autotrader.engine.risk_gate import IndependentRiskGate
+from autotrader.persistence.models import OrderRecord
 from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.risk_policy import (
     AccountRiskSnapshot,
