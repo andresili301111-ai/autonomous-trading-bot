@@ -9,6 +9,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import secrets
+import os
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
@@ -27,6 +28,7 @@ from autotrader.runtime.recovery import (
     summarize_recovery_report,
 )
 from autotrader.runtime.settings import RuntimeSettings
+from autotrader.storage.b2 import B2ObjectStore
 
 
 class RuntimeRepository:
@@ -183,6 +185,12 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
             connection.execute(text("SELECT 1"))
         # Render runs Alembic before Uvicorn; create_all is not a migration strategy.
         app.state.settings = settings
+        # B2 is optional; credentials are validated only when at least one key is supplied.
+        app.state.object_store = (
+            B2ObjectStore.from_env()
+            if os.environ.get("B2_KEY_ID") or os.environ.get("B2_APPLICATION_KEY")
+            else None
+        )
         app.state.db_engine = engine
         app.state.repository = RuntimeRepository(engine)
         app.state.event_store = SqlAlchemyEventStore(settings.database_url, engine=engine)

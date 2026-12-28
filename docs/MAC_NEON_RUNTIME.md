@@ -35,6 +35,21 @@ Required values:
 
 Leave both Bybit Demo credential fields empty for the first database/runtime check. If later configured, use Demo-only credentials with no withdrawal permission. The current recovery adapter is Bybit Demo Spot only.
 
+## Backblaze B2 object storage
+
+B2 is an optional object store for archived market-data files and future ML model artifacts. Neon remains the transactional database for orders, fills, positions, events, and runtime state. B2 is not used as a database and the runtime does not upload trading data automatically.
+
+The Python storage adapter uses B2's S3-compatible endpoint. The local ignored `.env` may contain:
+
+- `B2_ENDPOINT=https://s3.us-east-005.backblazeb2.com`
+- `B2_BUCKET=autonomous-trading-data`
+- `B2_KEY_ID`: Application Key ID.
+- `B2_APPLICATION_KEY`: Application Key secret.
+
+The same-named GitHub Actions Repository Secrets are available only to GitHub Actions; they are not automatically copied to the Mac. Add the values to the local `.env` on the Mac as well. Never commit that file. Keep the B2 bucket private and scope the Application Key to this bucket where possible.
+
+A manual GitHub Actions workflow can perform a temporary upload/read/delete smoke test. It is not run automatically on every push or pull request. The application adapter itself performs no network request until a storage method is called.
+
 ## Start and stop
 
 ```sh
