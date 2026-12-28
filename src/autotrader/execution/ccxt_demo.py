@@ -47,6 +47,8 @@ class DemoOrderSnapshot:
     cost: Decimal | None
     timestamp: datetime | None
     trigger_price: Decimal | None = None
+    stop_loss_price: Decimal | None = None
+    take_profit_price: Decimal | None = None
     order_filter: str | None = None
     info: Mapping[str, Any] | None = None
 
@@ -93,6 +95,16 @@ class DemoOrderSnapshot:
             or info.get("triggerPrice")
         )
         trigger_price = _decimal(trigger_raw, "order.trigger_price", optional=True)
+        stop_loss_price = _decimal(
+            order.get("stopLoss") or info.get("stopLoss"),
+            "order.stop_loss_price",
+            optional=True,
+        )
+        take_profit_price = _decimal(
+            order.get("takeProfit") or info.get("takeProfit"),
+            "order.take_profit_price",
+            optional=True,
+        )
         order_filter_raw = info.get("stopOrderType") or info.get("orderFilter")
         order_filter = str(order_filter_raw).lower() if order_filter_raw else None
         return cls(
@@ -109,6 +121,8 @@ class DemoOrderSnapshot:
             cost=cost,
             timestamp=timestamp,
             trigger_price=trigger_price,
+            stop_loss_price=stop_loss_price,
+            take_profit_price=take_profit_price,
             order_filter=order_filter,
             info=info,
         )
