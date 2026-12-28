@@ -12,10 +12,17 @@ fi
 if [[ ! -f .env ]]; then
   cp .env.example .env
   chmod 600 .env
-  echo "Created .env. Add BYBIT_DEMO_API_KEY and BYBIT_DEMO_API_SECRET, then run this command again."
+  echo "Created .env. Add Bybit Demo Futures credentials, verify the dedicated account, then run again."
   exit 1
 fi
 chmod 600 .env
+
+if ! grep -Eq '^BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=(true|1|yes)$' .env; then
+  echo "ERROR: verify a dedicated Bybit Demo Futures account with no manual open positions/orders." >&2
+  echo "Freqtrade sets the account to One-way Mode. After confirming this is safe, set" >&2
+  echo "BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true in .env." >&2
+  exit 1
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: Docker Desktop is required for the pinned Freqtrade runtime." >&2
