@@ -42,6 +42,8 @@ class B2ObjectStore:
                 aws_secret_access_key=application_key,
                 config=Config(
                     signature_version="s3v4",
+                    request_checksum_calculation="when_required",
+                    response_checksum_validation="when_required",
                     s3={"addressing_style": "path"},
                 ),
             )
