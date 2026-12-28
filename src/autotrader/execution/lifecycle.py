@@ -542,8 +542,11 @@ class DemoOrderLifecycle:
             ))
         recent_fills = tuple(report.get("recent_fills", ()))
         known_fills = tuple(
-            trade for trade in recent_fills
-            if trade.get("order") and self._find_order(str(trade["order"])) is not None
+            trade
+            for trade in recent_fills
+            if trade.get("order")
+            and (known := self._find_order(str(trade["order"]))) is not None
+            and not known.client_order_id.startswith("external:")
         )
         self._persist_reconciliation_fills(known_fills)
 
@@ -551,8 +554,13 @@ class DemoOrderLifecycle:
         # TP/SL child, the order lookup below can then prove the exact child ID
         # against the now-updated parent/position balance and reclassify it.
         unknown_fills = tuple(
-            trade for trade in recent_fills
-            if not trade.get("order") or self._find_order(str(trade["order"])) is None
+            trade
+            for trade in recent_fills
+            if not trade.get("order")
+            or (
+                (known := self._find_order(str(trade["order"]))) is None
+                or known.client_order_id.startswith("external:")
+            )
         )
         self._persist_reconciliation_fills(unknown_fills)
 
