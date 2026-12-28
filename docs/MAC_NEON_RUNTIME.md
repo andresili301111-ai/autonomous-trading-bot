@@ -18,7 +18,7 @@ Python 3.12 is chosen as a conservative dependency target for Monterey. This pro
 From the repository root:
 
 ```sh
-scripts/mac/setup.sh
+sh scripts/mac/setup.sh
 ```
 
 The script creates `.venv`, installs the server-only dependencies without pip's download cache, and creates a private `.env` file from `.env.example` if one does not already exist. It never overwrites an existing `.env`.
@@ -38,8 +38,8 @@ Leave both Bybit Demo credential fields empty for the first database/runtime che
 ## Start and stop
 
 ```sh
-scripts/mac/start.sh
-scripts/mac/stop.sh
+sh scripts/mac/start.sh
+sh scripts/mac/stop.sh
 ```
 
 The start script validates configuration, applies only pending Alembic migrations, and launches one worker on localhost port 8000 (override with `ENGINE_PORT`). It does not reset, drop, or recreate the Neon database. Logs and the PID file are stored under `.local/`, which must remain untracked.
