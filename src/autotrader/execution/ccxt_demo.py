@@ -325,13 +325,33 @@ class CCXTDemoExecutionAdapter:
             feature_value = getattr(self.exchange, "feature_value", None)
             if not callable(feature_value):
                 raise NotImplementedError("CCXT exchange feature metadata is required for attached stop-loss")
-            stop_loss_support = feature_value(
-                authorization.instrument_id,
-                "createOrder",
-                "stopLoss",
+            is_bybit_spot = (
+                getattr(self.market_adapter, "exchange_id", None) == "bybit"
+                and getattr(self.market_adapter, "market_type", None) == "spot"
             )
-            if not stop_loss_support:
-                raise NotImplementedError("exchange does not confirm attached stop-loss support for this market")
+            if is_bybit_spot:
+                # CCXT exposes Bybit Spot's paired, order-attached OCO protection
+                # as one capability. It does not expose the derivatives-style
+                # stopLoss/takeProfit feature flags for Spot.
+                attached_tpsl_support = feature_value(
+                    authorization.instrument_id,
+                    "createOrder",
+                    "attachedStopLossTakeProfit",
+                )
+                if not isinstance(attached_tpsl_support, Mapping):
+                    raise NotImplementedError(
+                        "Bybit Spot attached TP/SL OCO is not confirmed for this market"
+                    )
+            else:
+                stop_loss_support = feature_value(
+                    authorization.instrument_id,
+                    "createOrder",
+                    "stopLoss",
+                )
+                if not stop_loss_support:
+                    raise NotImplementedError(
+                        "exchange does not confirm attached stop-loss support for this market"
+                    )
             params["stopLoss"] = {
                 "triggerPrice": format(stop_loss, "f"),
                 "type": "market",
@@ -344,15 +364,16 @@ class CCXTDemoExecutionAdapter:
                 )
                 if take_profit <= market_reference:
                     raise ValueError("take-profit trigger must be above the current market reference")
-                take_profit_support = feature_value(
-                    authorization.instrument_id,
-                    "createOrder",
-                    "takeProfit",
-                )
-                if not take_profit_support:
-                    raise NotImplementedError(
-                        "exchange does not confirm attached take-profit support for this market"
+                if not is_bybit_spot:
+                    take_profit_support = feature_value(
+                        authorization.instrument_id,
+                        "createOrder",
+                        "takeProfit",
                     )
+                    if not take_profit_support:
+                        raise NotImplementedError(
+                            "exchange does not confirm attached take-profit support for this market"
+                        )
                 params["takeProfit"] = {
                     "triggerPrice": format(take_profit, "f"),
                     "type": "market",
