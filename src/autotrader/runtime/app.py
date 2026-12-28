@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
@@ -26,6 +27,9 @@ from autotrader.runtime.recovery import recovery_is_safe
 from autotrader.runtime.settings import RuntimeSettings
 from autotrader.runtime.trading import run_demo_trading_cycle, verify_spot_recovery
 from autotrader.storage.b2 import B2ObjectStore
+
+
+logger = logging.getLogger(__name__)
 
 
 class RuntimeRepository:
@@ -282,6 +286,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         app.state.engine_state = state
         app.state.recovery_complete = safe
     except Exception as error:  # noqa: BLE001 - any recovery error keeps the runtime fail-closed.
+        logger.exception("Demo account recovery failed; keeping SAFETY_HOLD")
         if app.state.market_adapter is not None:
             with suppress(Exception):
                 await app.state.market_adapter.close()
@@ -306,6 +311,7 @@ async def _monitor_loop(app: FastAPI) -> None:
             try:
                 _refresh_market_universe(app)
             except Exception as error:  # noqa: BLE001 - stale cloud data disables trading.
+                logger.exception("Market-universe refresh failed; disabling trading")
                 app.state.market_universe_snapshot = None
                 app.state.market_universe_summary = None
                 app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
@@ -361,6 +367,7 @@ async def _trading_loop(app: FastAPI) -> None:
                         ),
                     )
                 except Exception as error:  # noqa: BLE001 - trading/API/persistence errors halt submissions.
+                    logger.exception("Demo trading cycle failed; closing exchange and entering SAFETY_HOLD")
                     if app.state.market_adapter is not None:
                         with suppress(Exception):
                             await app.state.market_adapter.close()
@@ -378,6 +385,7 @@ async def _trading_loop(app: FastAPI) -> None:
                     )
                     continue
 
+            logger.info("Demo trading cycle completed: evaluated=%s selected=%s outcomes=%s", result.get("symbols_evaluated"), result.get("selected_symbols"), len(result.get("outcomes", ())))
             app.state.last_processed_candles = result["last_processed"]
             app.state.risk_anchors = result["risk_anchors"]
             repository.save_metadata(
@@ -392,6 +400,7 @@ async def _trading_loop(app: FastAPI) -> None:
                     "selected_symbols": result["selected_symbols"],
                 })
         except Exception as error:  # noqa: BLE001 - persistence errors disable the runtime.
+            logger.exception("Post-cycle persistence failed; disabling trading")
             async with app.state.recovery_lock:
                 if app.state.market_adapter is not None:
                     with suppress(Exception):
