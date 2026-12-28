@@ -357,7 +357,7 @@ def test_recovery_rejects_uuid_order_without_durable_acknowledgement(tmp_path):
         markets=_market(),
     )
     assert not safe
-    assert "not proven" in reason
+    assert "not owned" in reason
     store.close()
 
 
