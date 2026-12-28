@@ -1162,7 +1162,7 @@ async def test_external_fill_record_is_relinked_only_with_matching_order_ack(tmp
         status="external_fills_only",
         quantity=Decimal("0.01"),
         filled_quantity=Decimal("0.01"),
-        average_price=Decimal("50000"),
+        average_price=Decimal(50000),
         updated_at=datetime.now(timezone.utc),
     ))
     snapshot = DemoOrderSnapshot.from_ccxt({
