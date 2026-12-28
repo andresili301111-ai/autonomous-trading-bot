@@ -148,18 +148,10 @@ class EmaRsiAtrSpotStrategy:
         if price <= ZERO or position_quantity < ZERO:
             raise ValueError("mark price must be positive and position quantity non-negative")
 
+        # Once entered, the exchange-hosted OCO TP/SL owns the exit lifecycle.
+        # Do not cancel protective orders to submit a discretionary Spot sell.
         if position_quantity > ZERO:
-            if not indicators.crossed_down:
-                return ()
-            return (SignalProposal(
-                instrument_id=symbol,
-                side=Side.SELL,
-                proposed_quantity=position_quantity,
-                confidence=Decimal("0.70"),
-                model_id=self.strategy_id,
-                feature_timestamp=datetime.now(timezone.utc),
-                rationale="EMA20 crossed below EMA50; close the existing Spot long",
-            ),)
+            return ()
 
         if not indicators.crossed_up or not Decimal(50) <= indicators.rsi <= Decimal(70):
             return ()
