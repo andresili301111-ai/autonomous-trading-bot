@@ -94,6 +94,13 @@ class ExecutionCoordinator:
         return await fetch(venue_order_id, instrument_id, limit=limit)
 
 
+    def protection_for_order(self, venue_order_id: str):
+        """Return the exact attached protection values prepared by the Demo adapter."""
+        getter = getattr(self._adapter, "protection_for_order", None)
+        if not callable(getter):
+            return None
+        return getter(venue_order_id)
+
     def release_definitive_rejection(self, proposal_id: UUID) -> None:
         """Release idempotency reservation only when no venue order was accepted."""
         self._submitted_proposals.discard(str(proposal_id))
