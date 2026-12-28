@@ -295,6 +295,27 @@ class CCXTDemoExecutionAdapter:
                 "triggerPrice": format(stop_loss, "f"),
                 "type": "market",
             }
+            if authorization.take_profit_price is not None:
+                take_profit = self._format(
+                    "price_to_precision",
+                    authorization.instrument_id,
+                    authorization.take_profit_price,
+                )
+                if take_profit <= market_reference:
+                    raise ValueError("take-profit trigger must be above the current market reference")
+                take_profit_support = feature_value(
+                    authorization.instrument_id,
+                    "createOrder",
+                    "takeProfit",
+                )
+                if not take_profit_support:
+                    raise NotImplementedError(
+                        "exchange does not confirm attached take-profit support for this market"
+                    )
+                params["takeProfit"] = {
+                    "triggerPrice": format(take_profit, "f"),
+                    "type": "market",
+                }
 
         create_order = getattr(self.exchange, "create_order", None)
         if not callable(create_order):
