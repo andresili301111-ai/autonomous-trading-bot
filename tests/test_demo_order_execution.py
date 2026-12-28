@@ -8,6 +8,7 @@ from autotrader.engine.signals import ExecutionAuthorization, SignalProposal
 from autotrader.exchanges import (
     BinanceSpotDemoAdapter,
     BybitDerivativesDemoAdapter,
+    BybitSpotDemoAdapter,
     DemoCredentials,
     OKXDerivativesDemoAdapter,
 )
