@@ -45,13 +45,14 @@ class RuntimeRepository:
         report: dict[str, Any] | None = None,
         error_code: str | None = None,
         startup: bool = False,
+        trading_enabled: bool = False,
     ) -> None:
         now = datetime.now(timezone.utc)
         with self._sessions.begin() as session:
             row = session.get(EngineRuntimeState, "primary")
             if row is None:
                 session.add(EngineRuntimeState(
-                    id="primary", mode="demo", state=state, trading_enabled=False,
+                    id="primary", mode="demo", state=state, trading_enabled=trading_enabled,
                     recovery_complete=recovery_complete, report=report or {},
                     last_error_code=error_code, last_startup_at=now,
                     last_reconciled_at=now if report is not None else None, updated_at=now,
@@ -59,14 +60,34 @@ class RuntimeRepository:
             else:
                 row.mode = "demo"
                 row.state = state
-                row.trading_enabled = False
+                row.trading_enabled = trading_enabled
                 row.recovery_complete = recovery_complete
-                row.report = report or {}
+                merged_report = dict(row.report or {})
+                if report is not None:
+                    merged_report.update(report)
+                row.report = merged_report
                 row.last_error_code = error_code
                 if startup:
                     row.last_startup_at = now
                 row.last_reconciled_at = now if report is not None else row.last_reconciled_at
                 row.updated_at = now
+
+    def save_metadata(self, key: str, value: Any) -> None:
+        """Persist small non-secret runtime metadata without replacing recovery facts."""
+        with self._sessions.begin() as session:
+            row = session.get(EngineRuntimeState, "primary")
+            if row is None:
+                return
+            report = dict(row.report or {})
+            report[key] = value
+            row.report = report
+            row.updated_at = datetime.now(timezone.utc)
+
+    def read_metadata(self, key: str, default: Any = None) -> Any:
+        snapshot = self.read()
+        if not snapshot:
+            return default
+        return (snapshot.get("report") or {}).get(key, default)
 
     def read(self) -> dict[str, Any] | None:
         with Session(self._engine) as session:
@@ -76,7 +97,7 @@ class RuntimeRepository:
             return {
                 "mode": row.mode,
                 "state": row.state,
-                "trading_enabled": False,
+                "trading_enabled": row.trading_enabled,
                 "recovery_complete": row.recovery_complete,
                 "report": row.report or {},
                 "last_error_code": row.last_error_code,
