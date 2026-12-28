@@ -449,7 +449,7 @@ class CCXTDemoExecutionAdapter:
                         {"orderFilter": order_filter},
                     )
                     break
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - try the next supported Bybit Spot order filter.
                     last_error = error
             else:
                 raise last_error
