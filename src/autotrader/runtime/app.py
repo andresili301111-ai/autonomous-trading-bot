@@ -231,8 +231,13 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
                     venue="bybit",
                     venue_order_id=local_order.venue_order_id,
                 )
-                if refreshed is None or refreshed.client_order_id.startswith("external:"):
+                if refreshed is None:
                     unresolved += 1
+                elif refreshed.client_order_id.startswith("external:"):
+                    if refreshed.status in {"closed", "canceled", "rejected", "expired"}:
+                        checked += 1
+                    else:
+                        unresolved += 1
                 else:
                     checked += 1
             except Exception:  # noqa: BLE001 - any order lookup failure keeps recovery blocked.
@@ -251,6 +256,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             store=store,
             venue="bybit",
             markets=markets,
+            managed_symbols=settings.demo_trading_symbols,
         )
         safe = account_safe and recovery_is_safe(report)
         summary = {

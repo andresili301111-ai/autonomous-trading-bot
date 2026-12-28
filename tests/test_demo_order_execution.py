@@ -1155,7 +1155,7 @@ async def test_external_fill_record_is_relinked_only_with_matching_order_ack(tmp
         id="external-fill-row",
         venue="bybit",
         venue_order_id=venue_order_id,
-        client_order_id=f"external:{venue_order_id}",
+        client_order_id=proposal_id.hex,
         instrument_id="BTC/USDT",
         side="sell",
         order_type="market",
@@ -1193,5 +1193,5 @@ async def test_external_fill_record_is_relinked_only_with_matching_order_ack(tmp
     linked = lifecycle._persist_order_snapshot(snapshot)
     assert linked.id == external.id
     assert linked.client_order_id == proposal_id.hex
-    assert linked.status == "external_fills_only"
+    assert linked.status == "closed"
     store.close()

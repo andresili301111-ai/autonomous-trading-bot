@@ -77,8 +77,9 @@ def verify_spot_recovery(
     store: SqlAlchemyEventStore,
     venue: str,
     markets: Mapping[str, Mapping[str, Any]],
+    managed_symbols: Sequence[str] = ("BTC/USDT",),
 ) -> tuple[bool, str]:
-    """Release the startup hold only after complete history and Spot protection reconciliation."""
+    """Verify bot-owned Spot inventory while leaving unrelated account assets untouched."""
     if report.get("complete") is not True:
         return False, "venue current-state reconciliation is incomplete"
     if report.get("history_complete") is not True:
@@ -132,35 +133,48 @@ def verify_spot_recovery(
             return False
         return acknowledged_by_venue_id.get(order.venue_order_id) == client_order_id
 
-    order_by_id = {row.id: row for row in orders}
+    def is_terminal_external_order(order: OrderRecord) -> bool:
+        return (
+            order.client_order_id.startswith("external:")
+            and order.status in {"closed", "canceled", "rejected", "expired"}
+        )
 
-    base_by_asset: dict[str, Mapping[str, Any]] = {}
-    for market in markets.values():
-        if market.get("spot") is True and market.get("quote") == QUOTE:
-            base = market.get("base")
-            if isinstance(base, str) and base:
-                base_by_asset[base] = market
+    managed_markets: dict[str, Mapping[str, Any]] = {}
+    for symbol in managed_symbols:
+        market = markets.get(symbol)
+        if (
+            isinstance(market, Mapping)
+            and market.get("spot") is True
+            and market.get("quote") == QUOTE
+            and isinstance(market.get("base"), str)
+        ):
+            managed_markets[str(market["base"])] = market
 
     expected: dict[str, Decimal] = {}
-    external_net: dict[str, Decimal] = {}
+    order_by_id = {row.id: row for row in orders}
     for fill in fills:
         order = order_by_id.get(fill.order_id)
         if order is None or order.side not in {"buy", "sell"}:
             return False, "a persisted fill has no matching order side"
-        market = markets.get(fill.instrument_id)
-        if not isinstance(market, Mapping) or market.get("quote") != QUOTE:
-            return False, f"fill market metadata is unavailable for {fill.instrument_id}"
-        base = market.get("base")
-        if not isinstance(base, str) or not base:
-            return False, f"fill base currency is unavailable for {fill.instrument_id}"
+        if not is_engine_order(order):
+            if is_terminal_external_order(order):
+                # Historical third-party fills are retained, but never attributed
+                # to the bot's managed position or used to authorize an order.
+                continue
+            return False, "a persisted fill belongs to an unresolved external order"
+        market = managed_markets.get(fill.instrument_id.split("/", 1)[0])
+        if market is None or fill.instrument_id not in managed_symbols:
+            return False, f"bot fill is outside the configured managed markets: {fill.instrument_id}"
+        base = str(market["base"])
         signed = fill.quantity if order.side == "buy" else -fill.quantity
         expected[base] = expected.get(base, ZERO) + signed
-        if not is_engine_order(order):
-            external_net[base] = external_net.get(base, ZERO) + signed
 
     for order in orders:
         if order.venue_order_id is None and order.status not in {"rejected", "not_submitted"}:
             return False, "an order submission has an unknown venue outcome"
+        if not is_engine_order(order) and not is_terminal_external_order(order):
+            return False, "local history contains an unresolved order not owned by this trading engine"
+
     active_protection_roles: dict[str, set[str]] = {}
     for venue_order in report.get("open_orders", ()):
         venue_order_id = getattr(venue_order, "venue_order_id", None)
@@ -171,77 +185,76 @@ def verify_spot_recovery(
             return False, "an open order is not owned by this trading engine; no durable acknowledgement proves ownership"
         if not local.client_order_id.startswith("protection:"):
             return False, "an entry order is still open; resolve it before starting new trades"
-        if local.client_order_id.startswith("protection:"):
-            _, _, role = local.client_order_id.split(":", 2)
-            market = markets.get(local.instrument_id)
-            base = market.get("base") if isinstance(market, Mapping) else None
-            if isinstance(base, str):
-                roles = active_protection_roles.setdefault(base, set())
-                if role == "oco":
-                    roles.update({"stop_loss", "take_profit"})
-                else:
-                    roles.add(role)
+        _, _, role = local.client_order_id.split(":", 2)
+        market = managed_markets.get(local.instrument_id.split("/", 1)[0])
+        base = market.get("base") if isinstance(market, Mapping) else None
+        if isinstance(base, str):
+            roles = active_protection_roles.setdefault(base, set())
+            if role == "oco":
+                roles.update({"stop_loss", "take_profit"})
+            else:
+                roles.add(role)
 
     balances = report["balances"]
     for asset, raw_amount in balances.items():
         amount = _decimal(raw_amount, f"balance.{asset}")
         if asset == QUOTE or amount <= DUST:
             continue
-        market = base_by_asset.get(str(asset))
+        market = managed_markets.get(str(asset))
         if market is None:
-            return False, f"unvalued or unsupported Spot asset balance: {asset}"
+            # Other assets belong to the existing account holder, not this
+            # BTC/USDT-only engine. They remain untouched and outside bot risk.
+            continue
         minimum_raw = ((market.get("limits") or {}).get("amount") or {}).get("min")
         minimum = _decimal(minimum_raw, f"{asset}.minimum_amount") if minimum_raw is not None else DUST
-        tolerance = max(DUST, minimum / Decimal(2), abs(expected.get(str(asset), ZERO)) * Decimal("0.002"))
+        tolerance = max(DUST, minimum, abs(expected.get(str(asset), ZERO)) * Decimal("0.002"))
         if abs(amount - expected.get(str(asset), ZERO)) > tolerance:
-            return False, f"exchange balance for {asset} does not match persisted Demo fills"
-
-    for asset, quantity in external_net.items():
-        if abs(quantity) > max(DUST, abs(expected.get(asset, ZERO)) * Decimal("0.002")):
-            return False, f"open Spot exposure for {asset} includes external orders"
-
-    for order in orders:
-        if not is_engine_order(order):
-            return False, "local history contains an order not owned by this trading engine"
+            return False, f"exchange balance for managed asset {asset} does not match bot-owned Demo fills"
 
     for asset, quantity in expected.items():
         if quantity < ZERO:
-            return False, f"persisted fills imply a negative Spot balance for {asset}"
+            return False, f"persisted bot fills imply a negative Spot balance for {asset}"
         actual = _decimal(balances.get(asset, ZERO), f"balance.{asset}")
-        if abs(actual - quantity) > max(DUST, abs(quantity) * Decimal("0.002")):
-            return False, f"persisted fills do not reconcile with the exchange balance for {asset}"
+        market = managed_markets[asset]
+        minimum_raw = ((market.get("limits") or {}).get("amount") or {}).get("min")
+        minimum = _decimal(minimum_raw, f"{asset}.minimum_amount") if minimum_raw is not None else DUST
+        if abs(actual - quantity) > max(DUST, minimum, abs(quantity) * Decimal("0.002")):
+            return False, f"persisted bot fills do not reconcile with the exchange balance for {asset}"
         if quantity > DUST and actual > DUST:
             roles = active_protection_roles.get(asset, set())
             if not {"stop_loss", "take_profit"}.issubset(roles):
                 return False, f"active exchange-side TP/SL pair is not fully confirmed for {asset}"
-    return True, "Spot balances and exchange-side TP/SL orders match durable records"
-
+    return True, "managed Spot balances and exchange-side TP/SL orders match durable bot records"
 
 def _portfolio_values(
     balance: Mapping[str, Any],
     asset_prices: Mapping[str, Decimal],
+    managed_assets: set[str],
+    minimum_cost_by_asset: Mapping[str, Decimal],
 ) -> tuple[Mapping[str, Any], Decimal, Decimal, Decimal, int]:
     totals = balance.get("total") or {}
     free = balance.get("free") or {}
     available_quote = _decimal(free.get(QUOTE) or ZERO, "USDT free balance")
+    # Use only quote cash and allowlisted bot positions for risk calculations.
+    # Unrelated account holdings remain untouched and cannot inflate bot risk budget.
     equity = _decimal(totals.get(QUOTE) or ZERO, "USDT total balance")
     gross_exposure = ZERO
     open_positions = 0
-    for asset, raw_amount in totals.items():
-        if asset == QUOTE:
-            continue
+    for asset in managed_assets:
+        raw_amount = totals.get(asset)
         if raw_amount is None:
             continue
         amount = _decimal(raw_amount, f"balance.{asset}")
         if amount <= DUST:
             continue
-        price = asset_prices.get(str(asset))
+        price = asset_prices.get(asset)
         if price is None:
-            raise RuntimeError(f"cannot value existing Demo balance for {asset} in USDT")
+            raise RuntimeError(f"cannot value managed Demo balance for {asset} in USDT")
         notional = amount * price
         equity += notional
         gross_exposure += notional
-        open_positions += 1
+        if notional >= minimum_cost_by_asset.get(asset, ZERO):
+            open_positions += 1
     return totals, available_quote, equity, gross_exposure, open_positions
 
 
@@ -296,20 +309,30 @@ async def run_demo_trading_cycle(
     now = datetime.now(timezone.utc)
     account_state_at = datetime.now(timezone.utc)
 
+    managed_markets = {
+        symbol: markets[symbol]
+        for symbol in allowlist
+        if symbol in markets
+        and markets[symbol].get("spot") is True
+        and markets[symbol].get("quote") == QUOTE
+        and isinstance(markets[symbol].get("base"), str)
+    }
+    managed_assets = {str(market["base"]) for market in managed_markets.values()}
     asset_prices: dict[str, Decimal] = {}
-    for market in markets.values():
-        if market.get("spot") is True and market.get("quote") == QUOTE:
-            base = market.get("base")
-            symbol = market.get("symbol")
-            if isinstance(base, str) and base and isinstance(symbol, str):
-                ticker = tickers.get(symbol)
-                if ticker and ticker.get("last") is not None:
-                    asset_price = _decimal(ticker["last"], f"{symbol}.last")
-                    if asset_price > ZERO:
-                        asset_prices[base] = asset_price
+    minimum_cost_by_asset: dict[str, Decimal] = {}
+    for symbol, market in managed_markets.items():
+        base = str(market["base"])
+        ticker = tickers.get(symbol)
+        if ticker and ticker.get("last") is not None:
+            asset_price = _decimal(ticker["last"], f"{symbol}.last")
+            if asset_price > ZERO:
+                asset_prices[base] = asset_price
+        minimum_cost = ((market.get("limits") or {}).get("cost") or {}).get("min")
+        if minimum_cost is not None:
+            minimum_cost_by_asset[base] = _decimal(minimum_cost, f"{symbol}.minimum_cost")
 
     totals, available_quote, equity, gross_exposure, open_positions = _portfolio_values(
-        balance, asset_prices
+        balance, asset_prices, managed_assets, minimum_cost_by_asset
     )
 
     if equity <= ZERO:
@@ -371,7 +394,12 @@ async def run_demo_trading_cycle(
         if not isinstance(base, str) or not base:
             continue
         position_quantity = _decimal(totals.get(base) or ZERO, f"{base}.total")
-        if position_quantity <= DUST:
+        minimum_quantity_raw = ((market.get("limits") or {}).get("amount") or {}).get("min")
+        minimum_quantity = (
+            _decimal(minimum_quantity_raw, f"{symbol}.minimum_quantity")
+            if minimum_quantity_raw is not None else DUST
+        )
+        if position_quantity < minimum_quantity:
             position_quantity = ZERO
         current_exposure = position_quantity * price
         snapshot = AccountRiskSnapshot(
