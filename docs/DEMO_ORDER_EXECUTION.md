@@ -35,7 +35,7 @@ Do not put credentials in the repository or logs. Use GitHub Actions secrets or 
 
 ## Stop-loss verification requirement
 
-The adapter attaches a market stop-loss only when CCXT reports `createOrder.stopLoss` support for the exact market. CI verifies the parameter construction and fail-closed behavior with exchange fakes; it does not prove that a live exchange account accepted or activated the conditional order. Before enabling any autonomous Demo cycle, perform a small, manually authorized Demo-only validation and confirm the attached stop-loss is visible in the exchange's order/position details. Until complete historical reconciliation and this venue-specific protection check are implemented, the pipeline remains held and must not be described as ready for unattended trading.
+The adapter attaches a market stop-loss only when CCXT reports support for the exact market. For Bybit Spot, the required capability is `createOrder.attachedStopLossTakeProfit`, which represents the paired order-attached OCO TP/SL feature; the derivatives-style `createOrder.stopLoss` and `createOrder.takeProfit` flags are not the correct Spot capability checks. CI verifies the capability selection, parameter construction and fail-closed behavior with exchange fakes; it does not prove that a live exchange account accepted or activated the conditional order. Before enabling any autonomous Demo cycle, perform a small, manually authorized Demo-only validation and confirm the attached stop-loss is visible in the exchange's order/position details. Until complete historical reconciliation and this venue-specific protection check are implemented, the pipeline remains held and must not be described as ready for unattended trading.
 
 ## Upstream design references
 
