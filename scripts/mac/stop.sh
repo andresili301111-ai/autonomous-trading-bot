@@ -11,9 +11,9 @@ if [ ! -f "$PID_FILE" ]; then
 fi
 
 ENGINE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-if [ -z "$ENGINE_PID" ] || ! kill -0 "$ENGINE_PID" 2>/dev/null; then
+if [ -z "$ENGINE_PID" ] || ! kill -0 "$ENGINE_PID" 2>/dev/null || ! ps -p "$ENGINE_PID" -o command= | grep -F "autotrader.runtime.app:app" >/dev/null 2>&1; then
   rm -f "$PID_FILE"
-  echo "Removed stale PID file; no runtime process was found."
+  echo "Removed stale PID file; no matching runtime process was found."
   exit 0
 fi
 
