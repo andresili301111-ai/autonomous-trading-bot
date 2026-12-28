@@ -31,6 +31,8 @@ class FakeExchange:
         self.switched = []
         self.created = []
         self.cancelled = []
+        self.open_orders = []
+        self.tpsl_orders = []
         self.position_settings = []
         self.margin_settings = []
         self.leverage_settings = []
@@ -86,12 +88,12 @@ class FakeExchange:
             "average": None, "cost": None, "timestamp": 1798360000000,
         }
 
-    async def cancel_order(self, order_id, symbol):
-        self.cancelled.append((order_id, symbol))
+    async def cancel_order(self, order_id, symbol, params=None):
+        self.cancelled.append((order_id, symbol, params))
         self.order_status = "canceled"
-        return await self.fetch_order(order_id, symbol)
+        return await self.fetch_order(order_id, symbol, params)
 
-    async def fetch_order(self, order_id, symbol):
+    async def fetch_order(self, order_id, symbol, params=None):
         return {
             "id": order_id, "clientOrderId": "client-demo-id",
             "symbol": symbol, "side": "buy", "type": "market",
@@ -103,8 +105,10 @@ class FakeExchange:
     async def fetch_balance(self):
         return {"total": {"USDT": "1000"}}
 
-    async def fetch_open_orders(self, symbol=None):
-        return []
+    async def fetch_open_orders(self, symbol=None, since=None, limit=None, params=None):
+        if params and params.get("orderFilter") == "tpslOrder":
+            return self.tpsl_orders
+        return self.open_orders
 
     async def fetch_positions(self):
         return []
@@ -219,6 +223,41 @@ async def test_bybit_spot_market_entry_with_attached_protection_is_rejected():
     with pytest.raises(OrderNotSubmitted, match="NotImplementedError"):
         await CCXTDemoExecutionAdapter(market).submit(authorization)
     assert exchange.created == []
+
+
+
+@pytest.mark.asyncio
+async def test_bybit_spot_adapter_includes_separate_tpsl_orders_in_recovery():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    exchange.tpsl_orders = [{
+        "id": "tpsl-1", "clientOrderId": "12345678123456781234567812345678",
+        "symbol": "BTC/USDT", "side": "sell", "type": "market",
+        "status": "open", "amount": "0.1", "filled": "0",
+    }]
+    adapter = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    orders = await adapter.fetch_open_orders("BTC/USDT")
+    assert [order["id"] for order in orders] == ["tpsl-1"]
+
+
+@pytest.mark.asyncio
+async def test_bybit_spot_trigger_order_cancellation_uses_tpsl_filter():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    adapter = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    snapshot = await CCXTDemoExecutionAdapter(adapter).cancel_trigger_order(
+        "tpsl-1", "BTC/USDT"
+    )
+    assert snapshot.venue_order_id == "tpsl-1"
+    assert exchange.cancelled == [
+        ("tpsl-1", "BTC/USDT", {"orderFilter": "tpslOrder"})
+    ]
 
 
 @pytest.mark.asyncio
