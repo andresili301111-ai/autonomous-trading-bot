@@ -44,6 +44,8 @@ def bullish_cross_candles():
 
 
 class FakeExchange:
+    has = {"fetchOrderTrades": True}
+
     async def load_markets(self):
         return {
             "BTC/USDT": {
