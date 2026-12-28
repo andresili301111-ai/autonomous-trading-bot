@@ -378,12 +378,40 @@ class CCXTDemoExecutionAdapter:
             raise ValueError("venue_order_id and instrument_id are required")
         result = await self.exchange.cancel_order(venue_order_id, instrument_id)
         if not isinstance(result, Mapping) or not result.get("id") or not result.get("symbol"):
-            result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+            result = await self.fetch_order(venue_order_id, instrument_id)
+        return DemoOrderSnapshot.from_ccxt(result)
+
+    async def cancel_trigger_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
+        self._require_auth()
+        if (
+            getattr(self.market_adapter, "exchange_id", None) != "bybit"
+            or getattr(self.market_adapter, "market_type", None) != "spot"
+        ):
+            raise NotImplementedError("trigger-order cancellation is implemented only for Bybit Spot")
+        if not venue_order_id or not instrument_id:
+            raise ValueError("venue_order_id and instrument_id are required")
+        result = await self.exchange.cancel_order(
+            venue_order_id,
+            instrument_id,
+            {"orderFilter": "tpslOrder"},
+        )
         return DemoOrderSnapshot.from_ccxt(result)
 
     async def fetch_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
         self._require_auth()
-        result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+        try:
+            result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+        except Exception:
+            if (
+                getattr(self.market_adapter, "exchange_id", None) != "bybit"
+                or getattr(self.market_adapter, "market_type", None) != "spot"
+            ):
+                raise
+            result = await self.exchange.fetch_order(
+                venue_order_id,
+                instrument_id,
+                {"orderFilter": "tpslOrder"},
+            )
         return DemoOrderSnapshot.from_ccxt(result)
 
     def _normalize_trade_rows(
