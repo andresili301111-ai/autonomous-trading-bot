@@ -23,9 +23,10 @@ The 2% stop-loss and 2.5% ROI target are provisional Demo settings.
   existing database.
 - Backblaze B2 configuration, adapter, and manual storage smoke test remain
   in the repository. B2 is object storage, not the trading database.
-- Telegram webhook/controller source and its deployment workflow remain
-  unchanged. It is not yet connected to the Freqtrade runtime, so Telegram
-  trading control is not claimed to work.
+- Telegram webhook/controller source and deployment remain unchanged. The
+  retained Cloudflare controller still contains the previous Bybit Demo Spot
+  execution path; it is separate from Freqtrade and is not a Futures control
+  bridge. Do not run both trading paths at once.
 
 ## Run on Mac
 
