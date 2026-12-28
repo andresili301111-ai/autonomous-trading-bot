@@ -262,6 +262,16 @@ class CCXTDemoExecutionAdapter:
             raise ValueError("limit order price is required")
 
         params = self._order_params(authorization)
+        if (
+            getattr(self.market_adapter, "exchange_id", None) == "bybit"
+            and getattr(self.market_adapter, "market_type", None) == "spot"
+            and authorization.order_type == "market"
+            and authorization.side.value == "buy"
+            and authorization.stop_loss_price is not None
+        ):
+            raise NotImplementedError(
+                "Bybit Spot market entries cannot attach TP/SL; use a marketable limit IOC entry"
+            )
         if authorization.side.value == "buy" and not authorization.reduce_only:
             if authorization.stop_loss_price is None:
                 raise ValueError("new long exposure requires an attached stop-loss price")
