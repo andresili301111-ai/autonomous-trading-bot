@@ -117,7 +117,15 @@ class DemoOrderLifecycle:
                         venue_id == snapshot.venue_order_id
                         and proposal_id == venue_client_id
                     ):
-                        client_order_id = proposal_id
+                        existing_proposal = self._store.find_order(
+                            venue=self._venue,
+                            client_order_id=proposal_id,
+                        )
+                        # Do not collide with a durable pre-submit intent row.
+                        # A separate row needs an explicit transactional merge,
+                        # so keep this discovery unresolved rather than duplicate it.
+                        if existing_proposal is None or existing_proposal.id == existing.id:
+                            client_order_id = proposal_id
                         break
         status = snapshot.status
         quantity = snapshot.amount
