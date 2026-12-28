@@ -19,6 +19,7 @@ from autotrader.risk_policy import (
 from autotrader.strategy.ema_rsi_atr import EmaRsiAtrSpotStrategy
 
 ZERO = Decimal(0)
+ONE = Decimal(1)
 DUST = Decimal("0.00000001")
 QUOTE = "USDT"
 
@@ -182,12 +183,10 @@ async def run_demo_trading_cycle(
     available_quote = _decimal(free.get(QUOTE, ZERO), "USDT free balance")
 
     asset_prices: dict[str, Decimal] = {}
-    asset_markets: dict[str, Mapping[str, Any]] = {}
     for symbol, market in markets.items():
         if market.get("spot") is True and market.get("quote") == QUOTE:
             base = market.get("base")
             if isinstance(base, str) and base and base not in asset_markets:
-                asset_markets[base] = market
                 ticker = tickers.get(symbol)
                 if ticker and ticker.get("last") is not None:
                     asset_prices[base] = _decimal(ticker["last"], f"{symbol}.last")
@@ -230,14 +229,22 @@ async def run_demo_trading_cycle(
     }
 
     strategy = EmaRsiAtrSpotStrategy()
-    policy = PortfolioRiskPolicy(PortfolioRiskLimits(), version="spot-risk-v1")
+    policy = PortfolioRiskPolicy(
+        PortfolioRiskLimits(max_account_state_age_seconds=30),
+        version="spot-risk-v1",
+    )
     outcomes: list[dict[str, Any]] = []
     processed = dict(last_processed)
 
     for symbol in selected:
         ticker = tickers.get(symbol) or {}
-        price = _decimal(ticker.get("last"), f"{symbol}.last")
-        market_at = _timestamp(ticker.get("timestamp"), f"{symbol}")
+        try:
+            price = _decimal(ticker.get("last"), f"{symbol}.last")
+            market_at = _timestamp(ticker.get("timestamp"), f"{symbol}")
+        except ValueError:
+            continue
+        if price <= ZERO:
+            continue
         candles = await exchange.fetch_ohlcv(symbol, timeframe="5m", limit=100)
         if not isinstance(candles, Sequence) or len(candles) < 53:
             continue
