@@ -12,7 +12,7 @@ fi
 if [[ ! -f .env ]]; then
   cp .env.example .env
   chmod 600 .env
-  echo "Created .env. Add Bybit Demo Futures credentials, verify the dedicated account, then run again."
+  echo "Created .env. Add the direct Neon MIGRATION_DATABASE_URL and Bybit Demo Futures credentials, verify the dedicated account, then run again."
   exit 1
 fi
 chmod 600 .env
