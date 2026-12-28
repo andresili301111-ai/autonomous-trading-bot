@@ -1,0 +1,41 @@
+name: Freqtrade Futures Profile Validation
+
+on:
+  push:
+    paths:
+      - "freqtrade/**"
+      - "tests/test_freqtrade_profile.py"
+      - ".github/workflows/freqtrade-validation.yml"
+  pull_request:
+    paths:
+      - "freqtrade/**"
+      - "tests/test_freqtrade_profile.py"
+      - ".github/workflows/freqtrade-validation.yml"
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate JSON and Python syntax
+        run: |
+          python -m json.tool freqtrade/config.demo.json >/dev/null
+          python -m py_compile freqtrade/user_data/strategies/IntradayTrendRegime.py
+      - name: Run project profile guardrails
+        run: |
+          python -m pip install --no-deps pytest
+          python -m pytest -q tests/test_freqtrade_profile.py
+      - name: Pull pinned Freqtrade image
+        run: docker pull freqtradeorg/freqtrade:2026.11
+      - name: Validate strategy loading with Freqtrade
+        run: |
+          docker run --rm \
+            -v "$PWD/freqtrade/user_data:/freqtrade/user_data" \
+            -v "$PWD/freqtrade/config.demo.json:/freqtrade/config.json:ro" \
+            freqtradeorg/freqtrade:2026.11 \
+            list-strategies \
+            --config /freqtrade/config.json \
+            --strategy-path /freqtrade/user_data/strategies
