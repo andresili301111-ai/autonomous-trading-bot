@@ -136,3 +136,44 @@ def test_recovery_blocks_unknown_open_orders(tmp_path):
     assert not safe
     assert "not owned" in reason
     store.close()
+
+
+
+def test_recovery_blocks_non_bot_owned_open_spot_inventory(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'external-holdings.db'}")
+    store.initialize()
+    now = datetime.now(timezone.utc)
+    order_id = str(uuid4())
+    store.upsert_order(OrderRecord(
+        id=order_id,
+        venue="bybit",
+        venue_order_id="manual-venue-order",
+        client_order_id="manual-order-id",
+        instrument_id="BTC/USDT",
+        side="buy",
+        order_type="market",
+        status="closed",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal("0.01"),
+        updated_at=now,
+    ))
+    store.record_fill(FillRecord(
+        id=str(uuid4()),
+        venue="bybit",
+        venue_fill_id="manual-fill",
+        order_id=order_id,
+        instrument_id="BTC/USDT",
+        quantity=Decimal("0.01"),
+        price=Decimal(50000),
+        fee=Decimal(0),
+        occurred_at=now,
+    ))
+    safe, reason = verify_spot_recovery(
+        {"balances": {"USDT": "500", "BTC": "0.01"}, "open_orders": ()},
+        store=store,
+        venue="bybit",
+        markets=_market(),
+    )
+    assert not safe
+    assert "external orders" in reason
+    store.close()
