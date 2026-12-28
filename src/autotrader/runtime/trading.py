@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from autotrader.engine.event_bus import EventBus
 from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
@@ -113,7 +114,11 @@ def verify_spot_recovery(
         if not venue_order_id:
             return False, "an open venue order has no identifier"
         local = store.find_order(venue=venue, venue_order_id=venue_order_id)
-        if local is None or local.client_order_id.startswith("external:"):
+        if local is None:
+            return False, "an open order is not owned by this trading engine"
+        try:
+            UUID(hex=local.client_order_id)
+        except (ValueError, TypeError):
             return False, "an open order is not owned by this trading engine"
 
     balances = report["balances"]
@@ -154,6 +159,7 @@ async def run_demo_trading_cycle(
     last_processed: dict[str, int],
     risk_anchors: dict[str, str],
     max_symbols: int = 10,
+    persist_progress: Callable[[dict[str, int]], None] | None = None,
 ) -> dict[str, Any]:
     """Evaluate the most liquid Bybit USDT Spot pairs and submit at most one order per cycle."""
     markets = await exchange.load_markets()
@@ -290,6 +296,12 @@ async def run_demo_trading_cycle(
         }
         bus = EventBus(maxsize=100)
         consumer = asyncio.create_task(_drain_events(bus))
+        # Persist the candle checkpoint before any possible exchange side effect.
+        # A crash after order submission therefore cannot replay the same signal.
+        processed[symbol] = candle_timestamp
+        if persist_progress is not None:
+            persist_progress(dict(processed))
+
         pipeline = TradingPipeline(
             strategy=strategy,
             risk_gate=IndependentRiskGate.from_portfolio_policy(policy),
@@ -305,7 +317,6 @@ async def run_demo_trading_cycle(
         finally:
             bus.close()
             await consumer
-        processed[symbol] = candle_timestamp
         if result:
             outcomes.extend({
                 "symbol": symbol,
