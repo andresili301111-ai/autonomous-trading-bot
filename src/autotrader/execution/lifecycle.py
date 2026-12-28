@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from autotrader.engine.events import EventEnvelope, EventType
 from autotrader.engine.signals import AccountMode, ExecutionAuthorization
