@@ -199,7 +199,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         markets = await exchange.load_markets()
 
         # Persist venue fills first, then refresh every known order by its venue ID.
-        report = dict(await lifecycle.reconcile())
+        await lifecycle.reconcile()
         local_orders = store.list_orders(venue="bybit", limit=10_000)
         unresolved = 0
         checked = 0
