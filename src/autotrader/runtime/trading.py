@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from autotrader.engine.event_bus import EventBus
-from autotrader.engine.pipeline import ReconciliationRequiredError, TradingPipeline
+from autotrader.engine.pipeline import TradingPipeline
 from autotrader.engine.risk_gate import IndependentRiskGate
 from autotrader.persistence.store import SqlAlchemyEventStore
 from autotrader.risk_policy import (
@@ -36,7 +36,7 @@ def _decimal(value: Any, name: str) -> Decimal:
 
 def _timestamp(value: Any, name: str) -> datetime:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} timestamp is missing")
+        raise TypeError(f"{name} timestamp must be a numeric millisecond value")
     result = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
     age = (datetime.now(timezone.utc) - result).total_seconds()
     if age < -1 or age > 10:
@@ -50,7 +50,7 @@ def _candidate_symbols(snapshot: Mapping[str, Any], markets: Mapping[str, Any]) 
         raise RuntimeError("fresh Bybit Spot market-universe group is unavailable")
     candidates = group.get("candidates")
     if not isinstance(candidates, list):
-        raise RuntimeError("Bybit Spot candidate list is invalid")
+        raise TypeError("Bybit Spot candidate list must be an array")
     symbols = []
     for candidate in candidates:
         if not isinstance(candidate, Mapping):
@@ -316,8 +316,6 @@ async def run_demo_trading_cycle(
         )
         try:
             result = await pipeline.process_snapshot(proposal_snapshot, snapshot)
-        except ReconciliationRequiredError:
-            raise
         finally:
             bus.close()
             await consumer
