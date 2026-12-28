@@ -1,6 +1,6 @@
 services:
   freqtrade:
-    image: freqtradeorg/freqtrade:stable
+    image: freqtradeorg/freqtrade:2026.11
     container_name: autonomous-trading-bot-futures-demo
     restart: unless-stopped
     init: true
