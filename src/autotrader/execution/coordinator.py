@@ -46,6 +46,14 @@ class ExecutionCoordinator:
             raise NotImplementedError("Demo adapter does not implement order cancellation")
         return await cancel(venue_order_id, instrument_id)
 
+    async def cancel_trigger_order(self, venue_order_id: str, instrument_id: str) -> object:
+        if not venue_order_id or not instrument_id:
+            raise ValueError("venue_order_id and instrument_id are required")
+        cancel = getattr(self._adapter, "cancel_trigger_order", None)
+        if not callable(cancel):
+            raise NotImplementedError("Demo adapter does not implement trigger-order cancellation")
+        return await cancel(venue_order_id, instrument_id)
+
     async def fetch_order(self, venue_order_id: str, instrument_id: str) -> object:
         if not venue_order_id or not instrument_id:
             raise ValueError("venue_order_id and instrument_id are required")
