@@ -113,16 +113,19 @@ class DemoOrderLifecycle:
         )
         return self._store.upsert_order(record)
 
-    def _protection_client_id(self, snapshot) -> str | None:
-        """Link Bybit Spot TP/SL child orders to one uniquely matching accepted parent."""
+    def _protection_client_id(self, snapshot, balances) -> str | None:
+        """Link a Bybit Spot TP/SL child only to the unique parent explaining current inventory."""
         if (
             self._venue != "bybit"
             or getattr(snapshot, "order_filter", None) not in {"tpslorder", "ocoorder"}
             or str(getattr(snapshot, "side", "")).lower() != "sell"
             or getattr(snapshot, "trigger_price", None) is None
+            or not isinstance(balances, Mapping)
         ):
             return None
 
+        base = str(snapshot.symbol).split("/", 1)[0]
+        current_balance = _decimal(balances.get(base, 0), f"balance.{base}")
         requests = self._store.read_after(
             limit=10_000,
             event_type=EventType.ORDER_PROTECTION_REQUESTED.value,
@@ -132,18 +135,47 @@ class DemoOrderLifecycle:
 
         matches: list[tuple[str, str, str]] = []
         trigger = snapshot.trigger_price
+        local_orders = self._store.list_orders(venue=self._venue, limit=10_000)
         for event in requests:
             payload = event.payload or {}
             if event.venue != self._venue or event.instrument_id != snapshot.symbol:
                 continue
             if payload.get("side") != "buy":
                 continue
+            proposal_id = payload.get("proposal_id")
+            parent_order_id = str(payload.get("parent_order_id") or "")
+            if not isinstance(proposal_id, str) or len(proposal_id) != 32 or not parent_order_id:
+                continue
+            parent = self._find_order(parent_order_id)
+            if parent is None or parent.side != "buy":
+                continue
+
+            parent_fills = self._store.list_fills_for_order(
+                venue=self._venue,
+                order_id=parent.id,
+            )
+            net_quantity = sum(
+                (fill.quantity if parent.side == "buy" else -fill.quantity for fill in parent_fills),
+                start=Decimal(0),
+            )
+            for child in local_orders:
+                if not child.client_order_id.startswith(f"protection:{proposal_id}:"):
+                    continue
+                child_fills = self._store.list_fills_for_order(
+                    venue=self._venue,
+                    order_id=child.id,
+                )
+                net_quantity += sum(
+                    (fill.quantity if child.side == "buy" else -fill.quantity for fill in child_fills),
+                    start=Decimal(0),
+                )
+
+            if abs(net_quantity - current_balance) > max(DUST, abs(net_quantity) * Decimal("0.002")):
+                continue
             for role in ("stop_loss", "take_profit"):
                 raw_price = payload.get(f"{role}_price")
                 if raw_price is not None and _decimal(raw_price, f"{role}_price") == trigger:
-                    proposal_id = payload.get("proposal_id")
-                    if isinstance(proposal_id, str) and len(proposal_id) == 32:
-                        matches.append((proposal_id, role, str(payload.get("parent_order_id") or "")))
+                    matches.append((proposal_id, role, parent_order_id))
 
         if len(matches) != 1:
             return None
@@ -488,19 +520,31 @@ class DemoOrderLifecycle:
                     "scope": report.get("scope", "unknown"),
                 },
             ))
+        recent_fills = tuple(report.get("recent_fills", ()))
+        known_fills = tuple(
+            trade for trade in recent_fills
+            if self._find_order(str(trade.get("order") or "")) is not None
+        )
+        self._persist_reconciliation_fills(known_fills)
+
+        balances = report.get("balances")
         for snapshot in report.get("open_orders", ()):
             self._persist_order_snapshot(
                 snapshot,
-                fallback_client_id=self._protection_client_id(snapshot),
+                fallback_client_id=self._protection_client_id(snapshot, balances),
             )
 
         # A protective child may already have filled and disappeared from the
-        # open-order list. Resolve unknown trade order IDs through Bybit's
-        # tpslOrder lookup before classifying those fills as external.
-        for trade in report.get("recent_fills", ()):
+        # open-order list. Resolve unknown trade order IDs before classifying them
+        # as external, after parent fills have refreshed current inventory.
+        unknown_fills = tuple(
+            trade for trade in recent_fills
+            if self._find_order(str(trade.get("order") or "")) is None
+        )
+        for trade in unknown_fills:
             order_id = str(trade.get("order") or "")
             symbol = str(trade.get("symbol") or "")
-            if not order_id or not symbol or self._find_order(order_id) is not None:
+            if not order_id or not symbol:
                 continue
             try:
                 child_snapshot = await self._execution.fetch_order(order_id, symbol)
@@ -508,10 +552,10 @@ class DemoOrderLifecycle:
                 continue
             self._persist_order_snapshot(
                 child_snapshot,
-                fallback_client_id=self._protection_client_id(child_snapshot),
+                fallback_client_id=self._protection_client_id(child_snapshot, balances),
             )
 
-        self._persist_reconciliation_fills(report.get("recent_fills", ()))
+        self._persist_reconciliation_fills(unknown_fills)
         for position in report.get("positions", ()):
             if not isinstance(position, dict):
                 raise TypeError("venue position report must be a mapping")
