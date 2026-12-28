@@ -33,6 +33,7 @@ class FakeExchange:
         self.cancelled = []
         self.open_orders = []
         self.tpsl_orders = []
+        self.oco_orders = []
         self.position_settings = []
         self.margin_settings = []
         self.leverage_settings = []
@@ -108,6 +109,8 @@ class FakeExchange:
     async def fetch_open_orders(self, symbol=None, since=None, limit=None, params=None):
         if params and params.get("orderFilter") == "tpslOrder":
             return self.tpsl_orders
+        if params and params.get("orderFilter") == "OcoOrder":
+            return self.oco_orders
         return self.open_orders
 
     async def fetch_positions(self):
@@ -291,8 +294,13 @@ async def test_bybit_spot_adapter_includes_separate_tpsl_orders_in_recovery():
         credentials=DemoCredentials("demo-key", "demo-secret"),
         exchange=exchange,
     )
+    exchange.oco_orders = [{
+        "id": "oco-1", "clientOrderId": "12345678123456781234567812345679",
+        "symbol": "BTC/USDT", "side": "sell", "type": "market",
+        "status": "open", "amount": "0.1", "filled": "0",
+    }]
     orders = await adapter.fetch_open_orders("BTC/USDT")
-    assert [order["id"] for order in orders] == ["tpsl-1"]
+    assert {order["id"] for order in orders} == {"tpsl-1", "oco-1"}
 
 
 @pytest.mark.asyncio
