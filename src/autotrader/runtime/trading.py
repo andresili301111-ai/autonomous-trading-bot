@@ -1,6 +1,7 @@
 """Low-footprint Bybit Demo Spot trading cycle with independent risk authorization."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -166,6 +167,8 @@ async def run_demo_trading_cycle(
         if volume is not None:
             ranked.append((_decimal(volume, "quoteVolume"), symbol))
     ranked.sort(key=lambda item: (-item[0], item[1]))
+    if isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or not 1 <= max_symbols <= 25:
+        raise ValueError("max_symbols must be between 1 and 25")
     selected = [symbol for _, symbol in ranked[:max_symbols]]
     if not selected:
         raise RuntimeError("Bybit returned no liquid USDT Spot tickers")
@@ -205,6 +208,9 @@ async def run_demo_trading_cycle(
         equity += notional
         gross_exposure += notional
         open_positions += 1
+
+    if equity <= ZERO:
+        raise RuntimeError("Demo account equity is zero; refusing to run the strategy")
 
     day = now.date().isoformat()
     stored_day = risk_anchors.get("utc_day")
@@ -276,7 +282,7 @@ async def run_demo_trading_cycle(
             "available_quote": available_quote,
         }
         bus = EventBus(maxsize=100)
-        consumer = __import__("asyncio").create_task(_drain_events(bus))
+        consumer = asyncio.create_task(_drain_events(bus))
         pipeline = TradingPipeline(
             strategy=strategy,
             risk_gate=IndependentRiskGate.from_portfolio_policy(policy),
