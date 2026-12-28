@@ -83,7 +83,7 @@ class DemoOrderLifecycle:
         existing_client_id = existing.client_order_id if existing is not None else None
         client_order_id = (
             existing_client_id
-            if existing_client_id and not existing_client_id.startswith("external:")
+            if existing_client_id and existing_client_id.startswith("protection:")
             else fallback_client_id
             or existing_client_id
             or snapshot.client_order_id
