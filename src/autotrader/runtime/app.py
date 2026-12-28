@@ -285,7 +285,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         )
         app.state.engine_state = state
         app.state.recovery_complete = safe
-    except Exception as error:  # noqa: BLE001 - any recovery error keeps the runtime fail-closed.
+    except Exception as error:
         logger.exception("Demo account recovery failed; keeping SAFETY_HOLD")
         if app.state.market_adapter is not None:
             with suppress(Exception):
@@ -310,7 +310,7 @@ async def _monitor_loop(app: FastAPI) -> None:
         async with app.state.recovery_lock:
             try:
                 _refresh_market_universe(app)
-            except Exception as error:  # noqa: BLE001 - stale cloud data disables trading.
+            except Exception as error:
                 logger.exception("Market-universe refresh failed; disabling trading")
                 app.state.market_universe_snapshot = None
                 app.state.market_universe_summary = None
@@ -366,7 +366,7 @@ async def _trading_loop(app: FastAPI) -> None:
                             "risk_anchors", anchors
                         ),
                     )
-                except Exception as error:  # noqa: BLE001 - trading/API/persistence errors halt submissions.
+                except Exception as error:
                     logger.exception("Demo trading cycle failed; closing exchange and entering SAFETY_HOLD")
                     if app.state.market_adapter is not None:
                         with suppress(Exception):
@@ -399,7 +399,7 @@ async def _trading_loop(app: FastAPI) -> None:
                     "outcomes": result["outcomes"],
                     "selected_symbols": result["selected_symbols"],
                 })
-        except Exception as error:  # noqa: BLE001 - persistence errors disable the runtime.
+        except Exception as error:
             logger.exception("Post-cycle persistence failed; disabling trading")
             async with app.state.recovery_lock:
                 if app.state.market_adapter is not None:
