@@ -4,11 +4,15 @@ on:
   push:
     paths:
       - "freqtrade/**"
+      - "scripts/mac/run-demo.sh"
+      - "scripts/mac/run-futures-demo.sh"
       - "tests/test_freqtrade_profile.py"
       - ".github/workflows/freqtrade-validation.yml"
   pull_request:
     paths:
       - "freqtrade/**"
+      - "scripts/mac/run-demo.sh"
+      - "scripts/mac/run-futures-demo.sh"
       - "tests/test_freqtrade_profile.py"
       - ".github/workflows/freqtrade-validation.yml"
 
@@ -20,10 +24,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate JSON and Python syntax
+      - name: Validate JSON, Python and shell syntax
         run: |
           python -m json.tool freqtrade/config.demo.json >/dev/null
           python -m py_compile freqtrade/user_data/strategies/IntradayTrendRegime.py
+          bash -n scripts/mac/run-demo.sh scripts/mac/run-futures-demo.sh
       - name: Run project profile guardrails
         run: |
           python -m pip install --no-deps pytest
