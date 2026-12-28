@@ -44,7 +44,8 @@ def bullish_cross_candles():
 
 
 class FakeExchange:
-    has = {"fetchOrderTrades": True}
+    def __init__(self):
+        self.has = {"fetchOrderTrades": True}
 
     async def load_markets(self):
         return {
