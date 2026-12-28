@@ -1,10 +1,11 @@
 """Versioned JSON contract for cloud-produced market-universe snapshots."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Mapping
+from typing import Any
 
 
 SCHEMA_VERSION = 1
@@ -73,7 +74,7 @@ def validate_snapshot_document(
         raise ValueError("market-universe snapshot has no candidates")
     created_raw = document.get("created_at")
     if not isinstance(created_raw, str):
-        raise ValueError("market-universe snapshot is missing created_at")
+        raise TypeError("market-universe snapshot created_at must be a string")
     try:
         created_at = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
     except ValueError as error:
@@ -83,7 +84,11 @@ def validate_snapshot_document(
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
-    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds <= 0:
+    if (
+        isinstance(max_age_seconds, bool)
+        or not isinstance(max_age_seconds, int)
+        or max_age_seconds <= 0
+    ):
         raise ValueError("max_age_seconds must be a positive integer")
     age = (current - created_at.astimezone(timezone.utc)).total_seconds()
     if age < -300 or age > max_age_seconds:
