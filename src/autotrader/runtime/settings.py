@@ -17,6 +17,9 @@ class RuntimeSettings:
     bybit_demo_api_key: str | None
     bybit_demo_api_secret: str | None
     monitor_interval_seconds: int = 600
+    trading_poll_interval_seconds: int = 30
+    max_trading_symbols: int = 10
+    demo_trading_enabled: bool = True
 
     @classmethod
     def from_env(cls) -> RuntimeSettings:
@@ -26,6 +29,9 @@ class RuntimeSettings:
         api_key = os.environ.get("BYBIT_DEMO_API_KEY") or None
         api_secret = os.environ.get("BYBIT_DEMO_API_SECRET") or None
         interval_raw = os.environ.get("ENGINE_MONITOR_INTERVAL_SECONDS", "600")
+        poll_raw = os.environ.get("TRADING_POLL_INTERVAL_SECONDS", "30")
+        symbols_raw = os.environ.get("DEMO_TRADING_MAX_SYMBOLS", "10")
+        trading_enabled_raw = os.environ.get("DEMO_TRADING_ENABLED", "true").strip().lower()
         if not database_url:
             raise ValueError("DATABASE_URL is required")
         if len(api_token) < 32:
@@ -40,12 +46,26 @@ class RuntimeSettings:
             raise ValueError("ENGINE_MONITOR_INTERVAL_SECONDS must be an integer") from error
         if not 540 <= interval <= 840:
             raise ValueError("monitor interval must be between 540 and 840 seconds")
+        try:
+            poll_interval = int(poll_raw)
+            max_symbols = int(symbols_raw)
+        except ValueError as error:
+            raise ValueError("trading poll interval and max symbols must be integers") from error
+        if not 10 <= poll_interval <= 120:
+            raise ValueError("TRADING_POLL_INTERVAL_SECONDS must be between 10 and 120")
+        if not 1 <= max_symbols <= 25:
+            raise ValueError("DEMO_TRADING_MAX_SYMBOLS must be between 1 and 25")
+        if trading_enabled_raw not in {"true", "false"}:
+            raise ValueError("DEMO_TRADING_ENABLED must be true or false")
         return cls(
             database_url=normalize_database_url(database_url),
             api_token=api_token,
             bybit_demo_api_key=api_key,
             bybit_demo_api_secret=api_secret,
             monitor_interval_seconds=interval,
+            trading_poll_interval_seconds=poll_interval,
+            max_trading_symbols=max_symbols,
+            demo_trading_enabled=trading_enabled_raw == "true",
         )
 
 
