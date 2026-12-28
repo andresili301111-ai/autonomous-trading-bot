@@ -1,78 +1,53 @@
 # autonomous-trading-bot
 
-A trading system project with a single active execution target under migration:
-**Bybit Demo USDT Perpetual Futures, intraday only**, using the upstream
-Freqtrade engine as a separate pinned container.
+A minimal Bybit Demo trading bot using the upstream Freqtrade engine.
 
-## Active execution profile
+## What it does
 
-- Exchange: Bybit only.
-- Market: USDT linear perpetual futures only.
-- Mode: Bybit Demo API; not Freqtrade dry-run and not an internal paper simulator.
-- Style: intraday, with 15m entries and 1h regime confirmation.
-- Position: one open position, isolated margin, fixed 1x leverage.
-- Configured stake: 10 USDT per position.
-- Exchange-hosted market stop-loss required.
-- No Spot, options, scalping, multi-day swing trading, or multi-exchange routing.
+- Bybit only.
+- USDT-settled perpetual Futures only.
+- Bybit Demo API only; no Live trading.
+- Intraday strategy on 15-minute candles.
+- One open position at a time, isolated margin, fixed 1x leverage.
+- Maximum configured stake: 10 USDT.
+- Exchange-hosted market stop-loss is required.
+- No Spot, options, scalping, multi-day trading, or other exchanges.
 
-The Mac launcher is:
+## Strategy
+
+The strategy is intentionally simple: EMA(20)/EMA(50) crossover with an RSI(14)
+confirmation. It can open Long or Short positions and closes on an opposite EMA
+cross, a stop-loss/ROI exit, or a four-hour time limit.
+
+This is a basic Demo baseline, not a proven profitable strategy and not ML.
+Do not enable Live trading based on this strategy.
+
+## Run on Mac
+
+Install and start Docker Desktop, then configure the Bybit Demo Futures API
+credentials in the local ignored `.env` file. Use a dedicated Demo Futures
+account with no manual open positions or orders. Only after confirming that
+condition, set `BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true`.
+
+Run:
 
 ```bash
 bash scripts/mac/run-demo.sh
 ```
 
-It delegates to `scripts/mac/run-futures-demo.sh` and starts the pinned
-Freqtrade container from `freqtrade/docker-compose.yml`. Docker Desktop and
-a dedicated Bybit Demo Futures account are required. The launcher refuses to
-start until `BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true` is set in the ignored
-local `.env`.
-
-## Strategy baseline
-
-`freqtrade/user_data/strategies/IntradayTrendRegime.py` is an original,
-deterministic trend-pullback strategy:
-- EMA(20)/EMA(50), RSI(14), ADX(14), ATR(14), and relative volume on 15m.
-- EMA(20)/EMA(50) and ADX regime confirmation on 1h.
-- Long and short entries only in the matching higher-timeframe trend.
-- Three-hour maximum holding time.
-- No DCA or position averaging.
-
-This is not an ML model and has not been validated as profitable. ML is not
-allowed to alter live parameters until it has separate training, walk-forward
-validation, drift monitoring, and hard bounded-parameter controls.
-
-## Safety and limitations
-
-Freqtrade is used as an unmodified upstream container image; no Freqtrade
-source is copied into this repository. Freqtrade is GPL-3.0-only, so review
-its license before redistributing any combined runtime or image.
-
-The Bybit Futures integration supports isolated margin and exchange-hosted
-stop-loss orders. Freqtrade sets the account to One-way Mode on startup and
-assumes a dedicated account with no manual trades. Never point it at a shared
-account. A 10 USDT stake may be below the venue's minimum contract size; such
-pairs must be skipped, never automatically upsized.
-
-The existing Telegram webhook/controller is preserved and untouched.
-Freqtrade Telegram polling is disabled in this migration increment to avoid
-breaking an existing webhook. Telegram-to-Mac control remains a required
-integration gate.
-
-The migration PR is still a draft. No Demo order has been submitted and no
-account settings or deployment have been changed. The old Spot Python modules
-remain in the repository as inactive legacy code; the Mac launcher no longer
-starts that Spot runtime in this branch.
-
-## Research and analytics
-
-The repository retains engine-neutral OHLCV contracts, historical research,
-risk analytics, and walk-forward utilities. They are not the active Futures
-execution engine. Historical results are estimates, not guarantees.
-
-## Development
+The runner starts the pinned upstream Freqtrade container. Keep the Mac awake
+and Docker Desktop running. Stop it with:
 
 ```bash
-python -m pip install -e ".[dev]"
-pytest
-ruff check .
+docker compose --env-file .env -f freqtrade/docker-compose.yml down
 ```
+
+## Important
+
+- Never use Live API keys.
+- The configured 10 USDT stake may be below exchange minimums; markets that
+  cannot accept it must be skipped, never automatically upsized.
+- The strategy and risk values are initial Demo settings and require testing.
+- Existing Telegram webhook code is preserved, but this Freqtrade profile is
+  not yet connected to it. Do not treat Telegram control as operational.
+- No Demo orders have been placed by this migration branch.
