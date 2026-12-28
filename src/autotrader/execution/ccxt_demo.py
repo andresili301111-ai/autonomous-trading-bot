@@ -46,6 +46,11 @@ class DemoOrderSnapshot:
     average_price: Decimal | None
     cost: Decimal | None
     timestamp: datetime | None
+    trigger_price: Decimal | None = None
+    stop_loss_price: Decimal | None = None
+    take_profit_price: Decimal | None = None
+    order_filter: str | None = None
+    info: Mapping[str, Any] | None = None
 
     @classmethod
     def from_ccxt(cls, order: Mapping[str, Any]) -> DemoOrderSnapshot:
@@ -82,6 +87,26 @@ class DemoOrderSnapshot:
             else None
         )
         client_id = order.get("clientOrderId") or order.get("client_order_id")
+        raw_info = order.get("info")
+        info = dict(raw_info) if isinstance(raw_info, Mapping) else {}
+        trigger_raw = (
+            order.get("triggerPrice")
+            or order.get("stopPrice")
+            or info.get("triggerPrice")
+        )
+        trigger_price = _decimal(trigger_raw, "order.trigger_price", optional=True)
+        stop_loss_price = _decimal(
+            order.get("stopLoss") or info.get("stopLoss"),
+            "order.stop_loss_price",
+            optional=True,
+        )
+        take_profit_price = _decimal(
+            order.get("takeProfit") or info.get("takeProfit"),
+            "order.take_profit_price",
+            optional=True,
+        )
+        order_filter_raw = info.get("stopOrderType") or info.get("orderFilter")
+        order_filter = str(order_filter_raw).lower() if order_filter_raw else None
         return cls(
             venue_order_id=order_id,
             client_order_id=str(client_id) if client_id is not None else None,
@@ -95,6 +120,11 @@ class DemoOrderSnapshot:
             average_price=average,
             cost=cost,
             timestamp=timestamp,
+            trigger_price=trigger_price,
+            stop_loss_price=stop_loss_price,
+            take_profit_price=take_profit_price,
+            order_filter=order_filter,
+            info=info,
         )
 
 
@@ -117,6 +147,7 @@ class CCXTDemoExecutionAdapter:
         self.market_type = market_adapter.market_type
         self._configuration_lock = asyncio.Lock()
         self._configured: set[tuple[str, str, str, str]] = set()
+        self._submitted_protection: dict[str, dict[str, str]] = {}
 
     def _require_auth(self) -> None:
         if self.account_mode is not AccountMode.DEMO:
@@ -366,7 +397,21 @@ class CCXTDemoExecutionAdapter:
             raise
 
         snapshot = DemoOrderSnapshot.from_ccxt(result)
+        if params.get("stopLoss") and params.get("takeProfit"):
+            self._submitted_protection[snapshot.venue_order_id] = {
+                "proposal_id": authorization.proposal_id.hex,
+                "instrument_id": authorization.instrument_id,
+                "side": authorization.side.value,
+                "stop_loss_price": str(params["stopLoss"]["triggerPrice"]),
+                "take_profit_price": str(params["takeProfit"]["triggerPrice"]),
+                "quantity": format(amount, "f"),
+            }
         return snapshot.venue_order_id
+
+    def protection_for_order(self, venue_order_id: str) -> Mapping[str, str] | None:
+        """Return the exact rounded attached protection sent with an accepted order."""
+        protection = self._submitted_protection.get(venue_order_id)
+        return dict(protection) if protection is not None else None
 
     async def submit_order(self, authorization: ExecutionAuthorization) -> str:
         """Protocol-compatible alias for the Demo-only submit method."""
@@ -390,30 +435,52 @@ class CCXTDemoExecutionAdapter:
             raise NotImplementedError("trigger-order cancellation is implemented only for Bybit Spot")
         if not venue_order_id or not instrument_id:
             raise ValueError("venue_order_id and instrument_id are required")
-        result = await self.exchange.cancel_order(
-            venue_order_id,
-            instrument_id,
-            {"orderFilter": "tpslOrder"},
-        )
+        last_error = None
+        for order_filter in ("tpslOrder", "OcoOrder"):
+            try:
+                result = await self.exchange.cancel_order(
+                    venue_order_id,
+                    instrument_id,
+                    {"orderFilter": order_filter},
+                )
+                break
+            except Exception as error:  # noqa: BLE001 - try both supported Bybit Spot protection filters.
+                last_error = error
+        else:
+            raise last_error
         if not isinstance(result, Mapping) or not result.get("id") or not result.get("symbol"):
             result = await self.fetch_order(venue_order_id, instrument_id)
         return DemoOrderSnapshot.from_ccxt(result)
 
     async def fetch_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
         self._require_auth()
+        is_bybit_spot = (
+            getattr(self.market_adapter, "exchange_id", None) == "bybit"
+            and getattr(self.market_adapter, "market_type", None) == "spot"
+        )
+        primary_params = {"acknowledged": True} if is_bybit_spot else {}
         try:
-            result = await self.exchange.fetch_order(venue_order_id, instrument_id)
-        except Exception:
-            if (
-                getattr(self.market_adapter, "exchange_id", None) != "bybit"
-                or getattr(self.market_adapter, "market_type", None) != "spot"
-            ):
-                raise
             result = await self.exchange.fetch_order(
                 venue_order_id,
                 instrument_id,
-                {"orderFilter": "tpslOrder"},
+                primary_params or None,
             )
+        except Exception as primary_error:
+            if not is_bybit_spot:
+                raise
+            last_error = primary_error
+            for order_filter in ("tpslOrder", "OcoOrder"):
+                try:
+                    result = await self.exchange.fetch_order(
+                        venue_order_id,
+                        instrument_id,
+                        {"acknowledged": True, "orderFilter": order_filter},
+                    )
+                    break
+                except Exception as error:  # noqa: BLE001 - try the next supported Bybit Spot order filter.
+                    last_error = error
+            else:
+                raise last_error
         return DemoOrderSnapshot.from_ccxt(result)
 
     def _normalize_trade_rows(

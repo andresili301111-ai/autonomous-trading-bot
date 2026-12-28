@@ -16,14 +16,21 @@ class BybitSpotDemoAdapter(BybitDemoAdapter):
     async def fetch_open_orders(self, symbol: str | None = None):
         """Include Bybit's separate Spot TP/SL OCO orders in recovery snapshots."""
         regular = await super().fetch_open_orders(symbol)
-        tpsl = await self.exchange.fetch_open_orders(
+        tpsl_orders = await self.exchange.fetch_open_orders(
             symbol,
             None,
             None,
             {"orderFilter": "tpslOrder"},
         )
+        oco_orders = await self.exchange.fetch_open_orders(
+            symbol,
+            None,
+            None,
+            {"orderFilter": "OcoOrder"},
+        )
         by_id = {str(order.get("id")): dict(order) for order in regular}
-        by_id.update({str(order.get("id")): dict(order) for order in tpsl})
+        by_id.update({str(order.get("id")): dict(order) for order in tpsl_orders})
+        by_id.update({str(order.get("id")): dict(order) for order in oco_orders})
         return tuple(by_id.values())
 
 

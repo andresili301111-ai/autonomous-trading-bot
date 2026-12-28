@@ -44,6 +44,9 @@ def bullish_cross_candles():
 
 
 class FakeExchange:
+    def __init__(self):
+        self.has = {"fetchOrderTrades": True}
+
     async def load_markets(self):
         return {
             "BTC/USDT": {
@@ -110,10 +113,27 @@ class FakeLifecycle:
     async def refresh_order(self, venue_order_id, instrument_id):
         self.refreshed.append((venue_order_id, instrument_id))
 
+    async def reconcile(self):
+        return {
+            "complete": True,
+            "history_complete": True,
+            "balances": {"USDT": "1000", "BTC": "0"},
+            "open_orders": (),
+        }
+
 
 class FakeEventStore:
     def append(self, event):
         return None
+
+    def read_after(self, *, limit=500, event_type=None):
+        return []
+
+    def list_orders(self, *, venue=None, limit=500):
+        return []
+
+    def list_fills(self, *, venue=None, limit=500):
+        return []
 
 
 @pytest.mark.asyncio

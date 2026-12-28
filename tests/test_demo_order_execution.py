@@ -31,8 +31,10 @@ class FakeExchange:
         self.switched = []
         self.created = []
         self.cancelled = []
+        self.fetch_order_params = []
         self.open_orders = []
         self.tpsl_orders = []
+        self.oco_orders = []
         self.position_settings = []
         self.margin_settings = []
         self.leverage_settings = []
@@ -94,6 +96,7 @@ class FakeExchange:
         return await self.fetch_order(order_id, symbol, params)
 
     async def fetch_order(self, order_id, symbol, params=None):
+        self.fetch_order_params.append(params)
         return {
             "id": order_id, "clientOrderId": "client-demo-id",
             "symbol": symbol, "side": "buy", "type": "market",
@@ -108,6 +111,8 @@ class FakeExchange:
     async def fetch_open_orders(self, symbol=None, since=None, limit=None, params=None):
         if params and params.get("orderFilter") == "tpslOrder":
             return self.tpsl_orders
+        if params and params.get("orderFilter") == "OcoOrder":
+            return self.oco_orders
         return self.open_orders
 
     async def fetch_positions(self):
@@ -209,6 +214,89 @@ async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
 
 
 @pytest.mark.asyncio
+async def test_bybit_spot_tpsl_child_order_links_to_durable_parent_protection(tmp_path):
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    exchange.feature_value = lambda symbol, method, feature: (
+        {"triggerPriceType": {"last": True}}
+        if method == "createOrder" and feature in {"stopLoss", "takeProfit"}
+        else None
+    )
+    market = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'bybit-protection-link.db'}")
+    store.initialize()
+    lifecycle = DemoOrderLifecycle(
+        ExecutionCoordinator(CCXTDemoExecutionAdapter(market)),
+        store,
+        venue="bybit",
+        account_id="demo-account",
+    )
+    authorization = make_authorization(
+        stop_loss_price=Decimal(98),
+        take_profit_price=Decimal(106),
+        order_type="limit",
+        limit_price=Decimal(100),
+        time_in_force="IOC",
+    )
+    parent_order_id = await lifecycle.submit(authorization)
+    parent = store.find_order(venue="bybit", venue_order_id=parent_order_id)
+    store.record_fill(FillRecord(
+        id="parent-fill-row",
+        venue="bybit",
+        venue_fill_id="parent-fill-1",
+        order_id=parent.id,
+        instrument_id="BTC/USDT",
+        quantity=Decimal("0.1"),
+        price=Decimal(100),
+        fee=Decimal(0),
+        occurred_at=datetime.now(timezone.utc),
+    ))
+
+    child = DemoOrderSnapshot.from_ccxt({
+        "id": "tpsl-child-sl",
+        "clientOrderId": "987654321",
+        "symbol": "BTC/USDT",
+        "side": "sell",
+        "type": "market",
+        "status": "open",
+        "amount": "0.1",
+        "filled": "0",
+        "remaining": "0.1",
+        "info": {"stopOrderType": "tpslOrder", "triggerPrice": "98.00"},
+    })
+    client_id = lifecycle._protection_client_id(child, {"BTC": "0.1"})
+    assert client_id == f"protection:{authorization.proposal_id.hex}:stop_loss"
+
+    local = lifecycle._persist_order_snapshot(child, fallback_client_id=client_id)
+    assert local.venue_order_id == "tpsl-child-sl"
+    assert local.client_order_id == client_id
+
+    oco_child = DemoOrderSnapshot.from_ccxt({
+        "id": "oco-child",
+        "clientOrderId": "987654322",
+        "symbol": "BTC/USDT",
+        "side": "sell",
+        "type": "market",
+        "status": "open",
+        "amount": "0.1",
+        "filled": "0",
+        "remaining": "0.1",
+        "info": {
+            "stopOrderType": "OcoOrder",
+            "stopLoss": "98.00",
+            "takeProfit": "106.00",
+        },
+    })
+    oco_client_id = lifecycle._protection_client_id(oco_child, {"BTC": "0.1"})
+    assert oco_client_id == f"protection:{authorization.proposal_id.hex}:oco"
+    assert store.find_order(venue="bybit", venue_order_id=parent_order_id) is not None
+    store.close()
+
+
+@pytest.mark.asyncio
 async def test_bybit_spot_market_entry_with_attached_protection_is_rejected():
     exchange = FakeExchange()
     exchange.id = "bybit"
@@ -239,8 +327,29 @@ async def test_bybit_spot_adapter_includes_separate_tpsl_orders_in_recovery():
         credentials=DemoCredentials("demo-key", "demo-secret"),
         exchange=exchange,
     )
+    exchange.oco_orders = [{
+        "id": "oco-1", "clientOrderId": "12345678123456781234567812345679",
+        "symbol": "BTC/USDT", "side": "sell", "type": "market",
+        "status": "open", "amount": "0.1", "filled": "0",
+    }]
     orders = await adapter.fetch_open_orders("BTC/USDT")
-    assert [order["id"] for order in orders] == ["tpsl-1"]
+    assert {order["id"] for order in orders} == {"tpsl-1", "oco-1"}
+
+
+@pytest.mark.asyncio
+async def test_bybit_spot_order_lookup_acknowledges_unified_account_limit():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    adapter = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    snapshot = await CCXTDemoExecutionAdapter(adapter).fetch_order(
+        "demo-order-1",
+        "BTC/USDT",
+    )
+    assert snapshot.venue_order_id == "demo-order-1"
+    assert exchange.fetch_order_params == [{"acknowledged": True}]
 
 
 @pytest.mark.asyncio

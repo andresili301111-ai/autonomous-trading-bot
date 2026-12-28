@@ -9,26 +9,33 @@ entry protection uses exchange-attached 1.5 ATR stop-loss and 2R take-profit.
 This is a starter strategy for Demo validation, not a validated profitable
 strategy. It does not use an LLM to make trading decisions.
 
-1. Copy `.env.example` to `.env` and fill in the Neon pooled URL, B2 credentials,
-   a random `ENGINE_API_TOKEN`, and **Bybit Demo** API key/secret.
-2. The Bybit key must belong to the separate Demo Trading account, have Spot
+1. Install Python 3.12 for Intel macOS. The runner deliberately pins this
+   version rather than using an arbitrary existing Python environment.
+2. Copy `.env.example` to `.env` and fill in the Neon pooled URL, direct
+   `MIGRATION_DATABASE_URL`, B2 credentials, a random `ENGINE_API_TOKEN`,
+   and **Bybit Demo** API key/secret.
+3. Use a dedicated, clean Bybit Demo Spot account: no manual open orders and
+   no pre-existing non-USDT inventory. Recovery rejects balances or orders it
+   cannot explain from the bot's durable records.
+4. The Bybit key must belong to the Demo Trading account, have Spot
    trading/read permissions, and have no withdrawal or transfer permissions.
-3. From the repository root run:
+5. From the repository root run:
 
    ```bash
    bash scripts/mac/run-demo.sh
    ```
 
-4. Leave the Mac awake and connected to the internet. The process must remain
+6. Leave the Mac awake and connected to the internet. The process must remain
    running; closing the terminal or sleeping the Mac stops trading.
-5. Confirm the startup logs show Demo mode and READY. Confirm the first entry
-   and its exchange-side TP/SL in Bybit Demo order history before treating the
-   setup as operational.
+7. Confirm the startup logs show Demo mode and READY. Confirm the first entry
+   and both exchange-side TP/SL legs in Bybit Demo order history before treating
+   the setup as operational.
 
 The script binds the runtime to 127.0.0.1:8765. It does not expose the engine
 to the public internet. The engine is fail-closed: missing credentials, stale
 B2 market universe, reconciliation mismatch, unsupported TP/SL capability,
-unknown order outcome, or API/persistence error prevents new entries.
+unknown order outcome, incomplete per-order fill history, missing TP/SL legs,
+or API/persistence error prevents new entries.
 
 ## Boundaries
 

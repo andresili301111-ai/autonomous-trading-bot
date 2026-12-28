@@ -88,12 +88,18 @@ class SqlAlchemyEventStore:
                 OrderRecord.venue == record.venue,
                 OrderRecord.client_order_id == record.client_order_id,
             ))
+            if current is None and record.venue_order_id is not None:
+                current = session.scalar(select(OrderRecord).where(
+                    OrderRecord.venue == record.venue,
+                    OrderRecord.venue_order_id == record.venue_order_id,
+                ))
             if current is None:
                 session.add(record)
                 result = record
             else:
-                for name in ("venue_order_id", "instrument_id", "side", "order_type", "status",
-                             "quantity", "filled_quantity", "average_price", "updated_at"):
+                for name in ("venue_order_id", "client_order_id", "instrument_id", "side",
+                             "order_type", "status", "quantity", "filled_quantity",
+                             "average_price", "updated_at"):
                     setattr(current, name, getattr(record, name))
                 result = current
             session.flush()
