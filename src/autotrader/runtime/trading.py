@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -152,7 +152,6 @@ def verify_spot_recovery(
         if abs(actual - quantity) > max(DUST, abs(quantity) * Decimal("0.002")):
             return False, f"persisted fills do not reconcile with the exchange balance for {asset}"
     return True, "Spot balances match durable order and fill history"
-
 
 
 def _portfolio_values(
@@ -319,8 +318,6 @@ async def run_demo_trading_cycle(
             "equity": equity,
             "available_quote": available_quote,
         }
-        bus = EventBus(maxsize=100)
-        consumer = asyncio.create_task(_drain_events(bus))
         # Persist the candle checkpoint before any possible exchange side effect.
         # A crash after order submission therefore cannot replay the same signal.
         processed[symbol] = candle_timestamp
@@ -330,7 +327,20 @@ async def run_demo_trading_cycle(
         # Bybit Spot reserves assets for its paired TP/SL OCO. Cancel those
         # bot-owned triggers before an EMA-cross exit, then re-read the account.
         preflight_proposals = await strategy.propose(proposal_snapshot)
-        if preflight_proposals and preflight_proposals[0].side.value == "sell":
+        if (
+            preflight_proposals
+            and preflight_proposals[0].side.value == "sell"
+            and position_quantity > DUST
+        ):
+            minimum_raw = ((market_metadata.get("limits") or {}).get("amount") or {}).get("min")
+            minimum_amount = _decimal(minimum_raw, f"{symbol}.minimum_amount") if minimum_raw is not None else DUST
+            minimum_cost_raw = ((market_metadata.get("limits") or {}).get("cost") or {}).get("min")
+            minimum_cost = _decimal(minimum_cost_raw, f"{symbol}.minimum_cost") if minimum_cost_raw is not None else ZERO
+            if position_quantity < minimum_amount or position_quantity * price < minimum_cost:
+                processed[symbol] = candle_timestamp
+                if persist_progress is not None:
+                    persist_progress(dict(processed))
+                continue
             tpsl_orders = await exchange.fetch_open_orders(
                 symbol,
                 None,
@@ -387,6 +397,8 @@ async def run_demo_trading_cycle(
             proposal_snapshot["equity"] = equity
             proposal_snapshot["available_quote"] = available_quote
 
+        bus = EventBus(maxsize=100)
+        consumer = asyncio.create_task(_drain_events(bus))
         pipeline = TradingPipeline(
             strategy=strategy,
             risk_gate=IndependentRiskGate.from_portfolio_policy(policy),
