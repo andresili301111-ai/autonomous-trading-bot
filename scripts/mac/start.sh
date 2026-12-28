@@ -56,7 +56,7 @@ while [ "$ATTEMPT" -lt 20 ]; do
     exit 1
   fi
   if curl --silent --fail "http://127.0.0.1:$PORT/healthz" >/dev/null; then
-    echo "Runtime is responding. Trading remains disabled; check /v1/status for recovery state."
+    echo "Runtime is responding. Autonomous Demo trading starts only when recovery state is READY and trading_enabled is true."
     echo "Log: $ROOT_DIR/$LOG_FILE"
     exit 0
   fi

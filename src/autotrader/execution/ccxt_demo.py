@@ -262,6 +262,16 @@ class CCXTDemoExecutionAdapter:
             raise ValueError("limit order price is required")
 
         params = self._order_params(authorization)
+        if (
+            getattr(self.market_adapter, "exchange_id", None) == "bybit"
+            and getattr(self.market_adapter, "market_type", None) == "spot"
+            and authorization.order_type == "market"
+            and authorization.side.value == "buy"
+            and authorization.stop_loss_price is not None
+        ):
+            raise NotImplementedError(
+                "Bybit Spot market entries cannot attach TP/SL; use a marketable limit IOC entry"
+            )
         if authorization.side.value == "buy" and not authorization.reduce_only:
             if authorization.stop_loss_price is None:
                 raise ValueError("new long exposure requires an attached stop-loss price")
@@ -295,6 +305,27 @@ class CCXTDemoExecutionAdapter:
                 "triggerPrice": format(stop_loss, "f"),
                 "type": "market",
             }
+            if authorization.take_profit_price is not None:
+                take_profit = self._format(
+                    "price_to_precision",
+                    authorization.instrument_id,
+                    authorization.take_profit_price,
+                )
+                if take_profit <= market_reference:
+                    raise ValueError("take-profit trigger must be above the current market reference")
+                take_profit_support = feature_value(
+                    authorization.instrument_id,
+                    "createOrder",
+                    "takeProfit",
+                )
+                if not take_profit_support:
+                    raise NotImplementedError(
+                        "exchange does not confirm attached take-profit support for this market"
+                    )
+                params["takeProfit"] = {
+                    "triggerPrice": format(take_profit, "f"),
+                    "type": "market",
+                }
 
         create_order = getattr(self.exchange, "create_order", None)
         if not callable(create_order):
@@ -347,12 +378,42 @@ class CCXTDemoExecutionAdapter:
             raise ValueError("venue_order_id and instrument_id are required")
         result = await self.exchange.cancel_order(venue_order_id, instrument_id)
         if not isinstance(result, Mapping) or not result.get("id") or not result.get("symbol"):
-            result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+            result = await self.fetch_order(venue_order_id, instrument_id)
+        return DemoOrderSnapshot.from_ccxt(result)
+
+    async def cancel_trigger_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
+        self._require_auth()
+        if (
+            getattr(self.market_adapter, "exchange_id", None) != "bybit"
+            or getattr(self.market_adapter, "market_type", None) != "spot"
+        ):
+            raise NotImplementedError("trigger-order cancellation is implemented only for Bybit Spot")
+        if not venue_order_id or not instrument_id:
+            raise ValueError("venue_order_id and instrument_id are required")
+        result = await self.exchange.cancel_order(
+            venue_order_id,
+            instrument_id,
+            {"orderFilter": "tpslOrder"},
+        )
+        if not isinstance(result, Mapping) or not result.get("id") or not result.get("symbol"):
+            result = await self.fetch_order(venue_order_id, instrument_id)
         return DemoOrderSnapshot.from_ccxt(result)
 
     async def fetch_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
         self._require_auth()
-        result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+        try:
+            result = await self.exchange.fetch_order(venue_order_id, instrument_id)
+        except Exception:
+            if (
+                getattr(self.market_adapter, "exchange_id", None) != "bybit"
+                or getattr(self.market_adapter, "market_type", None) != "spot"
+            ):
+                raise
+            result = await self.exchange.fetch_order(
+                venue_order_id,
+                instrument_id,
+                {"orderFilter": "tpslOrder"},
+            )
         return DemoOrderSnapshot.from_ccxt(result)
 
     def _normalize_trade_rows(
