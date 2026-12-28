@@ -1,82 +1,73 @@
-# Autonomous Algorithmic Trading System
+# autonomous-trading-bot
 
-A Python-first research and backtesting framework. The architecture separates
-strategy logic, normalized market data, simulation, risk checks, and analytics
-from optional external engines and broker gateways.
+A trading system project with a single active execution target under migration:
+**Bybit Demo USDT Perpetual Futures, intraday only**, using the upstream
+Freqtrade engine as a separate pinned container.
 
-## Implemented
+## Active execution profile
 
-- Engine-neutral, timezone-aware OHLCV and strategy-intent contracts with
-  finite numeric validation.
-- CSV historical OHLCV loader with schema, timestamp, and numeric validation.
-- Deterministic single-symbol, long-only event-driven backtester.
-- Next-bar-open fills to avoid same-bar look-ahead execution.
-- Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
-- Optional deterministic volume-participation cap with remainder carried forward
-  as partial simulated fills; unfilled end-of-run intents are returned explicitly.
-- Bybit Demo Spot runtime with a deterministic EMA20/EMA50 + RSI14 + ATR14 strategy,
-  an independent fail-closed portfolio risk policy, Neon persistence, B2 market-universe
-  snapshots, order reconciliation, and exchange-attached TP/SL where the venue confirms support.
-- Breakeven classification, average win/loss, expectancy, break-even win rate,
-  payoff ratio, and profit factor.
-- Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
-  checks (long-only).
-- Stop-distance position sizing with explicit costs, multiplier, and lot step.
-- Return-series annualized volatility, Sharpe, Sortino, historical VaR/CVaR,
-  and maximum drawdown calculations.
-- Rolling/anchored chronological walk-forward window generation.
-- Optional read-only CCXT public market data for OHLCV, market metadata, and funding-rate snapshots.
-- Funding-rate z-score analytics and OHLCV gap/order/duplicate diagnostics.
-- Tests and GitHub Actions CI for pytest and Ruff.
+- Exchange: Bybit only.
+- Market: USDT linear perpetual futures only.
+- Mode: Bybit Demo API; not Freqtrade dry-run and not an internal paper simulator.
+- Style: intraday, with 15m entries and 1h regime confirmation.
+- Position: one open position, isolated margin, fixed 1x leverage.
+- Configured stake: 10 USDT per position.
+- Exchange-hosted market stop-loss required.
+- No Spot, options, scalping, multi-day swing trading, or multi-exchange routing.
 
-- Modular async engine lifecycle, versioned event envelope and bounded event bus.
-- Separate strategy/ML proposal, independent fail-closed risk gate and short-lived Demo-only execution authorization.
-- Exchange adapter ports separated from strategy and execution orchestration.
-- Optional C++17 numerical extension via CMake + pybind11; CI compiles and tests the native module.
-
-## Quick start
-
-Install:
+The Mac launcher is:
 
 ```bash
-python -m pip install -e ".[dev]"
+bash scripts/mac/run-demo.sh
 ```
 
-CSV format:
+It delegates to `scripts/mac/run-futures-demo.sh` and starts the pinned
+Freqtrade container from `freqtrade/docker-compose.yml`. Docker Desktop and
+a dedicated Bybit Demo Futures account are required. The launcher refuses to
+start until `BYBIT_FUTURES_DEMO_ACCOUNT_CONFIRMED=true` is set in the ignored
+local `.env`.
 
-```csv
-timestamp,symbol,open,high,low,close,volume
-2026-01-01T00:00:00+00:00,ABC,100,105,98,103,12000
-2026-01-02T00:00:00+00:00,ABC,103,107,101,106,15000
-```
+## Strategy baseline
+
+`freqtrade/user_data/strategies/IntradayTrendRegime.py` is an original,
+deterministic trend-pullback strategy:
+- EMA(20)/EMA(50), RSI(14), ADX(14), ATR(14), and relative volume on 15m.
+- EMA(20)/EMA(50) and ADX regime confirmation on 1h.
+- Long and short entries only in the matching higher-timeframe trend.
+- Three-hour maximum holding time.
+- No DCA or position averaging.
+
+This is not an ML model and has not been validated as profitable. ML is not
+allowed to alter live parameters until it has separate training, walk-forward
+validation, drift monitoring, and hard bounded-parameter controls.
 
 ## Safety and limitations
 
-This repository contains a historical backtesting engine and a separate
-Bybit Demo Spot execution runtime. The Demo runtime defaults to BTC/USDT only,
-long-only, one open position, and a maximum 10 USDT entry notional. It uses
-exchange Demo endpoints and submits actual Demo orders; it is not a paper-trading
-simulator. New entries require exchange-attached stop-loss and take-profit
-parameters. If the exchange adapter cannot confirm that protection is supported,
-the entry is rejected. This does not make the system production-ready or imply
-that the strategy is profitable. Live trading is not enabled by this runtime.
+Freqtrade is used as an unmodified upstream container image; no Freqtrade
+source is copied into this repository. Freqtrade is GPL-3.0-only, so review
+its license before redistributing any combined runtime or image.
 
-The backtester remains a simulator: volume participation is only a bar-volume
-cap, not a real order-book queue or market-impact model. Open positions are
-marked to market at the final close and are not force-liquidated. Risk checks
-are a separately callable module in the backtesting path. Walk-forward utilities
-create chronological windows but do not train or optimize strategies automatically.
-Historical risk metrics are estimates, not guarantees.
+The Bybit Futures integration supports isolated margin and exchange-hosted
+stop-loss orders. Freqtrade sets the account to One-way Mode on startup and
+assumes a dedicated account with no manual trades. Never point it at a shared
+account. A 10 USDT stake may be below the venue's minimum contract size; such
+pairs must be skipped, never automatically upsized.
 
-Still missing are venue-aware market impact, funding/borrow, corporate actions,
-exchange calendars, margin, multi-currency conversion, external cash-flow
-adjusted returns, full walk-forward orchestration, multi-exchange execution,
-Futures/options execution, and durable key revocation.
+The existing Telegram webhook/controller is preserved and untouched.
+Freqtrade Telegram polling is disabled in this migration increment to avoid
+breaking an existing webhook. Telegram-to-Mac control remains a required
+integration gate.
 
-See `ARCHITECTURE.md`, `docs/RISK_ARCHITECTURE.md`, `TESTING.md`,
-`RUNBOOK.md`, and `docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions
-and acceptance gates. For the Mac Demo runtime, follow `RUNBOOK.md` and run
-`bash scripts/mac/run-demo.sh` after configuring the ignored local `.env`.
+The migration PR is still a draft. No Demo order has been submitted and no
+account settings or deployment have been changed. The old Spot Python modules
+remain in the repository as inactive legacy code; the Mac launcher no longer
+starts that Spot runtime in this branch.
+
+## Research and analytics
+
+The repository retains engine-neutral OHLCV contracts, historical research,
+risk analytics, and walk-forward utilities. They are not the active Futures
+execution engine. Historical results are estimates, not guarantees.
 
 ## Development
 
