@@ -93,13 +93,16 @@ class DemoOrderLifecycle:
             or f"external:{snapshot.venue_order_id}"
         )
         status = snapshot.status
-        if (
-            existing is not None
-            and existing.client_order_id.startswith("external:")
-            and existing.status == "external_fills_only"
-            and fallback_client_id is None
-        ):
-            status = "external_fills_only"
+        quantity = snapshot.amount
+        filled_quantity = snapshot.filled
+        average_price = snapshot.average_price
+        if existing is not None and existing.status == "external_fills_only":
+            if fallback_client_id is None:
+                status = "external_fills_only"
+            quantity = max(existing.quantity, quantity)
+            filled_quantity = max(existing.filled_quantity, filled_quantity)
+            if existing.average_price is not None and existing.filled_quantity >= snapshot.filled:
+                average_price = existing.average_price
         record = OrderRecord(
             id=existing.id if existing is not None else str(uuid4()),
             venue=self._venue,
@@ -109,9 +112,9 @@ class DemoOrderLifecycle:
             side=snapshot.side,
             order_type=snapshot.order_type,
             status=status,
-            quantity=snapshot.amount,
-            filled_quantity=snapshot.filled,
-            average_price=snapshot.average_price,
+            quantity=quantity,
+            filled_quantity=filled_quantity,
+            average_price=average_price,
             updated_at=datetime.now(timezone.utc),
         )
         return self._store.upsert_order(record)
