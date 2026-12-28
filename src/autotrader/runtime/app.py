@@ -6,7 +6,6 @@ held until the exchange adapter can prove complete restart reconciliation.
 from __future__ import annotations
 
 import asyncio
-import json
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import secrets
