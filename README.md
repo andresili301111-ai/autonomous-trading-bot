@@ -14,6 +14,9 @@ from optional external engines and broker gateways.
 - Configurable proportional fees and slippage, cash checks, FIFO lot accounting.
 - Optional deterministic volume-participation cap with remainder carried forward
   as partial simulated fills; unfilled end-of-run intents are returned explicitly.
+- Bybit Demo Spot runtime with a deterministic EMA20/EMA50 + RSI14 + ATR14 strategy,
+  an independent fail-closed portfolio risk policy, Neon persistence, B2 market-universe
+  snapshots, order reconciliation, and exchange-attached TP/SL where the venue confirms support.
 - Breakeven classification, average win/loss, expectancy, break-even win rate,
   payoff ratio, and profit factor.
 - Explicit-input pre-trade notional, daily-loss, drawdown, and open-position
@@ -68,7 +71,8 @@ integration, and durable key revocation.
 
 See `ARCHITECTURE.md`, `docs/RISK_ARCHITECTURE.md`, `TESTING.md`,
 `RUNBOOK.md`, and `docs/PERFORMANCE_AND_RISK_FORMULAS.md` for assumptions
-and acceptance gates.
+and acceptance gates. For the Mac Demo runtime, follow `RUNBOOK.md` and run
+`bash scripts/mac/run-demo.sh` after configuring the ignored local `.env`.
 
 ## Development
 
