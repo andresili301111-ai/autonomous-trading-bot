@@ -224,6 +224,14 @@ class DemoOrderLifecycle:
             limit=10_000,
             event_type=EventType.ORDER_PROTECTION_DISCOVERED.value,
         )
+        for event in discovered:
+            payload = event.payload or {}
+            if (
+                payload.get("proposal_id") == proposal_id
+                and payload.get("role") == role
+                and payload.get("venue_order_id") != snapshot.venue_order_id
+            ):
+                return None
         already_recorded = any(
             (event.payload or {}).get("venue_order_id") == snapshot.venue_order_id
             for event in discovered
