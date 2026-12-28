@@ -97,22 +97,20 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         instrument_id="BTC/USDT",
     ))
     protection_orders = []
-    for role, child_id in (("stop_loss", "sl-1"), ("take_profit", "tp-1")):
-        client_id = f"protection:{proposal_id}:{role}"
-        store.upsert_order(OrderRecord(
-            id=str(uuid4()),
-            venue="bybit",
-            venue_order_id=child_id,
-            client_order_id=client_id,
-            instrument_id="BTC/USDT",
-            side="sell",
-            order_type="market",
-            status="open",
-            quantity=Decimal("0.01"),
-            filled_quantity=Decimal(0),
-            updated_at=now,
-        ))
-        protection_orders.append(SimpleNamespace(venue_order_id=child_id))
+    store.upsert_order(OrderRecord(
+        id=str(uuid4()),
+        venue="bybit",
+        venue_order_id="oco-1",
+        client_order_id=f"protection:{proposal_id}:oco",
+        instrument_id="BTC/USDT",
+        side="sell",
+        order_type="market",
+        status="open",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal(0),
+        updated_at=now,
+    ))
+    protection_orders.append(SimpleNamespace(venue_order_id="oco-1"))
     safe, reason = verify_spot_recovery(
         {
             "complete": True,
