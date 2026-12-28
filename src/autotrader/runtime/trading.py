@@ -209,7 +209,9 @@ async def run_demo_trading_cycle(
         if volume is None and ticker.get("baseVolume") is not None and ticker.get("last") is not None:
             volume = _decimal(ticker["baseVolume"], "baseVolume") * _decimal(ticker["last"], "last")
         if volume is not None:
-            ranked.append((_decimal(volume, "quoteVolume"), symbol))
+            quote_volume = _decimal(volume, "quoteVolume")
+            if quote_volume > ZERO:
+                ranked.append((quote_volume, symbol))
     ranked.sort(key=lambda item: (-item[0], item[1]))
     if isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or not 1 <= max_symbols <= 25:
         raise ValueError("max_symbols must be between 1 and 25")
@@ -229,7 +231,9 @@ async def run_demo_trading_cycle(
             if isinstance(base, str) and base and isinstance(symbol, str):
                 ticker = tickers.get(symbol)
                 if ticker and ticker.get("last") is not None:
-                    asset_prices[base] = _decimal(ticker["last"], f"{symbol}.last")
+                    asset_price = _decimal(ticker["last"], f"{symbol}.last")
+                    if asset_price > ZERO:
+                        asset_prices[base] = asset_price
 
     totals, available_quote, equity, gross_exposure, open_positions = _portfolio_values(
         balance, asset_prices
@@ -288,6 +292,8 @@ async def run_demo_trading_cycle(
         if not isinstance(base, str) or not base:
             continue
         position_quantity = _decimal(totals.get(base, ZERO), f"{base}.total")
+        if position_quantity <= DUST:
+            position_quantity = ZERO
         current_exposure = position_quantity * price
         snapshot = AccountRiskSnapshot(
             instrument_id=symbol,
