@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, Index, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Index, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON, TypeDecorator
 
@@ -117,3 +117,18 @@ class PositionRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     __table_args__ = (UniqueConstraint("venue", "account_id", "instrument_id", "side",
                           name="uq_position_account_instrument_side"),)
+
+
+class EngineRuntimeState(Base):
+    """Single durable runtime/recovery status row; never stores exchange credentials."""
+    __tablename__ = "engine_runtime_state"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="demo")
+    state: Mapped[str] = mapped_column(String(40), nullable=False)
+    trading_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    recovery_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    report: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    last_error_code: Mapped[str | None] = mapped_column(String(100))
+    last_startup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
