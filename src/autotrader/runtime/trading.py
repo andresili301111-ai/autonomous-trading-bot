@@ -275,8 +275,8 @@ async def run_demo_trading_cycle(
     policy = PortfolioRiskPolicy(
         PortfolioRiskLimits(
             max_order_notional=max_order_notional,
-            max_position_notional=max_order_notional * Decimal("2"),
-            max_total_exposure=max_order_notional * Decimal("2"),
+            max_position_notional=max_order_notional * Decimal(2),
+            max_total_exposure=max_order_notional * Decimal(2),
             max_open_positions=1,
             max_account_state_age_seconds=30,
         ),
