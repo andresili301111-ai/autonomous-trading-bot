@@ -153,13 +153,13 @@ async def test_demo_cycle_runs_strategy_risk_gate_and_submits_protected_demo_ord
     )
 
     assert len(lifecycle.submitted) == 1
-    proposal = lifecycle.submitted[0].proposal
-    assert proposal.instrument_id == "BTC/USDT"
-    assert proposal.side.value == "buy"
-    assert proposal.stop_loss_price is not None
-    assert proposal.take_profit_price is not None
-    assert proposal.order_type == "limit"
-    assert proposal.time_in_force == "IOC"
+    authorization = lifecycle.submitted[0]
+    assert authorization.instrument_id == "BTC/USDT"
+    assert authorization.side.value == "buy"
+    assert authorization.stop_loss_price is not None
+    assert authorization.take_profit_price is not None
+    assert authorization.order_type == "limit"
+    assert authorization.time_in_force == "IOC"
     assert lifecycle.refreshed == [("bybit-demo-order-1", "BTC/USDT")]
     assert result["outcomes"][0]["approved"] is True
     assert result["outcomes"][0]["venue_order_id"] == "bybit-demo-order-1"
