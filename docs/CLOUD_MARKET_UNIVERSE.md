@@ -17,17 +17,22 @@ Kraken Futures. Spot and derivative market families are queried separately
 where CCXT requires a market-specific default type.
 
 A venue group that fails is marked `unavailable`; its error code is recorded
-without exposing request details. The workflow publishes a snapshot only if
-at least two distinct venues complete successfully. The Mac must consume only
-groups whose status is `complete`; it must not treat an unavailable group as
-an empty market list. This is important because some hosted runner networks
-may be blocked by an exchange's public API. If fewer than two venues succeed,
-the workflow fails and B2 retains the previous successful snapshot.
+without exposing request details. The workflow retries transient rate-limit
+and transport errors with bounded exponential backoff. The scan publishes a
+snapshot only if at least two distinct venues complete successfully. The Mac
+must consume only groups whose status is `complete`; it must not treat an
+unavailable group as an empty market list. This is important because some
+hosted runner networks may be blocked by an exchange's public API. If fewer
+than two venues succeed, the workflow fails and B2 retains the previous
+successful snapshot.
 
 The existing `MarketUniverseScanner` supplies common metadata, 24-hour
 volume, bid/ask, spread, and venue precision fields. No order-book depth
 requests are made, because scanning depth for every pair would create
 unnecessary API load and rate-limit pressure.
+
+After each upload, the job reads the object back from B2 and compares the
+bytes and snapshot freshness before reporting success.
 
 ## Mac consumption
 
@@ -44,10 +49,10 @@ snapshot is rejected. The trading engine must continue to apply its own
 current-price checks and independent Risk Manager checks; this snapshot is
 only a candidate-universe cache, never an order instruction.
 
-This PR provides the cloud producer and safe Mac downloader. It does not wire
-the snapshot into strategy execution: the current Mac runtime has no active
-strategy supervisor or autonomous order-placement path. That integration must
-be done together with the verified strategy runtime, not by bypassing risk.
+This cloud producer and safe Mac downloader do not wire the snapshot into
+strategy execution: the current Mac runtime has no active strategy supervisor
+or autonomous order-placement path. That integration must be done together
+with the verified strategy runtime, not by bypassing risk.
 
 ## Scheduling and cost
 
