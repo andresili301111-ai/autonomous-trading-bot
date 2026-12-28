@@ -188,8 +188,8 @@ async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
         exchange=exchange,
     )
     authorization = make_authorization(
-        stop_loss_price=Decimal("98"),
-        take_profit_price=Decimal("106"),
+        stop_loss_price=Decimal(98),
+        take_profit_price=Decimal(106),
     )
     await CCXTDemoExecutionAdapter(market).submit(authorization)
     params = exchange.created[0][5]
