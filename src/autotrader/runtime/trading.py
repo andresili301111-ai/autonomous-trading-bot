@@ -160,6 +160,7 @@ async def run_demo_trading_cycle(
     risk_anchors: dict[str, str],
     max_symbols: int = 10,
     persist_progress: Callable[[dict[str, int]], None] | None = None,
+    persist_risk_anchors: Callable[[dict[str, str]], None] | None = None,
 ) -> dict[str, Any]:
     """Evaluate the most liquid Bybit USDT Spot pairs and submit at most one order per cycle."""
     markets = await exchange.load_markets()
@@ -234,6 +235,8 @@ async def run_demo_trading_cycle(
         "daily_start_equity": str(day_start),
         "peak_equity": str(peak_equity),
     }
+    if persist_risk_anchors is not None:
+        persist_risk_anchors(dict(next_anchors))
 
     strategy = EmaRsiAtrSpotStrategy()
     policy = PortfolioRiskPolicy(
