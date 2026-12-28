@@ -159,18 +159,21 @@ class EmaRsiAtrSpotStrategy:
         if not indicators.crossed_up or not Decimal(50) <= indicators.rsi <= Decimal(70):
             return ()
 
-        stop_loss = price - Decimal("1.5") * indicators.atr
-        take_profit = price + Decimal(3) * indicators.atr
+        entry_price = _d(market_snapshot.get("ask"), "ask")
+        if entry_price <= ZERO:
+            return ()
+        stop_loss = entry_price - Decimal("1.5") * indicators.atr
+        take_profit = entry_price + Decimal(3) * indicators.atr
         if stop_loss <= ZERO:
             return ()
         equity = _d(market_snapshot.get("equity"), "equity")
         available_quote = _d(market_snapshot.get("available_quote"), "available_quote")
         if equity <= ZERO or available_quote <= ZERO:
             return ()
-        risk_quantity = equity * Decimal("0.01") / (price - stop_loss)
-        order_cap_quantity = Decimal(100) / price
-        equity_cap_quantity = equity * Decimal("0.20") / price
-        cash_cap_quantity = available_quote / price
+        risk_quantity = equity * Decimal("0.01") / (entry_price - stop_loss)
+        order_cap_quantity = Decimal(100) / entry_price
+        equity_cap_quantity = equity * Decimal("0.20") / entry_price
+        cash_cap_quantity = available_quote / entry_price
         quantity = min(
             risk_quantity,
             order_cap_quantity,
@@ -192,4 +195,7 @@ class EmaRsiAtrSpotStrategy:
             ),
             stop_loss_price=stop_loss,
             take_profit_price=take_profit,
+            order_type="limit",
+            limit_price=entry_price,
+            time_in_force="IOC",
         ),)
