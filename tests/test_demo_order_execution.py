@@ -95,6 +95,7 @@ class FakeExchange:
         return await self.fetch_order(order_id, symbol, params)
 
     async def fetch_order(self, order_id, symbol, params=None):
+        self.fetch_order_params.append(params)
         return {
             "id": order_id, "clientOrderId": "client-demo-id",
             "symbol": symbol, "side": "buy", "type": "market",
@@ -313,6 +314,22 @@ async def test_bybit_spot_adapter_includes_separate_tpsl_orders_in_recovery():
     }]
     orders = await adapter.fetch_open_orders("BTC/USDT")
     assert {order["id"] for order in orders} == {"tpsl-1", "oco-1"}
+
+
+@pytest.mark.asyncio
+async def test_bybit_spot_order_lookup_acknowledges_unified_account_limit():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    adapter = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    snapshot = await CCXTDemoExecutionAdapter(adapter).fetch_order(
+        "demo-order-1",
+        "BTC/USDT",
+    )
+    assert snapshot.venue_order_id == "demo-order-1"
+    assert exchange.fetch_order_params == [{"acknowledged": True}]
 
 
 @pytest.mark.asyncio
