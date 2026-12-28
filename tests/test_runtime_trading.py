@@ -98,8 +98,6 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         {
             "complete": True,
             "history_complete": True,
-            "complete": True,
-            "history_complete": True,
             "balances": {"USDT": "500", "BTC": "0.01"},
             "open_orders": tuple(protection_orders),
         },
@@ -183,6 +181,8 @@ def test_recovery_holds_when_either_exchange_side_protection_order_is_missing(tm
     ))
     safe, reason = verify_spot_recovery(
         {
+            "complete": True,
+            "history_complete": True,
             "balances": {"USDT": "500", "BTC": "0.01"},
             "open_orders": (SimpleNamespace(venue_order_id="sl-1"),),
         },
@@ -212,7 +212,7 @@ def test_recovery_blocks_unknown_order_outcomes(tmp_path):
         updated_at=datetime.now(timezone.utc),
     ))
     safe, reason = verify_spot_recovery(
-        {"balances": {"USDT": "1000", "BTC": "0"}, "open_orders": ()},
+        {"complete": True, "history_complete": True, "balances": {"USDT": "1000", "BTC": "0"}, "open_orders": ()},
         store=store,
         venue="bybit",
         markets=_market(),
@@ -286,7 +286,7 @@ def test_recovery_blocks_non_bot_owned_open_spot_inventory(tmp_path):
         occurred_at=now,
     ))
     safe, reason = verify_spot_recovery(
-        {"balances": {"USDT": "500", "BTC": "0.01"}, "open_orders": ()},
+        {"complete": True, "history_complete": True, "balances": {"USDT": "500", "BTC": "0.01"}, "open_orders": ()},
         store=store,
         venue="bybit",
         markets=_market(),
