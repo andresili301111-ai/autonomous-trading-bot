@@ -31,6 +31,7 @@ class B2ObjectStore:
         if client is None:
             try:
                 import boto3
+                from botocore.config import Config
             except ImportError as error:
                 raise RuntimeError("Install the server extra to use Backblaze B2") from error
             client = boto3.client(
@@ -39,6 +40,10 @@ class B2ObjectStore:
                 region_name=region,
                 aws_access_key_id=key_id,
                 aws_secret_access_key=application_key,
+                config=Config(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path"},
+                ),
             )
         self._client = client
 
