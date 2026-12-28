@@ -1,6 +1,13 @@
 name: Cloud Market Universe Refresh
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/refresh_market_universe.py"
+      - "src/autotrader/market_universe.py"
+      - "src/autotrader/market_universe_snapshot.py"
+      - ".github/workflows/market-universe-refresh.yml"
   workflow_dispatch:
   schedule:
     - cron: "*/30 * * * *"
