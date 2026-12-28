@@ -17,8 +17,12 @@ fi
 # Validate Demo-only settings and load .env without printing credentials.
 "$PYTHON" -c 'import os; from autotrader.runtime.settings import RuntimeSettings; RuntimeSettings.from_env(); assert os.environ.get("MIGRATION_DATABASE_URL"), "MIGRATION_DATABASE_URL is required"'
 
+# Refuse startup if the cloud-produced market snapshot is missing, stale, or unreadable.
 mkdir -p .local
 chmod 700 .local
+echo "Downloading and validating the latest market universe from Backblaze B2..."
+"$PYTHON" scripts/download_market_universe.py
+chmod 600 .local/market-universe/latest.json
 PID_FILE=".local/runtime.pid"
 LOG_FILE=".local/runtime.log"
 PORT="${ENGINE_PORT:-8000}"
