@@ -42,7 +42,7 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         id=order_id,
         venue="bybit",
         venue_order_id="venue-1",
-        client_order_id="client-1",
+        client_order_id=uuid4().hex,
         instrument_id="BTC/USDT",
         side="buy",
         order_type="market",
