@@ -9,17 +9,24 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 import ccxt.async_support as ccxt
+from ccxt.base.errors import DDoSProtection, ExchangeNotAvailable, RateLimitExceeded
 
 from autotrader.market_universe import MarketUniverseScanner, UniverseFilters
-from autotrader.market_universe_snapshot import build_snapshot_document
+from autotrader.market_universe_snapshot import (
+    build_snapshot_document,
+    validate_snapshot_document,
+)
 from autotrader.storage.b2 import B2ObjectStore
 
 
 _LOGGER = logging.getLogger(__name__)
+T = TypeVar("T")
+RETRYABLE_EXCHANGE_ERRORS = (DDoSProtection, ExchangeNotAvailable, RateLimitExceeded)
 
 # Each client is configured for one CCXT market family so ticker requests are
 # not accidentally routed to Spot only.
@@ -34,6 +41,35 @@ EXCHANGE_GROUPS = (
     ("krakenfutures:derivatives", "krakenfutures", "future", ("swap", "future")),
 )
 OBJECT_KEY = "market-universe/latest.json"
+
+
+async def _retry_async(
+    operation: Callable[[], Awaitable[T]],
+    *,
+    retryable_errors: tuple[type[BaseException], ...] = RETRYABLE_EXCHANGE_ERRORS,
+    attempts: int = 3,
+    base_delay_seconds: float = 5.0,
+) -> T:
+    """Retry transient exchange transport/rate-limit failures with bounded backoff."""
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
+        raise ValueError("attempts must be a positive integer")
+    if base_delay_seconds <= 0:
+        raise ValueError("base_delay_seconds must be positive")
+
+    for attempt in range(attempts):
+        try:
+            return await operation()
+        except retryable_errors as error:
+            if attempt + 1 == attempts:
+                raise
+            delay = base_delay_seconds * (2**attempt)
+            _LOGGER.warning(
+                "transient exchange failure (%s); retrying in %s seconds",
+                type(error).__name__,
+                delay,
+            )
+            await asyncio.sleep(delay)
+    raise RuntimeError("unreachable retry state")
 
 
 async def collect_groups() -> dict[str, dict[str, Any]]:
@@ -52,12 +88,13 @@ async def collect_groups() -> dict[str, dict[str, Any]]:
 
         exchange = exchange_type({
             "enableRateLimit": True,
+            "rateLimit": 1000,
             "timeout": 15000,
             "options": {"defaultType": default_type},
         })
         market_count = 0
         try:
-            markets = await exchange.load_markets()
+            markets = await _retry_async(exchange.load_markets)
             eligible = [
                 market for market in markets.values()
                 if market.get("active") is True
@@ -74,12 +111,13 @@ async def collect_groups() -> dict[str, dict[str, Any]]:
                 continue
 
             scanner = MarketUniverseScanner(exchange, exchange_id=group_name)
-            candidates = await scanner.scan(UniverseFilters(
+            filters = UniverseFilters(
                 market_types=market_types,
                 active_only=True,
                 min_quote_volume=Decimal(0),
                 require_bid_ask=False,
-            ))
+            )
+            candidates = await _retry_async(lambda: scanner.scan(filters))
             if not candidates:
                 raise RuntimeError("no ticker-backed candidates returned")
             results[group_name] = {
@@ -123,10 +161,18 @@ async def main() -> None:
     body = json.dumps(document, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     store = B2ObjectStore.from_env()
     store.put_bytes(OBJECT_KEY, body, content_type="application/json")
+
+    # Read-after-write verification prevents a successful PUT response from
+    # being mistaken for a usable Mac-side snapshot.
+    stored = store.get_bytes(OBJECT_KEY)
+    if stored != body:
+        raise RuntimeError("Backblaze B2 market-universe read-back did not match uploaded bytes")
+    validate_snapshot_document(json.loads(stored))
+
     complete = sum(group["status"] == "complete" for group in groups.values())
     print(
-        f"Published {document['total_candidates']} candidates from "
-        f"{complete}/{len(groups)} exchange groups to {OBJECT_KEY}"
+        f"Published and verified {document['total_candidates']} candidates from "
+        f"{complete}/{len(groups)} exchange groups at {OBJECT_KEY}"
     )
 
 
