@@ -1,15 +1,11 @@
-"""Authenticated FastAPI host for automatic Demo recovery and health monitoring.
-
-This service deliberately exposes no order-placement endpoint. Trading remains
-held until the exchange adapter can prove complete restart reconciliation.
-"""
+"""Authenticated FastAPI runtime for autonomous Bybit Demo Spot trading."""
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
-import secrets
 import os
+import secrets
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
@@ -17,18 +13,16 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from autotrader.engine.signals import AccountMode
+from autotrader.exchanges import BybitSpotDemoAdapter, DemoCredentials
 from autotrader.execution.ccxt_demo import CCXTDemoExecutionAdapter
 from autotrader.execution.coordinator import ExecutionCoordinator
 from autotrader.execution.lifecycle import DemoOrderLifecycle
 from autotrader.persistence.models import EngineRuntimeState
 from autotrader.persistence.store import SqlAlchemyEventStore
-from autotrader.runtime.recovery import (
-    BybitDemoReadAdapter,
-    recovery_is_safe,
-    summarize_recovery_report,
-)
-from autotrader.runtime.settings import RuntimeSettings
 from autotrader.runtime.market_universe import load_market_universe_snapshot
+from autotrader.runtime.settings import RuntimeSettings
+from autotrader.runtime.trading import run_demo_trading_cycle, verify_spot_recovery
 from autotrader.storage.b2 import B2ObjectStore
 
 
@@ -52,10 +46,16 @@ class RuntimeRepository:
             row = session.get(EngineRuntimeState, "primary")
             if row is None:
                 session.add(EngineRuntimeState(
-                    id="primary", mode="demo", state=state, trading_enabled=trading_enabled,
-                    recovery_complete=recovery_complete, report=report or {},
-                    last_error_code=error_code, last_startup_at=now,
-                    last_reconciled_at=now if report is not None else None, updated_at=now,
+                    id="primary",
+                    mode="demo",
+                    state=state,
+                    trading_enabled=trading_enabled,
+                    recovery_complete=recovery_complete,
+                    report=report or {},
+                    last_error_code=error_code,
+                    last_startup_at=now,
+                    last_reconciled_at=now if report is not None else None,
+                    updated_at=now,
                 ))
             else:
                 row.mode = "demo"
@@ -69,7 +69,8 @@ class RuntimeRepository:
                 row.last_error_code = error_code
                 if startup:
                     row.last_startup_at = now
-                row.last_reconciled_at = now if report is not None else row.last_reconciled_at
+                if report is not None:
+                    row.last_reconciled_at = now
                 row.updated_at = now
 
     def save_metadata(self, key: str, value: Any) -> None:
@@ -82,12 +83,6 @@ class RuntimeRepository:
             report[key] = value
             row.report = report
             row.updated_at = datetime.now(timezone.utc)
-
-    def read_metadata(self, key: str, default: Any = None) -> Any:
-        snapshot = self.read()
-        if not snapshot:
-            return default
-        return (snapshot.get("report") or {}).get(key, default)
 
     def read(self) -> dict[str, Any] | None:
         with Session(self._engine) as session:
@@ -106,14 +101,21 @@ class RuntimeRepository:
                 "updated_at": row.updated_at.isoformat() if row.updated_at else None,
             }
 
+    def read_metadata(self, key: str, default: Any = None) -> Any:
+        snapshot = self.read()
+        if not snapshot:
+            return default
+        return (snapshot.get("report") or {}).get(key, default)
 
-async def _create_bybit_demo_exchange(settings: RuntimeSettings):
+
+async def _create_bybit_demo_runtime(settings: RuntimeSettings, event_store: SqlAlchemyEventStore):
     if not settings.bybit_demo_api_key or not settings.bybit_demo_api_secret:
         raise RuntimeError("Bybit Demo credentials are not configured")
     try:
         import ccxt.async_support as ccxt
     except ImportError as error:
         raise RuntimeError("CCXT async support is required; install the server extra") from error
+
     exchange = ccxt.bybit({
         "apiKey": settings.bybit_demo_api_key,
         "secret": settings.bybit_demo_api_secret,
@@ -121,12 +123,23 @@ async def _create_bybit_demo_exchange(settings: RuntimeSettings):
         "options": {"defaultType": "spot"},
     })
     try:
-        # This must be the first exchange configuration/API call. No live-mode path exists.
-        exchange.enable_demo_trading(True)
+        credentials = DemoCredentials(
+            api_key=settings.bybit_demo_api_key,
+            secret=settings.bybit_demo_api_secret,
+        )
+        # The adapter's constructor applies CCXT's Demo switch before any API request.
+        market_adapter = BybitSpotDemoAdapter(credentials=credentials, exchange=exchange)
+        execution_adapter = CCXTDemoExecutionAdapter(market_adapter)
+        lifecycle = DemoOrderLifecycle(
+            ExecutionCoordinator(execution_adapter),
+            event_store,
+            venue="bybit",
+            account_id="bybit-demo",
+        )
+        return exchange, market_adapter, execution_adapter, lifecycle
     except Exception:
         await exchange.close()
         raise
-    return exchange
 
 
 def _refresh_market_universe(app: FastAPI) -> dict[str, Any]:
@@ -142,7 +155,10 @@ def _refresh_market_universe(app: FastAPI) -> dict[str, Any]:
         "total_candidates": document["total_candidates"],
         "complete_exchange_groups": sum(
             1 for group in document["groups"].values()
-            if group.get("status") == "complete"
+            if isinstance(group, dict) and group.get("status") == "complete"
+        ),
+        "bybit_spot_candidates": len(
+            (document["groups"].get("bybit:spot") or {}).get("candidates", [])
         ),
     }
     app.state.market_universe_summary = summary
@@ -152,55 +168,99 @@ def _refresh_market_universe(app: FastAPI) -> dict[str, Any]:
 async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
     settings: RuntimeSettings = app.state.settings
     repository: RuntimeRepository = app.state.repository
-    if not settings.bybit_demo_api_key:
+    if not settings.bybit_demo_api_key or not settings.bybit_demo_api_secret:
         repository.save(
             state="WAITING_FOR_DEMO_CREDENTIALS",
             recovery_complete=False,
             startup=startup,
+            trading_enabled=False,
         )
         app.state.engine_state = "WAITING_FOR_DEMO_CREDENTIALS"
         return
+
     app.state.engine_state = "RECOVERING"
-    repository.save(state="RECOVERING", recovery_complete=False, startup=startup)
-    exchange = None
+    repository.save(
+        state="RECOVERING",
+        recovery_complete=False,
+        startup=startup,
+        trading_enabled=False,
+    )
     try:
-        exchange = await _create_bybit_demo_exchange(settings)
-        adapter = BybitDemoReadAdapter(exchange)
-        execution = CCXTDemoExecutionAdapter(adapter)
+        if app.state.market_adapter is None:
+            (
+                app.state.exchange,
+                app.state.market_adapter,
+                app.state.execution_adapter,
+                app.state.lifecycle,
+            ) = await _create_bybit_demo_runtime(settings, app.state.event_store)
+
+        exchange = app.state.exchange
+        market_adapter = app.state.market_adapter
+        lifecycle = app.state.lifecycle
         store: SqlAlchemyEventStore = app.state.event_store
-        lifecycle = DemoOrderLifecycle(
-            ExecutionCoordinator(execution), store, venue="bybit", account_id="bybit-demo"
-        )
+        markets = await exchange.load_markets()
+
+        # Persist venue fills first, then refresh every known order by its venue ID.
         report = dict(await lifecycle.reconcile())
-        local_orders = store.list_orders(venue="bybit", limit=1000)
-        checked_orders = 0
-        unresolved_orders = 0
+        local_orders = store.list_orders(venue="bybit", limit=10_000)
+        unresolved = 0
+        checked = 0
         for local_order in local_orders:
             if not local_order.venue_order_id:
                 if local_order.status not in {"rejected", "not_submitted"}:
-                    unresolved_orders += 1
+                    unresolved += 1
+                continue
+            if local_order.status == "external_fills_only":
                 continue
             try:
-                await lifecycle.refresh_order(local_order.venue_order_id, local_order.instrument_id)
-                checked_orders += 1
-            except Exception:  # noqa: BLE001 - any order lookup failure keeps recovery blocked.
-                unresolved_orders += 1
-        report["local_orders_checked"] = checked_orders
-        report["unresolved_local_orders"] = unresolved_orders
-        summary = summarize_recovery_report(report)
-        safe = recovery_is_safe(report)
+                await lifecycle.refresh_order(
+                    local_order.venue_order_id,
+                    local_order.instrument_id,
+                )
+                checked += 1
+            except Exception:
+                unresolved += 1
+
+        # Take a fresh balance/open-order snapshot after the order refreshes.
+        report = dict(await lifecycle.reconcile())
+        report["local_orders_checked"] = checked
+        report["unresolved_local_orders"] = unresolved
+        account_safe, reason = verify_spot_recovery(
+            report,
+            store=store,
+            venue="bybit",
+            markets=markets,
+        )
+        safe = account_safe and unresolved == 0
+        summary = {
+            "scope": "bybit_demo_spot",
+            "account_state_reconciled": safe,
+            "history_method": "durable local fills plus current balance reconciliation",
+            "open_orders": len(report.get("open_orders", ())),
+            "recent_fills": len(report.get("recent_fills", ())),
+            "local_orders_checked": checked,
+            "unresolved_local_orders": unresolved,
+            "reason": reason if account_safe else reason,
+        }
         state = "READY" if safe else "SAFETY_HOLD"
-        repository.save(state=state, recovery_complete=safe, report=summary)
-        app.state.engine_state = state
-    except Exception as error:  # noqa: BLE001 - all venue failures must fail closed.
+        enabled = safe and settings.demo_trading_enabled
         repository.save(
-            state="SAFETY_HOLD", recovery_complete=False, error_code=type(error).__name__
+            state=state,
+            recovery_complete=safe,
+            report=summary,
+            trading_enabled=enabled,
+        )
+        app.state.engine_state = state
+        app.state.recovery_complete = safe
+    except Exception as error:
+        repository.save(
+            state="SAFETY_HOLD",
+            recovery_complete=False,
+            error_code=type(error).__name__,
+            trading_enabled=False,
         )
         app.state.engine_state = "SAFETY_HOLD"
-    finally:
-        if exchange is not None:
-            with suppress(Exception):
-                await exchange.close()
+        app.state.recovery_complete = False
 
 
 async def _monitor_loop(app: FastAPI) -> None:
@@ -208,18 +268,72 @@ async def _monitor_loop(app: FastAPI) -> None:
         await asyncio.sleep(app.state.settings.monitor_interval_seconds)
         try:
             _refresh_market_universe(app)
-        except Exception as error:  # noqa: BLE001 - stale/missing cloud data blocks readiness.
+        except Exception as error:
             app.state.market_universe_snapshot = None
             app.state.market_universe_summary = None
             app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
+            app.state.recovery_complete = False
             app.state.repository.save(
                 state="WAITING_FOR_MARKET_UNIVERSE",
                 recovery_complete=False,
                 error_code=type(error).__name__,
+                trading_enabled=False,
             )
             continue
         async with app.state.recovery_lock:
             await _perform_recovery(app)
+
+
+async def _trading_loop(app: FastAPI) -> None:
+    settings: RuntimeSettings = app.state.settings
+    repository: RuntimeRepository = app.state.repository
+    while True:
+        await asyncio.sleep(settings.trading_poll_interval_seconds)
+        snapshot = repository.read()
+        if (
+            not settings.demo_trading_enabled
+            or app.state.engine_state != "READY"
+            or not app.state.recovery_complete
+            or not snapshot
+            or snapshot["trading_enabled"] is not True
+            or app.state.market_universe_snapshot is None
+            or app.state.lifecycle is None
+        ):
+            continue
+        try:
+            result = await run_demo_trading_cycle(
+                exchange=app.state.exchange,
+                market_adapter=app.state.market_adapter,
+                lifecycle=app.state.lifecycle,
+                store=app.state.event_store,
+                market_universe=app.state.market_universe_snapshot,
+                last_processed=app.state.last_processed_candles,
+                risk_anchors=app.state.risk_anchors,
+                max_symbols=settings.max_trading_symbols,
+            )
+            app.state.last_processed_candles = result["last_processed"]
+            app.state.risk_anchors = result["risk_anchors"]
+            repository.save_metadata(
+                "last_processed_candles",
+                app.state.last_processed_candles,
+            )
+            repository.save_metadata("risk_anchors", app.state.risk_anchors)
+            if result["outcomes"]:
+                repository.save_metadata("last_trading_cycle", {
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "outcomes": result["outcomes"],
+                    "selected_symbols": result["selected_symbols"],
+                })
+        except Exception as error:
+            # Unknown order outcome, stale data, API error or persistence failure stops new submissions.
+            app.state.engine_state = "SAFETY_HOLD"
+            app.state.recovery_complete = False
+            repository.save(
+                state="SAFETY_HOLD",
+                recovery_complete=False,
+                error_code=type(error).__name__,
+                trading_enabled=False,
+            )
 
 
 def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
@@ -237,9 +351,8 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
         )
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-        # Render runs Alembic before Uvicorn; create_all is not a migration strategy.
+
         app.state.settings = settings
-        # The Mac consumes the cloud-produced market universe; no local exchange-wide scan.
         app.state.object_store = (
             B2ObjectStore.from_env()
             if any(os.environ.get(name) for name in (
@@ -247,32 +360,50 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
             ))
             else None
         )
-        app.state.market_universe_snapshot = None
-        app.state.market_universe_summary = None
         app.state.db_engine = engine
         app.state.repository = RuntimeRepository(engine)
         app.state.event_store = SqlAlchemyEventStore(settings.database_url, engine=engine)
         app.state.engine_state = "STARTING"
+        app.state.recovery_complete = False
         app.state.recovery_lock = asyncio.Lock()
+        app.state.market_universe_snapshot = None
+        app.state.market_universe_summary = None
+        app.state.exchange = None
+        app.state.market_adapter = None
+        app.state.execution_adapter = None
+        app.state.lifecycle = None
+        app.state.last_processed_candles = dict(
+            app.state.repository.read_metadata("last_processed_candles", {}) or {}
+        )
+        app.state.risk_anchors = dict(
+            app.state.repository.read_metadata("risk_anchors", {}) or {}
+        )
+
         try:
             _refresh_market_universe(app)
-        except Exception as error:  # noqa: BLE001 - no fresh cloud universe means no readiness.
+        except Exception as error:
             app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
             app.state.repository.save(
                 state="WAITING_FOR_MARKET_UNIVERSE",
                 recovery_complete=False,
                 error_code=type(error).__name__,
                 startup=True,
+                trading_enabled=False,
             )
         else:
             await _perform_recovery(app, startup=True)
+
         monitor = asyncio.create_task(_monitor_loop(app), name="demo-recovery-monitor")
+        trader = asyncio.create_task(_trading_loop(app), name="bybit-demo-spot-trader")
         try:
             yield
         finally:
-            monitor.cancel()
-            with suppress(asyncio.CancelledError):
-                await monitor
+            for task in (trader, monitor):
+                task.cancel()
+            await asyncio.gather(trader, monitor, return_exceptions=True)
+            if app.state.market_adapter is not None:
+                with suppress(Exception):
+                    await app.state.market_adapter.close()
             engine.dispose()
 
     app = FastAPI(title="Trading Engine Runtime", version="1.0.0", lifespan=lifespan)
@@ -294,7 +425,11 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
                 connection.execute(text("SELECT 1"))
         except SQLAlchemyError:
             return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
-        return {"status": "ok", "engine_state": request.app.state.engine_state}
+        return {
+            "status": "ok",
+            "engine_state": request.app.state.engine_state,
+            "recovery_complete": request.app.state.recovery_complete,
+        }
 
     @app.get("/readyz")
     async def readyz(request: Request):
@@ -311,8 +446,10 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
     @app.get("/v1/status", dependencies=[Depends(require_engine_token)])
     async def engine_status(request: Request):
         snapshot = request.app.state.repository.read() or {
-            "mode": "demo", "state": request.app.state.engine_state,
-            "trading_enabled": False, "recovery_complete": False,
+            "mode": "demo",
+            "state": request.app.state.engine_state,
+            "trading_enabled": False,
+            "recovery_complete": False,
         }
         snapshot["market_universe"] = request.app.state.market_universe_summary
         return snapshot
