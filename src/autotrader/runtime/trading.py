@@ -294,6 +294,7 @@ async def run_demo_trading_cycle(
             "symbol": symbol,
             "candles": closed_candles,
             "mark_price": price,
+            "ask": ticker.get("ask"),
             "position_quantity": position_quantity,
             "equity": equity,
             "available_quote": available_quote,
