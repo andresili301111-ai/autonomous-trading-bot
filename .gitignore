@@ -17,6 +17,7 @@ build/
 *.egg-info/
 
 # Local databases and runtime artifacts
+.local/
 *.db
 *.sqlite
 *.sqlite3
