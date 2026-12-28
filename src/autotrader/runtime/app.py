@@ -194,7 +194,6 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
             ) = await _create_bybit_demo_runtime(settings, app.state.event_store)
 
         exchange = app.state.exchange
-        market_adapter = app.state.market_adapter
         lifecycle = app.state.lifecycle
         store: SqlAlchemyEventStore = app.state.event_store
         markets = await exchange.load_markets()
@@ -217,7 +216,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
                     local_order.instrument_id,
                 )
                 checked += 1
-            except Exception:
+            except Exception:  # noqa: BLE001 - any order lookup failure keeps recovery blocked.
                 unresolved += 1
 
         # Take a fresh balance/open-order snapshot after the order refreshes.
@@ -251,7 +250,7 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         )
         app.state.engine_state = state
         app.state.recovery_complete = safe
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any recovery error keeps the runtime fail-closed.
         repository.save(
             state="SAFETY_HOLD",
             recovery_complete=False,
@@ -267,7 +266,7 @@ async def _monitor_loop(app: FastAPI) -> None:
         await asyncio.sleep(app.state.settings.monitor_interval_seconds)
         try:
             _refresh_market_universe(app)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - stale cloud data disables trading.
             app.state.market_universe_snapshot = None
             app.state.market_universe_summary = None
             app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
@@ -327,7 +326,7 @@ async def _trading_loop(app: FastAPI) -> None:
                     "outcomes": result["outcomes"],
                     "selected_symbols": result["selected_symbols"],
                 })
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - trading/API/persistence errors halt submissions.
             # Unknown order outcome, stale data, API error or persistence failure stops new submissions.
             app.state.engine_state = "SAFETY_HOLD"
             app.state.recovery_complete = False
@@ -384,7 +383,7 @@ def create_app(settings_override: RuntimeSettings | None = None) -> FastAPI:
 
         try:
             _refresh_market_universe(app)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - invalid cloud snapshot disables readiness.
             app.state.engine_state = "WAITING_FOR_MARKET_UNIVERSE"
             app.state.repository.save(
                 state="WAITING_FOR_MARKET_UNIVERSE",
