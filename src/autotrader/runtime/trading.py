@@ -100,7 +100,7 @@ def verify_spot_recovery(
     known_protection_ids = {
         f"protection:{event.payload.get('proposal_id')}:{role}"
         for event in protection_requests
-        for role in ("stop_loss", "take_profit")
+        for role in ("stop_loss", "take_profit", "oco")
         if isinstance(event.payload.get("proposal_id"), str)
     }
 
@@ -153,7 +153,11 @@ def verify_spot_recovery(
             market = markets.get(local.instrument_id)
             base = market.get("base") if isinstance(market, Mapping) else None
             if isinstance(base, str):
-                active_protection_roles.setdefault(base, set()).add(role)
+                roles = active_protection_roles.setdefault(base, set())
+                if role == "oco":
+                    roles.update({"stop_loss", "take_profit"})
+                else:
+                    roles.add(role)
 
     balances = report["balances"]
     for asset, raw_amount in balances.items():
