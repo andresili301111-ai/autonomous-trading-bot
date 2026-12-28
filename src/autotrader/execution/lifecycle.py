@@ -15,6 +15,9 @@ from autotrader.persistence.models import FillRecord, OrderRecord, PositionRecor
 from autotrader.persistence.store import SqlAlchemyEventStore
 
 
+DUST = Decimal("0.00000001")
+
+
 def _decimal(value: object, field: str) -> Decimal:
     if isinstance(value, bool):
         raise TypeError(f"{field} must be a decimal value")
