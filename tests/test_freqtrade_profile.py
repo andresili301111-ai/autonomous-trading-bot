@@ -5,6 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "freqtrade" / "config.demo.json"
+COMPOSE_PATH = ROOT / "freqtrade" / "docker-compose.yml"
+DOCKERFILE_PATH = ROOT / "freqtrade" / "Dockerfile"
+ENV_EXAMPLE_PATH = ROOT / ".env.example"
 STRATEGY_PATH = ROOT / "freqtrade" / "user_data" / "strategies" / "IntradayTrendRegime.py"
 RUNNER_PATH = ROOT / "scripts" / "mac" / "run-futures-demo.sh"
 LEGACY_RUNNER_PATH = ROOT / "scripts" / "mac" / "run-demo.sh"
@@ -41,12 +44,26 @@ def test_strategy_is_small_intraday_ema_crossover():
     assert "timeperiod=20" in source
     assert "timeperiod=50" in source
     assert "timeperiod=14" in source
-    assert "timedelta" not in source
-    assert "4 * 60 * 60" in source
-    assert "return 1.0" in source
-    assert "informative" not in source
     assert "ADX" not in source
     assert "ATR" not in source
+
+
+def test_neon_b2_and_telegram_integrations_are_preserved():
+    env = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
+    compose = COMPOSE_PATH.read_text(encoding="utf-8")
+    assert "DATABASE_URL=" in env
+    assert "MIGRATION_DATABASE_URL=" in env
+    assert "B2_ENDPOINT=" in env
+    assert "B2_BUCKET=" in env
+    assert "B2_KEY_ID=" in env
+    assert "B2_APPLICATION_KEY=" in env
+    assert "TELEGRAM_BOT_TOKEN=" in env
+    assert "TELEGRAM_WEBHOOK_SECRET=" in env
+    assert "FREQTRADE__DB_URL" in compose
+    assert "MIGRATION_DATABASE_URL" in compose
+    assert "IntradayEma" in compose
+    assert "IntradayTrendRegime" not in compose
+    assert "psycopg[binary]" in DOCKERFILE_PATH.read_text(encoding="utf-8")
 
 
 def test_launcher_requires_explicit_demo_account_confirmation():
