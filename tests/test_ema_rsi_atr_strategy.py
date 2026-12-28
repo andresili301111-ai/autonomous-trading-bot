@@ -74,3 +74,49 @@ async def test_strategy_only_closes_existing_long_on_bearish_cross():
     assert result[0].side.value == "sell"
     assert result[0].proposed_quantity == Decimal("0.01")
     assert result[0].take_profit_price is None
+
+
+
+@pytest.mark.asyncio
+async def test_bullish_cross_creates_protected_ioc_limit_entry():
+    strategy = EmaRsiAtrSpotStrategy()
+    steps = [
+        "-0.1", "0.1", "0.2", "-0.1", "0.2", "0.2", "-0.1", "-0.1",
+        "-0.1", "0.2", "-0.05", "-0.05", "0.2", "0.2", "-0.1", "0.2",
+        "0.1", "-0.05", "-0.05", "-0.1", "-0.1", "0.1", "-0.1", "0.2",
+        "-0.05", "0.2", "-0.1", "-0.1", "-0.1", "-0.05", "-0.05", "0.2",
+        "-0.05", "-0.1", "-0.05", "-0.1", "-0.1", "0.2", "-0.05", "0.2",
+        "0.1", "0.2", "-0.05", "0.2", "0.2", "-0.05",
+    ]
+    closes = [Decimal(100) - Decimal(index) * Decimal("0.2") for index in range(15)]
+    for step in steps:
+        closes.append(closes[-1] + Decimal(step))
+    candles = [
+        [
+            index * 300000,
+            close,
+            close + Decimal(1),
+            close - Decimal(1),
+            close,
+            Decimal(10),
+        ]
+        for index, close in enumerate(closes)
+    ]
+    result = await strategy.propose({
+        "symbol": "BTC/USDT",
+        "candles": candles,
+        "mark_price": Decimal(100),
+        "ask": Decimal("100.1"),
+        "position_quantity": Decimal(0),
+        "equity": Decimal(1000),
+        "available_quote": Decimal(1000),
+    })
+    assert len(result) == 1
+    proposal = result[0]
+    assert proposal.side.value == "buy"
+    assert proposal.order_type == "limit"
+    assert proposal.time_in_force == "IOC"
+    assert proposal.limit_price == Decimal("100.1")
+    assert proposal.stop_loss_price is not None
+    assert proposal.take_profit_price is not None
+    assert proposal.take_profit_price > proposal.limit_price
