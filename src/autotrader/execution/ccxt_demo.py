@@ -434,17 +434,25 @@ class CCXTDemoExecutionAdapter:
         self._require_auth()
         try:
             result = await self.exchange.fetch_order(venue_order_id, instrument_id)
-        except Exception:
+        except Exception as primary_error:
             if (
                 getattr(self.market_adapter, "exchange_id", None) != "bybit"
                 or getattr(self.market_adapter, "market_type", None) != "spot"
             ):
                 raise
-            result = await self.exchange.fetch_order(
-                venue_order_id,
-                instrument_id,
-                {"orderFilter": "tpslOrder"},
-            )
+            last_error = primary_error
+            for order_filter in ("tpslOrder", "OcoOrder"):
+                try:
+                    result = await self.exchange.fetch_order(
+                        venue_order_id,
+                        instrument_id,
+                        {"orderFilter": order_filter},
+                    )
+                    break
+                except Exception as error:
+                    last_error = error
+            else:
+                raise last_error
         return DemoOrderSnapshot.from_ccxt(result)
 
     def _normalize_trade_rows(
