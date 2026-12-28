@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from autotrader.engine.event_bus import EventBus
+from autotrader.engine.events import EventType
 from autotrader.engine.pipeline import TradingPipeline
 from autotrader.engine.risk_gate import IndependentRiskGate
 from autotrader.persistence.store import SqlAlchemyEventStore
@@ -81,8 +82,30 @@ def verify_spot_recovery(
         return False, "venue balance snapshot is missing"
     orders = store.list_orders(venue=venue, limit=10_000)
     fills = store.list_fills(venue=venue, limit=10_000)
-    if len(orders) >= 10_000 or len(fills) >= 10_000:
-        return False, "local order or fill history exceeded the reconciliation safety limit"
+    protection_requests = store.read_after(
+        limit=10_000,
+        event_type=EventType.ORDER_PROTECTION_REQUESTED.value,
+    )
+    if (
+        len(orders) >= 10_000
+        or len(fills) >= 10_000
+        or len(protection_requests) >= 10_000
+    ):
+        return False, "local order, fill, or protection history exceeded the reconciliation safety limit"
+
+    known_protection_ids = {
+        f"protection:{event.payload.get('proposal_id')}:{role}"
+        for event in protection_requests
+        for role in ("stop_loss", "take_profit")
+        if isinstance(event.payload.get("proposal_id"), str)
+    }
+
+    def is_engine_order(client_order_id: str) -> bool:
+        try:
+            UUID(hex=client_order_id)
+            return True
+        except (ValueError, TypeError):
+            return client_order_id in known_protection_ids
 
     order_by_id = {row.id: row for row in orders}
     base_by_asset: dict[str, Mapping[str, Any]] = {}
@@ -106,25 +129,26 @@ def verify_spot_recovery(
             return False, f"fill base currency is unavailable for {fill.instrument_id}"
         signed = fill.quantity if order.side == "buy" else -fill.quantity
         expected[base] = expected.get(base, ZERO) + signed
-        try:
-            UUID(hex=order.client_order_id)
-        except (ValueError, TypeError):
+        if not is_engine_order(order.client_order_id):
             external_net[base] = external_net.get(base, ZERO) + signed
 
     for order in orders:
         if order.venue_order_id is None and order.status not in {"rejected", "not_submitted"}:
             return False, "an order submission has an unknown venue outcome"
+    active_protection_roles: dict[str, set[str]] = {}
     for venue_order in report.get("open_orders", ()):
         venue_order_id = getattr(venue_order, "venue_order_id", None)
         if not venue_order_id:
             return False, "an open venue order has no identifier"
         local = store.find_order(venue=venue, venue_order_id=venue_order_id)
-        if local is None:
+        if local is None or not is_engine_order(local.client_order_id):
             return False, "an open order is not owned by this trading engine"
-        try:
-            UUID(hex=local.client_order_id)
-        except (ValueError, TypeError):
-            return False, "an open order is not owned by this trading engine"
+        if local.client_order_id.startswith("protection:"):
+            _, _, role = local.client_order_id.split(":", 2)
+            market = markets.get(local.instrument_id)
+            base = market.get("base") if isinstance(market, Mapping) else None
+            if isinstance(base, str):
+                active_protection_roles.setdefault(base, set()).add(role)
 
     balances = report["balances"]
     for asset, raw_amount in balances.items():
@@ -150,7 +174,11 @@ def verify_spot_recovery(
         actual = _decimal(balances.get(asset, ZERO), f"balance.{asset}")
         if abs(actual - quantity) > max(DUST, abs(quantity) * Decimal("0.002")):
             return False, f"persisted fills do not reconcile with the exchange balance for {asset}"
-    return True, "Spot balances match durable order and fill history"
+        if quantity > DUST and actual > DUST:
+            roles = active_protection_roles.get(asset, set())
+            if not {"stop_loss", "take_profit"}.issubset(roles):
+                return False, f"active exchange-side TP/SL pair is not fully confirmed for {asset}"
+    return True, "Spot balances and exchange-side TP/SL orders match durable records"
 
 
 def _portfolio_values(
