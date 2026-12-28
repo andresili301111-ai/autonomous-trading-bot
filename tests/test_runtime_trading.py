@@ -24,7 +24,7 @@ def test_clean_demo_spot_account_can_bootstrap(tmp_path):
     store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'clean.db'}")
     store.initialize()
     safe, reason = verify_spot_recovery(
-        {"balances": {"USDT": "1000", "BTC": "0"}, "open_orders": ()},
+        {"complete": True, "history_complete": True, "balances": {"USDT": "1000", "BTC": "0"}, "open_orders": ()},
         store=store,
         venue="bybit",
         markets=_market(),
@@ -96,6 +96,10 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         protection_orders.append(SimpleNamespace(venue_order_id=child_id))
     safe, reason = verify_spot_recovery(
         {
+            "complete": True,
+            "history_complete": True,
+            "complete": True,
+            "history_complete": True,
             "balances": {"USDT": "500", "BTC": "0.01"},
             "open_orders": tuple(protection_orders),
         },
@@ -106,6 +110,8 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
     assert safe, reason
     safe, reason = verify_spot_recovery(
         {
+            "complete": True,
+            "history_complete": True,
             "balances": {"USDT": "500", "BTC": "0.02"},
             "open_orders": tuple(protection_orders),
         },
@@ -235,6 +241,8 @@ def test_recovery_blocks_unknown_open_orders(tmp_path):
     ))
     safe, reason = verify_spot_recovery(
         {
+            "complete": True,
+            "history_complete": True,
             "balances": {"USDT": "1000", "BTC": "0"},
             "open_orders": (SimpleNamespace(venue_order_id="external-order-1"),),
         },
