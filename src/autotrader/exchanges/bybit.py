@@ -13,6 +13,19 @@ class BybitSpotDemoAdapter(BybitDemoAdapter):
     def __init__(self, **kwargs):
         super().__init__(market_type="spot", **kwargs)
 
+    async def fetch_open_orders(self, symbol: str | None = None):
+        """Include Bybit's separate Spot TP/SL OCO orders in recovery snapshots."""
+        regular = await super().fetch_open_orders(symbol)
+        tpsl = await self.exchange.fetch_open_orders(
+            symbol,
+            None,
+            None,
+            {"orderFilter": "tpslOrder"},
+        )
+        by_id = {str(order.get("id")): dict(order) for order in regular}
+        by_id.update({str(order.get("id")): dict(order) for order in tpsl})
+        return tuple(by_id.values())
+
 
 class BybitDerivativesDemoAdapter(BybitDemoAdapter):
     def __init__(self, *, market_type: str = "swap", **kwargs):
