@@ -14,11 +14,17 @@ keys, does not submit orders, and cannot change trading state.
 
 The initial adapter matrix covers Bybit, Binance USD-M, OKX, Kraken Spot, and
 Kraken Futures. Spot and derivative market families are queried separately
-where CCXT requires a market-specific default type. An unavailable or failed
-configured adapter fails the run; a partial result is not uploaded. A market
-family with no active listings is recorded explicitly.
+where CCXT requires a market-specific default type.
 
-The existing `MarketUniverseScanner` supplies the common metadata, 24-hour
+A venue group that fails is marked `unavailable`; its error code is recorded
+without exposing request details. The workflow publishes a snapshot only if
+at least two distinct venues complete successfully. The Mac must consume only
+groups whose status is `complete`; it must not treat an unavailable group as
+an empty market list. This is important because some hosted runner networks
+may be blocked by an exchange's public API. If fewer than two venues succeed,
+the workflow fails and B2 retains the previous successful snapshot.
+
+The existing `MarketUniverseScanner` supplies common metadata, 24-hour
 volume, bid/ask, spread, and venue precision fields. No order-book depth
 requests are made, because scanning depth for every pair would create
 unnecessary API load and rate-limit pressure.
@@ -45,11 +51,11 @@ be done together with the verified strategy runtime, not by bypassing risk.
 
 ## Scheduling and cost
 
-The GitHub Actions workflow runs on a 30-minute schedule and can also be
-started manually. The repository must remain public for GitHub-hosted standard
-runner usage to remain free under GitHub's public-repository policy. The job
-uses existing B2 secrets and writes one small object, replacing the latest
-snapshot rather than accumulating hourly archives.
+The GitHub Actions workflow runs on a 30-minute schedule, after relevant main
+branch updates, and can also be started manually. The repository must remain
+public for GitHub-hosted standard runner usage to remain free under GitHub's
+public-repository policy. The job uses existing B2 secrets and writes one small
+object, replacing the latest snapshot rather than accumulating hourly archives.
 
 If the workflow fails, B2 retains the previous successful snapshot. The Mac
 downloader rejects snapshots older than the configured maximum age.
