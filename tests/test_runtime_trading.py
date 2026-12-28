@@ -324,7 +324,7 @@ def test_recovery_blocks_non_bot_owned_open_spot_inventory(tmp_path):
         markets=_market(),
     )
     assert not safe
-    assert "external orders" in reason
+    assert "unresolved external order" in reason
     store.close()
 
 
@@ -411,7 +411,7 @@ def test_recovery_still_rejects_unresolved_external_order(tmp_path):
         markets=_market(),
     )
     assert not safe
-    assert "unresolved external order" in reason
+    assert "unresolved order not owned" in reason
     store.close()
 
 
