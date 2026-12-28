@@ -1,0 +1,35 @@
+name: Hosted Runtime CI
+
+on:
+  push:
+    branches: [main, "integration/**", "feature/**", "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: sqlite:///./runtime-ci.db
+      ENGINE_API_TOKEN: ci-only-token-that-is-long-enough-123456789
+      TRADING_MODE: demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install runtime and test dependencies
+        run: python -m pip install -e ".[server,dev]"
+      - name: Apply database migrations
+        run: alembic upgrade head
+      - name: Verify runtime imports and schema
+        run: |
+          python -c "from autotrader.runtime.app import app; assert app.title == 'Trading Engine Runtime'"
+          python -c "from sqlalchemy import create_engine, inspect; e=create_engine('sqlite:///./runtime-ci.db'); assert 'engine_runtime_state' in inspect(e).get_table_names()"
+      - name: Run runtime and object-storage safety tests
+        run: python -m pytest -q tests/test_runtime_safety.py tests/test_b2_storage.py
+      - name: Validate Intel Mac helper scripts
+        run: sh -n scripts/mac/setup.sh scripts/mac/start.sh scripts/mac/stop.sh
+      - name: Lint
+        run: python -m ruff check .
