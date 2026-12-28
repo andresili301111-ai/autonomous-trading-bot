@@ -57,8 +57,8 @@ def test_recovery_requires_non_quote_balances_to_match_durable_fills(tmp_path):
         order_id=order_id,
         instrument_id="BTC/USDT",
         quantity=Decimal("0.01"),
-        price=Decimal("50000"),
-        fee=Decimal("0"),
+        price=Decimal(50000),
+        fee=Decimal(0),
         occurred_at=now,
     ))
     safe, _ = verify_spot_recovery(
@@ -92,7 +92,7 @@ def test_recovery_blocks_unknown_order_outcomes(tmp_path):
         order_type="market",
         status="submitting",
         quantity=Decimal("0.01"),
-        filled_quantity=Decimal("0"),
+        filled_quantity=Decimal(0),
         updated_at=datetime.now(timezone.utc),
     ))
     safe, reason = verify_spot_recovery(
