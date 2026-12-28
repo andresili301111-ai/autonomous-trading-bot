@@ -251,6 +251,13 @@ async def _perform_recovery(app: FastAPI, *, startup: bool = False) -> None:
         app.state.engine_state = state
         app.state.recovery_complete = safe
     except Exception as error:  # noqa: BLE001 - any recovery error keeps the runtime fail-closed.
+        if app.state.market_adapter is not None:
+            with suppress(Exception):
+                await app.state.market_adapter.close()
+            app.state.exchange = None
+            app.state.market_adapter = None
+            app.state.execution_adapter = None
+            app.state.lifecycle = None
         repository.save(
             state="SAFETY_HOLD",
             recovery_complete=False,
@@ -312,6 +319,9 @@ async def _trading_loop(app: FastAPI) -> None:
                     persist_progress=lambda progress: repository.save_metadata(
                         "last_processed_candles", progress
                     ),
+                    persist_risk_anchors=lambda anchors: repository.save_metadata(
+                        "risk_anchors", anchors
+                    ),
                 )
             app.state.last_processed_candles = result["last_processed"]
             app.state.risk_anchors = result["risk_anchors"]
@@ -328,6 +338,13 @@ async def _trading_loop(app: FastAPI) -> None:
                 })
         except Exception as error:  # noqa: BLE001 - trading/API/persistence errors halt submissions.
             # Unknown order outcome, stale data, API error or persistence failure stops new submissions.
+            if app.state.market_adapter is not None:
+                with suppress(Exception):
+                    await app.state.market_adapter.close()
+                app.state.exchange = None
+                app.state.market_adapter = None
+                app.state.execution_adapter = None
+                app.state.lifecycle = None
             app.state.engine_state = "SAFETY_HOLD"
             app.state.recovery_complete = False
             repository.save(
