@@ -47,6 +47,14 @@ class B2ObjectStore:
                     s3={"addressing_style": "path"},
                 ),
             )
+
+            # B2's S3 endpoint can return a malformed interim response to
+            # botocore's Expect: 100-continue handshake. These objects are
+            # deliberately small, so send the body without that handshake.
+            def remove_expect_header(request: Any, **_: Any) -> None:
+                request.headers.pop("Expect", None)
+
+            client.meta.events.register("before-send.s3.PutObject", remove_expect_header)
         self._client = client
 
     @classmethod
