@@ -31,6 +31,7 @@ class FakeExchange:
         self.switched = []
         self.created = []
         self.cancelled = []
+        self.fetch_order_params = []
         self.open_orders = []
         self.tpsl_orders = []
         self.oco_orders = []
