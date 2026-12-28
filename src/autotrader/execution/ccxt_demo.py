@@ -395,13 +395,15 @@ class CCXTDemoExecutionAdapter:
             instrument_id,
             {"orderFilter": "tpslOrder"},
         )
+        if not isinstance(result, Mapping) or not result.get("id") or not result.get("symbol"):
+            result = await self.fetch_order(venue_order_id, instrument_id)
         return DemoOrderSnapshot.from_ccxt(result)
 
     async def fetch_order(self, venue_order_id: str, instrument_id: str) -> DemoOrderSnapshot:
         self._require_auth()
         try:
             result = await self.exchange.fetch_order(venue_order_id, instrument_id)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Bybit Spot TP/SL orders require their dedicated order filter.
             if (
                 getattr(self.market_adapter, "exchange_id", None) != "bybit"
                 or getattr(self.market_adapter, "market_type", None) != "spot"
