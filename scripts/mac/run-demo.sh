@@ -27,6 +27,15 @@ fi
 
 PYTHON="$ROOT/.venv/bin/python"
 
+# The supported Intel Mac runtime is pinned to Python 3.12 by setup.sh.
+if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)'; then
+  VENV_VERSION="$("$PYTHON" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+  echo "ERROR: .venv uses Python $VENV_VERSION; this runtime requires Python 3.12. Recreate it with: rm -rf .venv && python3.12 -m venv .venv && bash scripts/mac/setup.sh" >&2
+  exit 1
+fi
+
+chmod 600 .env
+
 # Validate all required secrets and Demo-only configuration without printing values.
 "$PYTHON" - <<'PY'
 import os
@@ -34,9 +43,11 @@ from autotrader.runtime.settings import RuntimeSettings
 from autotrader.storage.b2 import B2ObjectStore
 
 settings = RuntimeSettings.from_env()
+if not settings.demo_trading_enabled:
+    raise SystemExit("DEMO_TRADING_ENABLED must be true for the trading runner.")
 if not settings.bybit_demo_api_key or not settings.bybit_demo_api_secret:
     raise SystemExit("BYBIT_DEMO_API_KEY and BYBIT_DEMO_API_SECRET are required.")
-if not os.environ.get("MIGRATION_DATABASE_URL"):
+if not os.environ.get("MIGRATION_DATABASE_URL", "").strip():
     raise SystemExit("MIGRATION_DATABASE_URL is required.")
 B2ObjectStore.from_env()
 PY
