@@ -190,11 +190,35 @@ async def test_bybit_demo_entry_attaches_both_stop_loss_and_two_r_take_profit():
     authorization = make_authorization(
         stop_loss_price=Decimal(98),
         take_profit_price=Decimal(106),
+        order_type="limit",
+        limit_price=Decimal(100),
+        time_in_force="IOC",
     )
     await CCXTDemoExecutionAdapter(market).submit(authorization)
-    params = exchange.created[0][5]
+    order = exchange.created[0]
+    assert order[1] == "limit"
+    assert order[4] == "100.00"
+    params = order[5]
     assert params["stopLoss"]["triggerPrice"] == "98.00"
     assert params["takeProfit"]["triggerPrice"] == "106.00"
+
+
+
+@pytest.mark.asyncio
+async def test_bybit_spot_market_entry_with_attached_protection_is_rejected():
+    exchange = FakeExchange()
+    exchange.id = "bybit"
+    market = BybitSpotDemoAdapter(
+        credentials=DemoCredentials("demo-key", "demo-secret"),
+        exchange=exchange,
+    )
+    authorization = make_authorization(
+        stop_loss_price=Decimal(98),
+        take_profit_price=Decimal(106),
+    )
+    with pytest.raises(OrderNotSubmitted, match="NotImplementedError"):
+        await CCXTDemoExecutionAdapter(market).submit(authorization)
+    assert exchange.created == []
 
 
 @pytest.mark.asyncio
