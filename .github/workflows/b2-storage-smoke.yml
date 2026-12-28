@@ -2,9 +2,6 @@ name: Backblaze B2 Storage Smoke Test
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - integration/neon-b2-clean-main
 
 permissions:
   contents: read
