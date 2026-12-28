@@ -112,9 +112,6 @@ def verify_spot_recovery(
             return client_order_id in known_protection_ids
 
     order_by_id = {row.id: row for row in orders}
-    for order in orders:
-        if not is_engine_order(order.client_order_id):
-            return False, "local history contains an order not owned by this trading engine"
 
     base_by_asset: dict[str, Mapping[str, Any]] = {}
     for market in markets.values():
@@ -175,6 +172,10 @@ def verify_spot_recovery(
     for asset, quantity in external_net.items():
         if abs(quantity) > max(DUST, abs(expected.get(asset, ZERO)) * Decimal("0.002")):
             return False, f"open Spot exposure for {asset} includes external orders"
+
+    for order in orders:
+        if not is_engine_order(order.client_order_id):
+            return False, "local history contains an order not owned by this trading engine"
 
     for asset, quantity in expected.items():
         if quantity < ZERO:
