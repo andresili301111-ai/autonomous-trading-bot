@@ -180,7 +180,8 @@ class EmaRsiAtrSpotStrategy:
         risk_quantity = equity * Decimal("0.01") / (entry_price - stop_loss)
         order_cap_quantity = self.max_order_notional / entry_price
         equity_cap_quantity = equity * Decimal("0.20") / entry_price
-        cash_cap_quantity = available_quote / entry_price
+        # Leave a small reserve for venue fees and rounding; never spend the full free balance.
+        cash_cap_quantity = available_quote * Decimal("0.995") / entry_price
         quantity = min(
             risk_quantity,
             order_cap_quantity,
