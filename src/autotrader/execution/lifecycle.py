@@ -92,41 +92,39 @@ class DemoOrderLifecycle:
             or snapshot.client_order_id
             or f"external:{snapshot.venue_order_id}"
         )
-        # A fill can be discovered before its order row. Keep it external until
-        # the venue's client ID is matched to our durable order-acknowledgement
-        # event; UUID-shaped client IDs alone are not proof of bot ownership.
-        if (
-            existing_client_id
-            and existing_client_id.startswith("external:")
-            and snapshot.client_order_id
-        ):
+        # UUID shape is not proof of bot ownership. A discovered order is
+        # engine-owned only when its venue ID and client ID match a durable ack.
+        if not client_order_id.startswith("protection:") and fallback_client_id is None:
+            candidate_client_id = snapshot.client_order_id or existing_client_id
+            matched_proposal_id = None
             acknowledged = self._store.read_after(
                 limit=10_000,
                 event_type=EventType.ORDER_ACKNOWLEDGED.value,
             )
-            if len(acknowledged) < 10_000:
-                for event in acknowledged:
-                    payload = event.payload or {}
-                    try:
-                        proposal_id = UUID(str(payload.get("proposal_id"))).hex
-                        venue_id = str(payload.get("venue_order_id") or "")
-                        venue_client_id = UUID(str(snapshot.client_order_id)).hex
-                    except (ValueError, TypeError, AttributeError):
-                        continue
-                    if (
-                        venue_id == snapshot.venue_order_id
-                        and proposal_id == venue_client_id
-                    ):
+            if len(acknowledged) < 10_000 and candidate_client_id:
+                try:
+                    venue_client_id = UUID(str(candidate_client_id)).hex
+                except (ValueError, TypeError, AttributeError):
+                    venue_client_id = None
+                if venue_client_id is not None:
+                    for event in acknowledged:
+                        payload = event.payload or {}
+                        try:
+                            proposal_id = UUID(str(payload.get("proposal_id"))).hex
+                            venue_id = str(payload.get("venue_order_id") or "")
+                        except (ValueError, TypeError, AttributeError):
+                            continue
+                        if venue_id != snapshot.venue_order_id or proposal_id != venue_client_id:
+                            continue
                         existing_proposal = self._store.find_order(
                             venue=self._venue,
                             client_order_id=proposal_id,
                         )
                         # Do not collide with a durable pre-submit intent row.
-                        # A separate row needs an explicit transactional merge,
-                        # so keep this discovery unresolved rather than duplicate it.
-                        if existing_proposal is None or existing_proposal.id == existing.id:
-                            client_order_id = proposal_id
+                        if existing_proposal is None or existing_proposal.id == (existing.id if existing else None):
+                            matched_proposal_id = proposal_id
                         break
+            client_order_id = matched_proposal_id or f"external:{snapshot.venue_order_id}"
         status = snapshot.status
         quantity = snapshot.amount
         filled_quantity = snapshot.filled
