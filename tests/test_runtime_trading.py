@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 from autotrader.persistence.models import FillRecord, OrderRecord
@@ -103,4 +104,35 @@ def test_recovery_blocks_unknown_order_outcomes(tmp_path):
     )
     assert not safe
     assert "unknown venue outcome" in reason
+    store.close()
+
+
+
+def test_recovery_blocks_unknown_open_orders(tmp_path):
+    store = SqlAlchemyEventStore(f"sqlite:///{tmp_path / 'open-order.db'}")
+    store.initialize()
+    store.upsert_order(OrderRecord(
+        id=str(uuid4()),
+        venue="bybit",
+        venue_order_id="external-order-1",
+        client_order_id="manual-order-id",
+        instrument_id="BTC/USDT",
+        side="buy",
+        order_type="limit",
+        status="open",
+        quantity=Decimal("0.01"),
+        filled_quantity=Decimal(0),
+        updated_at=datetime.now(timezone.utc),
+    ))
+    safe, reason = verify_spot_recovery(
+        {
+            "balances": {"USDT": "1000", "BTC": "0"},
+            "open_orders": (SimpleNamespace(venue_order_id="external-order-1"),),
+        },
+        store=store,
+        venue="bybit",
+        markets=_market(),
+    )
+    assert not safe
+    assert "not owned" in reason
     store.close()
