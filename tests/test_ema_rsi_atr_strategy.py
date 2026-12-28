@@ -120,4 +120,4 @@ async def test_bullish_cross_creates_protected_ioc_limit_entry():
     assert proposal.stop_loss_price is not None
     assert proposal.take_profit_price is not None
     assert proposal.take_profit_price > proposal.limit_price
-    assert proposal.proposed_quantity * proposal.limit_price <= Decimal("10")
+    assert proposal.proposed_quantity * proposal.limit_price <= Decimal(10)
