@@ -80,10 +80,13 @@ class DemoOrderLifecycle:
         if not snapshot.side or not snapshot.order_type:
             raise ValueError("venue order snapshot requires side and order type")
         existing = self._find_order(snapshot.venue_order_id)
+        existing_client_id = existing.client_order_id if existing is not None else None
         client_order_id = (
-            (existing.client_order_id if existing is not None else None)
+            existing_client_id
+            if existing_client_id and not existing_client_id.startswith("external:")
+            else fallback_client_id
+            or existing_client_id
             or snapshot.client_order_id
-            or fallback_client_id
             or f"external:{snapshot.venue_order_id}"
         )
         record = OrderRecord(
@@ -101,6 +104,67 @@ class DemoOrderLifecycle:
             updated_at=datetime.now(timezone.utc),
         )
         return self._store.upsert_order(record)
+
+    def _protection_client_id(self, snapshot) -> str | None:
+        """Link Bybit Spot TP/SL child orders to one uniquely matching accepted parent."""
+        if (
+            self._venue != "bybit"
+            or getattr(snapshot, "order_filter", None) not in {"tpslorder", "ocoorder"}
+            or str(getattr(snapshot, "side", "")).lower() != "sell"
+            or getattr(snapshot, "trigger_price", None) is None
+        ):
+            return None
+
+        requests = self._store.read_after(
+            limit=10_000,
+            event_type=EventType.ORDER_PROTECTION_REQUESTED.value,
+        )
+        if len(requests) >= 10_000:
+            return None
+
+        matches: list[tuple[str, str, str]] = []
+        trigger = snapshot.trigger_price
+        for event in requests:
+            payload = event.payload or {}
+            if event.venue != self._venue or event.instrument_id != snapshot.symbol:
+                continue
+            if payload.get("side") != "buy":
+                continue
+            for role in ("stop_loss", "take_profit"):
+                raw_price = payload.get(f"{role}_price")
+                if raw_price is not None and _decimal(raw_price, f"{role}_price") == trigger:
+                    proposal_id = payload.get("proposal_id")
+                    if isinstance(proposal_id, str) and len(proposal_id) == 32:
+                        matches.append((proposal_id, role, str(payload.get("parent_order_id") or "")))
+
+        if len(matches) != 1:
+            return None
+
+        proposal_id, role, parent_order_id = matches[0]
+        client_order_id = f"protection:{proposal_id}:{role}"
+        discovered = self._store.read_after(
+            limit=10_000,
+            event_type=EventType.ORDER_PROTECTION_DISCOVERED.value,
+        )
+        already_recorded = any(
+            (event.payload or {}).get("venue_order_id") == snapshot.venue_order_id
+            for event in discovered
+        )
+        if not already_recorded:
+            self._store.append(EventEnvelope(
+                EventType.ORDER_PROTECTION_DISCOVERED,
+                "execution",
+                {
+                    "proposal_id": proposal_id,
+                    "parent_order_id": parent_order_id,
+                    "venue_order_id": snapshot.venue_order_id,
+                    "role": role,
+                    "trigger_price": str(trigger),
+                },
+                venue=self._venue,
+                instrument_id=snapshot.symbol,
+            ))
+        return client_order_id
 
     def _persist_fills(self, trades, *, venue_order_id: str, local_order: OrderRecord) -> int:
         persisted = 0
@@ -332,6 +396,18 @@ class DemoOrderLifecycle:
             self._execution.release_definitive_rejection(authorization.proposal_id)
             raise
         self._persist_authorized_order(authorization, venue_order_id)
+        protection = self._execution.protection_for_order(venue_order_id)
+        if protection is not None:
+            self._store.append(EventEnvelope(
+                EventType.ORDER_PROTECTION_REQUESTED,
+                "execution",
+                {
+                    **dict(protection),
+                    "parent_order_id": venue_order_id,
+                },
+                venue=self._venue,
+                instrument_id=authorization.instrument_id,
+            ))
         return venue_order_id
 
     async def refresh_order(self, venue_order_id: str, instrument_id: str):
@@ -405,7 +481,28 @@ class DemoOrderLifecycle:
                 },
             ))
         for snapshot in report.get("open_orders", ()):
-            self._persist_order_snapshot(snapshot)
+            self._persist_order_snapshot(
+                snapshot,
+                fallback_client_id=self._protection_client_id(snapshot),
+            )
+
+        # A protective child may already have filled and disappeared from the
+        # open-order list. Resolve unknown trade order IDs through Bybit's
+        # tpslOrder lookup before classifying those fills as external.
+        for trade in report.get("recent_fills", ()):
+            order_id = str(trade.get("order") or "")
+            symbol = str(trade.get("symbol") or "")
+            if not order_id or not symbol or self._find_order(order_id) is not None:
+                continue
+            try:
+                child_snapshot = await self._execution.fetch_order(order_id, symbol)
+            except Exception:
+                continue
+            self._persist_order_snapshot(
+                child_snapshot,
+                fallback_client_id=self._protection_client_id(child_snapshot),
+            )
+
         self._persist_reconciliation_fills(report.get("recent_fills", ()))
         for position in report.get("positions", ()):
             if not isinstance(position, dict):
